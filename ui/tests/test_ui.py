@@ -81,6 +81,12 @@ class UiTest(unittest.TestCase):
                              ("/referrals", "Example Nurse Manager"),
                              ("/tracker", "Download CSV"),
                              ("/settings", "Salary benchmark (editable example)"),
+                             ("/settings", "Market salary benchmark"),
+                             ("/providers", "Capability table"),
+                             ("/providers", "Top-10 Strong Fits"),
+                             ("/providers", "Best-Paying"),
+                             ("/providers", "Free allowance"),
+                             ("/referrals", "Ownership confidence"),
                              ("/settings", "Associate")]:
             status, _, page = self.client.request("GET", path)
             self.assertEqual(status, 200, path)
@@ -164,6 +170,40 @@ class UiTest(unittest.TestCase):
         self.assertIn("saved", location)
         self.assertEqual(self.store.get_whitelist(),
                          ["Registered Nurse", "Charge Nurse"])
+
+    def test_providers_page_capabilities_tables_and_pivot(self):
+        status, _, page = self.client.request("GET", "/providers")
+        self.assertEqual(status, 200)
+        for needle in ("Capability table", "Hirebase (direct)",
+                       "1,000 jobs", "Connect", "Top-10 Strong Fits",
+                       "Best-Paying", "Registered Nurse",
+                       "stored_board", "never stalls the hunt",
+                       "Exec cards", "Ownership confidence 85%",
+                       "Do-not-contact — outreach hard-blocked",
+                       "Outreach drafts", "drafts only, not sent",
+                       "quote_verified"):
+            self.assertIn(needle, page)
+        # Phone width: stacked tables, no sideways-scroll container.
+        self.assertIn("table.stack", page)
+        self.assertIn("@media(max-width:640px)", page)
+        self.assertIn("overflow-x:visible", page)
+
+    def test_settings_salary_card_beside_floor_target_stretch(self):
+        _, _, page = self.client.request("GET", "/settings")
+        self.assertIn("Salary benchmark (editable example)", page)
+        self.assertIn("Market salary benchmark (percentiles)", page)
+        self.assertIn("Median", page)
+        self.assertIn("Sample size (n)", page)
+        self.assertLess(page.index("Save benchmark"),
+                        page.index("Market salary benchmark"))
+
+    def test_referrals_exec_cards_and_draft_view(self):
+        _, _, page = self.client.request("GET", "/referrals")
+        self.assertIn("Exec cards", page)
+        self.assertIn("Example VP Nursing", page)
+        self.assertIn("Do-not-contact: clear", page)
+        self.assertIn("Outreach drafts", page)
+        self.assertIn("Triage fails when handovers", page)
 
 
 if __name__ == "__main__":

@@ -25,6 +25,17 @@ Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
   approve, send, or mutate state. If that package is missing they
   return status "unavailable" plainly instead of faking a result.
   ats_fetch makes no network call unless JAW_ATS_ALLOW_NETWORK=1.
+- Seven read-only provider tools (provider_capabilities,
+  top10_strong_fits, best_paying_jobs, salary_benchmark, find_execs,
+  exec_posts, draft_exec_outreach) delegate to ../providers/service.py.
+  They never approve, send, or mutate state; outreach is drafts only.
+  Spend never stalls the hunt: a paid, quota-exhausted or unconnected
+  provider pivots to the next free/default adapter, the result names
+  the tier that served it, and skipped tiers are named plainly. When
+  no tier can serve they return status "unavailable" with the connect
+  link instead of faking a result. Budget caps come from the server
+  environment only (JAW_PROVIDER_FREE_CREDIT_CAP and the paid caps,
+  default zero); provider keys likewise, never from tool arguments.
 """
 from __future__ import annotations
 
@@ -44,7 +55,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.3.0"
+SERVER_VERSION = "0.4.0"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 3
 RATE_LIMIT_PER_SITE_PER_HOUR = 5
@@ -140,6 +151,13 @@ ACTION_NAME_MAP = {
     "getpendingapprovals": "get_pending_approvals",
     "gettrackersummary": "get_tracker_summary",
     "atsfetch": "ats_fetch",
+    "providercapabilities": "provider_capabilities",
+    "top10strongfits": "top10_strong_fits",
+    "bestpayingjobs": "best_paying_jobs",
+    "salarybenchmark": "salary_benchmark",
+    "findexecs": "find_execs",
+    "execposts": "exec_posts",
+    "draftexecoutreach": "draft_exec_outreach",
 }
 
 
@@ -508,6 +526,24 @@ class StoreAdapter:
             rows = []
         return [dict(r) if isinstance(r, dict) else {"message": str(r)}
                 for r in (rows or [])][:limit]
+
+    def list_referrals(self):
+        fn = getattr(self.store, "list_referrals", None)
+        if not callable(fn):
+            return []
+        try:
+            return [dict(r) for r in (fn() or [])]
+        except TypeError:
+            return []
+
+    def get_salary_benchmark(self):
+        fn = getattr(self.store, "get_salary_benchmark", None)
+        if not callable(fn):
+            return []
+        try:
+            return [dict(r) for r in (fn() or [])]
+        except TypeError:
+            return []
 
     def get_cursor(self, name="drive_workflow", default=None):
         fn = getattr(self.store, "get_cursor", None)
@@ -2180,6 +2216,107 @@ tool_get_tracker_summary = _extra_tool("get_tracker_summary")
 tool_ats_fetch = _extra_tool("ats_fetch")
 
 
+# -- provider read tools (providers/service.py) ------------------------------
+# Read-only: they never approve, send, or mutate state. Stored/supplied
+# data is the default lane; provider tiers fill gaps cheapest first and
+# any paid/quota-exhausted/unconnected tier pivots to the next
+# free/default adapter instead of stalling the hunt.
+
+_PROVIDER_SERVICE = None
+_PROVIDER_SERVICE_TRIED = False
+
+
+def load_provider_service():
+    """Import providers.service, or return None if unavailable."""
+    global _PROVIDER_SERVICE, _PROVIDER_SERVICE_TRIED
+    if _PROVIDER_SERVICE_TRIED:
+        return _PROVIDER_SERVICE
+    _PROVIDER_SERVICE_TRIED = True
+    here = Path(__file__).resolve().parent
+    candidates = []
+    if os.environ.get("JAW_PROVIDERS_PATH"):
+        candidates.append(Path(os.environ["JAW_PROVIDERS_PATH"]))
+    candidates += [here.parent, here]
+    for cand in candidates:
+        if (cand / "providers" / "service.py").exists():
+            if str(cand) not in sys.path:
+                sys.path.append(str(cand))
+            break
+    try:
+        from providers import service  # type: ignore
+        _PROVIDER_SERVICE = service
+    except Exception:
+        _PROVIDER_SERVICE = None
+    return _PROVIDER_SERVICE
+
+
+def _provider_context(ctx):
+    profile = dict(ctx.profile())
+    profile.setdefault("master_resume", ctx.master_resume())
+    profile.setdefault("home_country", ctx.home_country())
+    return {
+        "jobs": [public_job(j) for j in ctx.db.list_jobs()],
+        "profile": profile,
+        "settings": {
+            "keyword_whitelist": ctx.whitelist(),
+            "keyword_blacklist": ctx.blacklist(),
+            "master_resume": ctx.master_resume(),
+            "do_not_contact": ctx.db.get_setting("do_not_contact", []),
+            "exec_cards": ctx.db.get_setting("exec_cards", []),
+            "outreach_drafts": ctx.db.get_setting("outreach_drafts", []),
+            "exec_posts": ctx.db.get_setting("exec_posts", []),
+        },
+        "salary_benchmark_rows": ctx.db.get_salary_benchmark(),
+        "referrals": ctx.db.list_referrals(),
+        "exec_cards": as_list(ctx.db.get_setting("exec_cards", [])),
+        "outreach_drafts": as_list(
+            ctx.db.get_setting("outreach_drafts", [])),
+        "exec_posts": as_list(ctx.db.get_setting("exec_posts", [])),
+    }
+
+
+def _provider_tool(name, call):
+    def handler(ctx, args):
+        service = load_provider_service()
+        if service is None:
+            return {"status": "unavailable", "tool": name,
+                    "reason": "providers/service.py not found next to "
+                              "this server; the provider tools are "
+                              "unavailable, nothing was computed or "
+                              "faked"}
+        return call(service, ctx, args or {})
+    handler.__name__ = f"tool_{name}"
+    return handler
+
+
+tool_provider_capabilities = _provider_tool(
+    "provider_capabilities",
+    lambda svc, ctx, args: svc.provider_capabilities(
+        capability=args.get("capability") or None))
+tool_top10_strong_fits = _provider_tool(
+    "top10_strong_fits",
+    lambda svc, ctx, args: svc.job_table(
+        "top10", _provider_context(ctx), args))
+tool_best_paying_jobs = _provider_tool(
+    "best_paying_jobs",
+    lambda svc, ctx, args: svc.job_table(
+        "best", _provider_context(ctx), args))
+tool_salary_benchmark = _provider_tool(
+    "salary_benchmark",
+    lambda svc, ctx, args: svc.salary_benchmark(
+        _provider_context(ctx), args))
+tool_find_execs = _provider_tool(
+    "find_execs",
+    lambda svc, ctx, args: svc.find_execs(_provider_context(ctx), args))
+tool_exec_posts = _provider_tool(
+    "exec_posts",
+    lambda svc, ctx, args: svc.exec_posts(_provider_context(ctx), args))
+tool_draft_exec_outreach = _provider_tool(
+    "draft_exec_outreach",
+    lambda svc, ctx, args: svc.draft_outreach(
+        _provider_context(ctx), args))
+
+
 # -- user-only tools -----------------------------------------------------------
 
 def tool_approve_all_roles(ctx, args):
@@ -2499,6 +2636,107 @@ TOOLS = [
      _schema({"provider": {"type": "string"},
               "board": {"type": "string"}, "payload": {}},
              ["provider"]), tool_ats_fetch),
+    # Read-only provider tools (providers/service.py). No token needed;
+    # they never approve, send, or mutate state. Spend never stalls:
+    # paid/quota-exhausted/unconnected tiers pivot to free defaults.
+    ("provider_capabilities", "Probe every data provider: connected "
+     "or missing, connect link, free allowance, what it unlocks, and "
+     "the budget caps. Read-only, calls no provider, returns no key. "
+     "Missing providers never block the hunt.",
+     _schema({"capability": {"type": "string",
+                             "enum": ["jobs", "salary", "people",
+                                      "posts"]}}),
+     tool_provider_capabilities),
+    ("top10_strong_fits", "Top-10 Strong Fits table (company, role, "
+     "location, salary, date, link, why it fits) from stored jobs, "
+     "merged with provider rows when the board cannot fill it: "
+     "keyless free feeds, Hirebase direct free tier, then Firecrawl "
+     "credits inside the budget cap. Read-only; saves nothing. "
+     "fetch=false uses stored/supplied rows only. Every result names "
+     "the tier that served it and any tier skipped.",
+     _schema({"titles": {"type": "array", "items": {"type": "string"}},
+              "city": {"type": "string"},
+              "country_code": {"type": "string"},
+              "remote": {"type": "boolean"},
+              "days": {"type": "integer"},
+              "limit": {"type": "integer"},
+              "fetch": {"type": "boolean"},
+              "rows": {"type": "array", "items": {"type": "object"}}}),
+     tool_top10_strong_fits),
+    ("best_paying_jobs", "Best-Paying table: highest salary-stated "
+     "roles for the profile titles/location, from stored jobs merged "
+     "with provider rows (salary sort) when needed. Currencies are "
+     "shown per row and never converted at an invented rate; mixed "
+     "currencies are flagged. Read-only; saves nothing.",
+     _schema({"titles": {"type": "array", "items": {"type": "string"}},
+              "city": {"type": "string"},
+              "country_code": {"type": "string"},
+              "remote": {"type": "boolean"},
+              "days": {"type": "integer"},
+              "limit": {"type": "integer"},
+              "fetch": {"type": "boolean"},
+              "rows": {"type": "array", "items": {"type": "object"}}}),
+     tool_best_paying_jobs),
+    ("salary_benchmark", "Market salary percentiles (median, p25, "
+     "p75, confidence, sample size) by title or posting URL: "
+     "Hirebase direct free tier first, own posting corpus as the "
+     "free default pivot. Compared with the floor-target-stretch "
+     "benchmark when one matches. Read-only; no figure is invented "
+     "when no tier can serve.",
+     _schema({"title": {"type": "string"}, "url": {"type": "string"},
+              "region": {"type": "string"}, "level": {"type": "string"},
+              "currency": {"type": "string"}}),
+     tool_salary_benchmark),
+    ("find_execs", "Find the two execs who own a hire at a company: "
+     "the hiring manager and their VP/C-level boss (founder at a "
+     "small company), each with ownership confidence and reasons. "
+     "Verified email via the firecrawl-enrich/Hunter/Apollo "
+     "waterfall; guessed patterns are never verified. "
+     "Do-not-contact is a hard block. Read-only; sends nothing.",
+     _schema({"company": {"type": "string"},
+              "domain": {"type": "string"},
+              "role": {"type": "string"},
+              "company_size": {"type": "integer"},
+              "limit": {"type": "integer"},
+              "fetch": {"type": "boolean"},
+              "resolve_email": {"type": "boolean"},
+              "candidates": {"type": "array",
+                             "items": {"type": "object"}},
+              "do_not_contact": {"type": "array",
+                                 "items": {"type": "string"}}}),
+     tool_find_execs),
+    ("exec_posts", "Recent-post research for one exec (90 days): "
+     "their own dated, linked posts, company news labelled apart, "
+     "and a plain statement when nothing is recent. Supplied/stored "
+     "items first, then web/Apify/Firecrawl posts tiers. Read-only.",
+     _schema({"person": {"type": "object"},
+              "person_name": {"type": "string"},
+              "company": {"type": "string"},
+              "linkedin_url": {"type": "string"},
+              "days": {"type": "integer"},
+              "fetch": {"type": "boolean"},
+              "posts": {"type": "array", "items": {"type": "object"}},
+              "do_not_contact": {"type": "array",
+                                 "items": {"type": "string"}}}),
+     tool_exec_posts),
+    ("draft_exec_outreach", "Draft a short outreach email tying the "
+     "user's experience bullets to a dated, linked quote from the "
+     "exec. DRAFT ONLY: nothing is sent, ever; the user approves "
+     "and sends it themselves. Refuses without quote+date+link, on "
+     "company news, or when do-not-contact. Returns the outreach "
+     "checklist (quote verified, do-not-contact clear, email "
+     "verified, drafts-only, budget zero paid).",
+     _schema({"person": {"type": "object"},
+              "person_name": {"type": "string"},
+              "company": {"type": "string"},
+              "role_title": {"type": "string"},
+              "post": {"type": "object"},
+              "experience_bullets": {"type": "array",
+                                     "items": {"type": "string"}},
+              "fetch_posts": {"type": "boolean"},
+              "do_not_contact": {"type": "array",
+                                 "items": {"type": "string"}}}),
+     tool_draft_exec_outreach),
     # User-only tools. Token + user_initiated required; see Context.
     ("approve_all_roles", "USER-ONLY. Approve every pending auto-queue "
      "role (rings 1-2 or user-promoted) that passes the fit bar, in ring "

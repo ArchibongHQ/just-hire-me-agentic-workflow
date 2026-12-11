@@ -122,11 +122,11 @@ class ToolCase(unittest.TestCase):
 
 
 class TestToolList(ToolCase):
-    def test_35_tools_and_7_user_only(self):
+    def test_42_tools_and_7_user_only(self):
         response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
                                     "method": "tools/list"})
         tools = response["result"]["tools"]
-        self.assertEqual(len(tools), 35)
+        self.assertEqual(len(tools), 42)
         user_only = [t["name"] for t in tools
                      if t.get("annotations", {}).get("userOnly")]
         self.assertEqual(sorted(user_only),
@@ -429,7 +429,7 @@ class TestTransports(unittest.TestCase):
                          if line.strip()]
             self.assertEqual([r["id"] for r in responses], [1, 2, 3])
             self.assertEqual(
-                len(responses[1]["result"]["tools"]), 35)
+                len(responses[1]["result"]["tools"]), 42)
 
     def test_http_initialize_tools_list_health(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -472,7 +472,7 @@ class TestTransports(unittest.TestCase):
                 self.assertEqual(status, 202)
                 status, listed = post({"jsonrpc": "2.0", "id": 2,
                                        "method": "tools/list"})
-                self.assertEqual(len(listed["result"]["tools"]), 35)
+                self.assertEqual(len(listed["result"]["tools"]), 42)
             finally:
                 proc.terminate()
                 try:
@@ -553,6 +553,141 @@ class TestExtraReadTools(ToolCase):
 
     def test_extra_tool_unknown_job_is_plain_error(self):
         self.err("score_job_fit", {"job_id": 999999})
+
+
+class TestProviderReadTools(ToolCase):
+    """The seven provider read tools: honest tiers, drafts only."""
+
+    PROVIDER_ENV = ("FIRECRAWL_API_KEY", "HIREBASE_API_KEY",
+                    "HUNTER_API_KEY", "APOLLO_API_KEY", "APIFY_API_KEY",
+                    "BLITZAPI_API_KEY", "JAW_PROVIDER_FREE_CREDIT_CAP",
+                    "JAW_PROVIDER_PAID_CREDIT_CAP",
+                    "JAW_PROVIDER_PAID_CENT_CAP")
+
+    def setUp(self):
+        super().setUp()
+        self._saved_env = {k: os.environ.pop(k, None)
+                           for k in self.PROVIDER_ENV}
+
+    def tearDown(self):
+        for key, value in self._saved_env.items():
+            if value is not None:
+                os.environ[key] = value
+        super().tearDown()
+
+    def test_provider_tools_listed_and_not_user_only(self):
+        response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
+                                    "method": "tools/list"})
+        names = [t["name"] for t in response["result"]["tools"]]
+        for name in ("provider_capabilities", "top10_strong_fits",
+                     "best_paying_jobs", "salary_benchmark",
+                     "find_execs", "exec_posts",
+                     "draft_exec_outreach"):
+            self.assertIn(name, names)
+            self.assertNotIn(name, server.USER_ONLY_TOOLS)
+
+    def test_capabilities_probe_names_connect_links(self):
+        out = self.ok("providercapabilities")  # ACTION-API spelling
+        self.assertEqual(out["status"], "ok")
+        self.assertIn("free_feeds", out["connected"])
+        self.assertIn("hirebase", out["missing"])
+        missing = {r["id"]: r for r in out["connect_step"]["missing"]}
+        self.assertTrue(missing["hirebase"]["connect_url"])
+        self.assertEqual(missing["hirebase"]["key_env"],
+                         "HIREBASE_API_KEY")
+        self.assertIn("1,000 jobs", missing["hirebase"]["free_tier"])
+        self.assertEqual(out["budget"]["cap_credits"], 0)
+        self.assertIn("never stalls", out["pivot_rule"])
+
+    def test_tables_from_stored_jobs_name_tier(self):
+        self.save_job(salary_min=100000, salary_max=140000,
+                      salary_currency="USD")
+        top = self.ok("top10_strong_fits",
+                      {"titles": ["Product Manager"], "fetch": False})
+        self.assertEqual(top["status"], "ok")
+        self.assertEqual(top["rows"][0]["company"], "Acme")
+        self.assertEqual(top["rows"][0]["tier"], "stored_board")
+        self.assertIn("stored_board", top["tiers_used"])
+        best = self.ok("best_paying_jobs", {"fetch": False})
+        self.assertEqual(best["rows"][0]["salary"],
+                         "USD 100,000–140,000")
+        # Read-only: the role still awaits the user's approval.
+        state = self.ok("get_workflow_state")
+        self.assertEqual(len(state["awaiting_approval"]), 1)
+
+    def test_salary_benchmark_pivots_to_corpus(self):
+        self.save_job(salary_min=100000, salary_max=140000,
+                      salary_currency="USD")
+        out = self.ok("salary_benchmark", {"title": "Product Manager"})
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["tier"], "self_built")
+        self.assertEqual(out["benchmark"]["median"], 120000.0)
+        self.assertIn("served instead by", out["pivot_note"])
+
+    def test_salary_benchmark_unavailable_is_honest(self):
+        out = self.ok("salary_benchmark", {"title": "Astronaut"})
+        self.assertEqual(out["status"], "unavailable")
+        self.assertIsNone(out["benchmark"])
+        self.assertIn("no figure was invented", out["reason"])
+
+    def test_find_execs_candidates_and_do_not_contact(self):
+        out = self.ok("find_execs", {
+            "company": "Acme", "role": "Product Manager",
+            "fetch": False, "resolve_email": False,
+            "candidates": [
+                {"name": "Sam Sample", "title": "Product Manager",
+                 "company": "Acme"},
+                {"name": "Val Example", "title": "VP of Product",
+                 "company": "Acme"},
+                {"name": "Blocked Example", "title": "Chief Product Officer",
+                 "company": "Acme"}],
+            "do_not_contact": ["Blocked Example"]})
+        names = [e["name"] for e in out["execs"]]
+        self.assertEqual(names, ["Sam Sample", "Val Example"])
+        self.assertTrue(all(e["ownership_confidence"] is not None
+                            for e in out["execs"]))
+        self.assertIn("Blocked Example",
+                      [e["name"] for e in out["excluded"]])
+
+    def test_exec_posts_and_draft_only(self):
+        post = {"kind": "blog", "title": "Roadmaps",
+                "url": "https://example.com/post",
+                "date": "2026-12-01",
+                "quote": "Roadmaps fail when teams skip discovery."}
+        person = {"name": "Val Example", "company": "Acme",
+                  "email": "val@example.com", "email_verified": True}
+        research = self.ok("exec_posts", {"person": person,
+                                          "posts": [post]})
+        self.assertEqual(research["status"], "ok")
+        self.assertTrue(research["research"]["has_recent"])
+        draft = self.ok("draft_exec_outreach", {
+            "person": person, "post": post,
+            "experience_bullets": [
+                "Ran discovery interviews for a payments product"],
+            "role_title": "Product Manager"})
+        self.assertEqual(draft["status"], "draft")
+        self.assertFalse(draft["sent"])
+        self.assertTrue(draft["drafts_only"])
+        checklist = {i["item"]: i["passed"]
+                     for i in draft["checklist"]}
+        self.assertTrue(all(checklist.values()), checklist)
+
+    def test_draft_refused_without_evidence_or_when_blocked(self):
+        person = {"name": "Val Example", "company": "Acme"}
+        refused = self.ok("draft_exec_outreach", {
+            "person": person, "fetch_posts": False,
+            "experience_bullets": ["Did the work"]})
+        self.assertEqual(refused["status"], "refused")
+        self.assertFalse(refused["sent"])
+        blocked = self.ok("draft_exec_outreach", {
+            "person": person,
+            "post": {"kind": "blog", "title": "Roadmaps",
+                     "url": "https://example.com/post",
+                     "date": "2026-12-01", "quote": "A real quote."},
+            "experience_bullets": ["Did the work"],
+            "do_not_contact": ["Val Example"]})
+        self.assertEqual(blocked["status"], "refused")
+        self.assertIn("do-not-contact", blocked["reason"])
 
 
 if __name__ == "__main__":

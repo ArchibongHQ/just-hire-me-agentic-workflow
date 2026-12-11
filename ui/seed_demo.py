@@ -26,6 +26,10 @@ def seed(store):
     store.seed_defaults()
     store.set_setting("profile", {
         "name": "Demo Candidate", "email": "demo@example.com",
+        "target_titles": ["Registered Nurse", "Associate Product Manager"],
+        "experience_bullets": [
+            "Triage lead for a 40-bed acute-care unit",
+            "Cut patient handover time from 40 minutes to 12"],
         "answer_bank": {
             "work authorisation": "Authorised in my home country.",
             "relocation": "Yes, willing to relocate.",
@@ -48,6 +52,8 @@ def seed(store):
         "date_posted": hours_ago(3), "fit_score": 88,
         "fit_reason": "Acute-care experience matches the posting.",
         "eligibility": "home_country",
+        "salary_min": 88000, "salary_max": 104000,
+        "salary_currency": "CAD", "salary_period": "year",
         "whitelist_match": "Registered Nurse",
         "status": "pending", "workflow_stage": "awaiting_approval",
         "salary_answer": 95000, "salary_answer_currency": "CAD",
@@ -61,6 +67,8 @@ def seed(store):
         "apply_url": "https://example.com/jobs/apm-1/apply",
         "date_posted": hours_ago(5), "fit_score": 81,
         "eligibility": "worldwide", "yc_badge": True,
+        "salary_min": 110000, "salary_max": 150000,
+        "salary_currency": "USD", "salary_period": "year",
         "whitelist_match": "Associate Product Manager",
         "status": "pending", "workflow_stage": "awaiting_approval"})
     store.save_job({
@@ -71,6 +79,8 @@ def seed(store):
         "job_url": "https://example.com/jobs/sales-1",
         "apply_url": "https://example.com/jobs/sales-1/apply",
         "date_posted": hours_ago(50), "fit_score": 64,
+        "salary_min": 70000, "salary_max": 90000,
+        "salary_currency": "EUR", "salary_period": "year",
         "eligibility": "region",
         "status": "pending", "workflow_stage": "awaiting_approval"})
     store.save_job({
@@ -122,6 +132,48 @@ def seed(store):
         {"item": "External apply page only", "passed": True, "detail": ""},
         {"item": "Salary answer from benchmark or posting range",
          "passed": True, "detail": "CAD 112,000 from posting range"}])
+    store.set_setting("exec_cards", [
+        {"name": "Example Nurse Manager", "title": "Nurse Manager",
+         "company": "Example Health Network",
+         "role_kind": "hiring_manager", "ownership_confidence": 0.85,
+         "ownership_reasons": ["same function as the role (nursing)",
+                               "manager level: likeliest direct "
+                               "hiring manager"],
+         "email": "nurse.manager@example.com", "email_verified": True,
+         "do_not_contact": False, "outreach_allowed": True,
+         "provider": "demo", "tier": "stored_board"},
+        {"name": "Example VP Nursing", "title": "VP of Nursing",
+         "company": "Example Health Network",
+         "role_kind": "vp_clevel", "ownership_confidence": 0.7,
+         "ownership_reasons": ["VP/C-level: budget owner for the team"],
+         "email": None, "email_verified": False,
+         "do_not_contact": True, "outreach_allowed": False,
+         "provider": "demo", "tier": "stored_board"},
+    ])
+    store.set_setting("outreach_drafts", [{
+        "subject": "Your 1 December 2026 post: Triage",
+        "body": "Hi Example,\n\nOn 1 December 2026, you wrote: "
+                "\"Triage fails when handovers skip the basics.\"\n\n"
+                "That point matches work I have done:\n"
+                "- Triage lead for a 40-bed acute-care unit.\n\n"
+                "Source: https://example.com/triage-post\n\n"
+                "Thanks,\nDemo Candidate",
+        "person_name": "Example Nurse Manager",
+        "company": "Example Health Network",
+        "role_title": "Registered Nurse", "status": "draft",
+        "evidence": {"quote": "Triage fails when handovers skip "
+                              "the basics.",
+                     "date": "2026-12-01",
+                     "url": "https://example.com/triage-post",
+                     "kind": "blog", "provider": "demo",
+                     "tier": "stored_board"},
+        "checklist": [
+            {"item": "quote_verified", "passed": True},
+            {"item": "do_not_contact_clear", "passed": True},
+            {"item": "email_verified", "passed": True},
+            {"item": "drafts_only", "passed": True},
+            {"item": "budget_zero_paid", "passed": True}],
+    }])
     store.add_referral({
         "job_id": nurse, "person_name": "Example Nurse Manager",
         "company": "Example Health Network", "role": "Nurse Manager",
