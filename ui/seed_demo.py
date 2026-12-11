@@ -181,8 +181,101 @@ def seed(store):
         "draft_message": "Hello, I am applying for the Registered Nurse "
                          "role. I have six years in acute care. Would "
                          "you be open to a 15-minute chat this week?"})
+    # Applied role with complete submission evidence, so the Tracker
+    # screenshot shows the audit trail under the row.
+    applied = store.save_job({
+        "company": "Example Care Group", "title": "Charge Nurse",
+        "location": "Toronto, Canada", "work_mode": "On-site",
+        "industry": "Healthcare", "role_family": "Nursing",
+        "source": "Example ATS",
+        "job_url": "https://example.com/jobs/nurse-3",
+        "apply_url": "https://example.com/jobs/nurse-3/apply",
+        "date_posted": hours_ago(72), "fit_score": 92,
+        "eligibility": "home_country",
+        "salary_min": 98000, "salary_max": 118000,
+        "salary_currency": "CAD", "salary_period": "year",
+        "status": "pending", "workflow_stage": "awaiting_approval",
+        "connections": "Example Nurse Manager (referral lane)",
+        "cover_letter_mode": "yes", "resume_upload": "yes",
+        "resume_variant": "tailored packet v1 (ATS label: example)",
+        "resume_form": "yes",
+        "shade": "Example only: a contact said the unit hires "
+                 "internally first.",
+        "latest_word": "Application received email",
+        "contact_name": "Example Recruiter",
+        "contact_email": "recruiter@example.com"})
+    store.set_job_status(applied, "approved", decided_by="user")
+    applied_packet = store.save_packet({
+        "job_id": applied, "status": "ready", "ats_score": 89,
+        "tailored_resume": "Demo Candidate\nRegistered nurse, 6 years "
+                           "in acute care. Charge nurse duties on a "
+                           "40-bed unit.\nSkills: triage, patient "
+                           "assessment, IV therapy.",
+        "cover_letter": "Dear Hiring Manager,\n\nI am applying for "
+                        "the Charge Nurse role. I lead triage for a "
+                        "40-bed acute-care unit and cut handover time "
+                        "from 40 minutes to 12.\n\nThank you for "
+                        "considering my application. I would welcome "
+                        "an interview.\n\nSincerely,\nDemo Candidate\n"
+                        "Resume enclosed.",
+        "keywords_matched": ["triage", "charge nurse"],
+        "keywords_missing": [], "diff_additions": ["charge nurse"],
+        "diff_rewordings": [], "diff_removed": []})
+    store.record_submission(applied, {
+        "packet_id": applied_packet,
+        "cv_as_sent": "Demo Candidate\nRegistered nurse, 6 years in "
+                      "acute care. Charge nurse duties on a 40-bed "
+                      "unit.\nSkills: triage, patient assessment, "
+                      "IV therapy.",
+        "cover_letter_as_sent": "Dear Hiring Manager,\n\nI am "
+                                "applying for the Charge Nurse role. "
+                                "I lead triage for a 40-bed acute-care "
+                                "unit.\n\nSincerely,\nDemo Candidate\n"
+                                "Resume enclosed.",
+        "cover_letter_mode": "yes",
+        "screening_qa": [
+            {"question": "Are you authorised to work in Canada?",
+             "answer": "Yes"},
+            {"question": "Years of acute-care experience?",
+             "answer": "6"}],
+        "salary_answer": {"value": 108000, "currency": "CAD",
+                          "source": "Posting range, closest to target"},
+        "apply_route": "external ATS form",
+        "apply_url": "https://example.com/jobs/nurse-3/apply",
+        "submitted_at": hours_ago(2),
+        "confirmation_receipt": "Thank you. Your application has "
+                                "been received.",
+        "attempt_chain": [{"attempt": 1, "outcome": "submitted",
+                           "at": hours_ago(2)}],
+        "source": "demo seed"})
+    # One agent per approved application: dispatch records for the
+    # ready role (running) and a queued example with a wait reason.
+    store.create_dispatch(approved, packet_id=packet)
+    store.update_dispatch(approved, "running",
+                          wait_reason="agent submitting now")
+    queued_job = store.save_job({
+        "company": "Acme Example Ltd", "title": "Product Manager",
+        "location": "Remote, worldwide", "work_mode": "Remote",
+        "industry": "Software", "role_family": "Product",
+        "source": "Example ATS",
+        "job_url": "https://example.com/jobs/pm-2",
+        "apply_url": "https://example.com/jobs/pm-2/apply",
+        "date_posted": hours_ago(20), "fit_score": 84,
+        "eligibility": "worldwide",
+        "status": "pending", "workflow_stage": "awaiting_approval"})
+    store.set_job_status(queued_job, "approved", decided_by="user")
+    store.update_job(queued_job, workflow_stage="ready_to_submit")
+    store.create_dispatch(queued_job)
+    store.update_dispatch(
+        queued_job, "queued",
+        wait_reason="per-site cap: 5 starts per hour on example.com")
+    store.set_voice_sample(
+        "I write short sentences. I say what happened, then what it "
+        "changed. Numbers first, adjectives last.\n\n"
+        "On the ward, a clear handover saves the next shift. I keep "
+        "that habit in every note I write.")
     return {"nurse": int(nurse), "pm": int(pm), "approved": int(approved),
-            "packet": packet}
+            "packet": packet, "applied": int(applied)}
 
 
 if __name__ == "__main__":
