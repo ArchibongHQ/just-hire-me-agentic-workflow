@@ -69,9 +69,13 @@ Check: print the Python version and each component's version or
 
 - Create the state database at a path the user can find and back up.
   Default: `state/jaw.db` in the clone, or the path the state README names.
-- Seed the defaults (`seed_defaults`): whitelist seeded with
-  "Associate Product Manager", blacklist empty, packet-review mode,
-  salary benchmark defaults.
+- Seed the defaults (`seed_defaults`): whitelist seeded with one
+  EXAMPLE title ("Associate Product Manager"), blacklist empty,
+  packet-review mode, and a salary benchmark EXAMPLE table. This
+  workflow is role- and location-agnostic: any role, any location.
+  Every shipped default is a starting example you replace with the
+  user's own in Steps 7 to 9. Never treat an example as the user's
+  answer.
 - Confirm the database file is git-ignored. State holds personal data.
   It is never committed.
 
@@ -161,7 +165,12 @@ Ask exactly, one message, and wait for the answers:
 >    Any limits?
 > 7. Work authorisation: where are you authorised to work now?
 >    Where would you need sponsorship?
-> 8. Are you open to remote contractor or employer-of-record roles?"
+> 8. Are you open to remote contractor or employer-of-record roles?
+> 9. What role family are you hunting (for example nursing, sales,
+>    engineering, design, operations, product)? Which titles, at
+>    which levels?
+> 10. Which locations: your home country, regions you can work in,
+>     places you would relocate to?"
 
 Save the answers verbatim (`update_profile`, answer bank). Read them
 back. Anything unanswered stays empty and is listed as missing.
@@ -173,11 +182,12 @@ Check: the user confirms the read-back, field by field.
 
 Ask exactly:
 
-> "The whitelist ships with 'Associate Product Manager'. A whitelisted
-> title always reaches your review queue. The blacklist ships empty;
-> a blacklisted title is filtered out, and blacklist beats whitelist.
-> Which titles or terms do you always want to see, and which do you
-> never want to see?"
+> "The whitelist ships with one example title, 'Associate Product
+> Manager'. That is only an example. We replace it with your role
+> family's titles. A whitelisted title always reaches your review
+> queue. The blacklist ships empty; a blacklisted title is filtered
+> out, and blacklist beats whitelist. Which titles or terms do you
+> always want to see, and which do you never want to see?"
 
 Save both lists. Saving re-checks the whole board; report any moves.
 
@@ -231,6 +241,21 @@ Ask exactly:
 Save the choice. Never switch it yourself, later or ever.
 
 Check: read the mode back. The user confirms.
+
+## Step 11b — Start the local UI
+
+Start the board screens for the user (ui/README.md):
+
+- `JAW_DB_PATH=<the state database> JAW_USER_TOKEN=<set by the user>
+  python3 ui/server.py`, then give the user the local address
+  (default http://127.0.0.1:8766).
+- Show them Review, Pipeline, Referrals, Tracker, and Settings.
+  Explain the unlock: reading is open, every change needs their
+  token, and automation without the token cannot approve anything.
+- If the UI cannot run on their machine, say so plainly. Approvals
+  then happen through you, with the same token guard.
+
+Check: the user opens the board and sees their profile in Settings.
 
 ## Step 12 — Final report. First hunt only on confirmation
 
