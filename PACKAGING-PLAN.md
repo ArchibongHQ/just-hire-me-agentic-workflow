@@ -19,13 +19,13 @@ One page. What is ready, what still needs building, what waits on approval.
   and AGENT-MANUAL.md today, with reduced function where a
   capability is missing, as SETUP-AGENTS.md states.
 
-## The six build items — status
+## The six build items: status
 
 All six now have code or scripts in this package. "Built" means present
 in the tree with its own README or tests. It does not mean proven on a
 live account; the honest gaps are named per item.
 
-1. **Space export/import — bundle built; Space move still impossible.**
+1. **Space export/import, bundle built; Space move still impossible.**
    `export/` ships a secret-free JSON bundle (settings, benchmark,
    whitelist/blacklist, jobs, packets, referrals, tracker), export and
    import tools, a template bundle, and a round-trip test.
@@ -33,30 +33,30 @@ live account; the honest gaps are named per item.
    side recreates it from SETUP-MUSE.md and imports the bundle.
    One-click install still needs a platform export/import path or a
    published template.
-2. **Standalone MCP server — built.** `mcp-server/` (Python standard
+2. **Standalone MCP server, built.** `mcp-server/` (Python standard
    library, stdio + Streamable HTTP) exposes the ACTION-API tools.
    User-only tools need `user_token` plus `user_initiated=true`;
    automated approval is refused in code, not by prompt.
-3. **Portable state store — built.** `state/` (`jaw_state`) holds jobs,
+3. **Portable state store, built.** `state/` (`jaw_state`) holds jobs,
    packets, profile settings, referrals, events, cursors, and the salary
    benchmark, with `seed_defaults` and JSON export/import.
-4. **Browser submission runner — built, unproven on a real application.**
+4. **Browser submission runner, built, unproven on a real application.**
    `runner/` (Playwright) fills external apply pages and uploads files.
    Automated sends are promised only after one real application succeeds
    end to end under a user's approval. Until then: prepared packets,
    manual sends, stated plainly.
-5. **Email lane outside Gmail — built for IMAP.** `email/` scans alerts
+5. **Email lane outside Gmail, built for IMAP.** `email/` scans alerts
    and checks confirmations over IMAP, configured by environment
    variables the user sets through a secure path. Connected-mailbox
    setups (Gmail in Muse) keep working as before.
-6. **Install tests per agent family — harness built; family runs pending.**
+6. **Install tests per agent family, harness built; family runs pending.**
    `conformance/` ships a mock MCP client harness (full safety script,
    fictional data) and one install-test script per family in
    `conformance/per-agent/`. Every family is UNTESTED until a human with
    an account runs its script and records the result. See the status
    table in SETUP-AGENTS.md.
 
-7. **Local web UI — built.** `ui/` (Python standard library) serves the
+7. **Local web UI, built.** `ui/` (Python standard library) serves the
    board on the user's machine: Review, Pipeline, Referrals, Tracker,
    Settings, mirroring the reference Space. Changes need the user
    token; automation without it is refused and logged. Tests include
@@ -68,7 +68,7 @@ live account; the honest gaps are named per item.
    (home country, region) with legacy aliases kept for old databases.
    Regional boards are optional source examples any region can swap.
 
-9. **Feature-import packages — built (v0.3.0).** Five packages land
+9. **Feature-import packages, built (v0.3.0).** Five packages land
    the importable feature set, each with its own README and tests:
    `scoring/` (quality gate, ghost risk, true-age freshness,
    explainable fit, pay screen, canonical opportunity model),
@@ -85,18 +85,18 @@ live account; the honest gaps are named per item.
    the user enables it, auto-apply is opt-in only with approve-each
    the default, and no detector or ATS-score outcome is promised.
 
-10. **Provider lane — built (v0.4.0).** `providers/` lands the
+10. **Provider lane, built (v0.4.0).** `providers/` lands the
     aggregator lane: one interface per capability (jobs, salary,
     people, posts), adapters for keyless free feeds, Hirebase
     direct (jobs + salary), Firecrawl/Alexandria, Hunter, Apollo,
     Apify HarvestAPI posts, web search/scrape posts, and the
-    self-built salary corpus; Top-10 Strong Fits and Best-Paying
+    self-built salary corpus; Top 10 strong fits and Best-Paying
     tables; percentile benchmark compared with floor-target-stretch;
     exec finder with ownership confidence and do-not-contact hard
     block; verified-email waterfall; 90-day post research;
     quote-tied outreach drafts (drafts only); capability probe with
     generalised connect links; budget guard (paid caps default
-    zero); and the pivot rule — spend never stalls the hunt, a
+    zero); and the pivot rule, spend never stalls the hunt, a
     paid/quota-exhausted/unconnected tier pivots to the next
     free/default adapter and the result names what served and what
     was skipped. Seven read-only MCP provider tools (42 tools
@@ -110,9 +110,16 @@ live account; the honest gaps are named per item.
     untested live until a user connects one.
 
 Plus the front door: SETUP-FOR-AGENTS.md. A user gives the repo to their
-personal agent — Claude, Codex or any coding agent — and the agent sets
+personal agent, Claude, Codex or any coding agent, and the agent sets
 the workflow up end to end, pausing to ask for the CV, email access,
 profile, lists, benchmark, hunt times, and approval mode.
+
+## Writing gate (v0.4.1)
+
+- U+2014 banned, use and mention, across repo files and generated
+  output. Humanizer plus unslop run in code on every packet,
+  outreach draft, follow-up, digest, and submission text
+  (writing_gate.py). Gate test: tests/test_writing_gate.py.
 
 ## GitHub release steps
 
@@ -121,8 +128,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.4.0`.
-2. Attach `just-hire-me-agentic-workflow-v0.4.0.zip`.
+1. Releases → Draft a new release → tag `v0.4.1`.
+2. Attach `just-hire-me-agentic-workflow-v0.4.1.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.

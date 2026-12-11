@@ -1,7 +1,7 @@
 # Local web UI
 
 Screens for Just Hire Me on your own machine. No account, no cloud.
-Python standard library only — nothing to install.
+Python standard library only, nothing to install.
 
 ## Run
 
@@ -20,28 +20,28 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
 
 ## Tabs
 
-- **Review** — roles waiting for your decision, in freshness rings.
+- **Review**: roles waiting for your decision, in freshness rings.
   Fit score, eligibility tag, YC and recently-funded badges,
   whitelist badge. Approve or skip one by one, move manual-browse
   roles to the queue one at a time, or Approve All the auto-queue
   (Ring 1 and Ring 2 only; manual browse and blacklisted roles are
   never bulk-approved).
-- **Pipeline** — awaiting tailoring, ready, checklist-blocked,
+- **Pipeline**: awaiting tailoring, ready, checklist-blocked,
   needs-your-hand, and applied counts. Packet cards show ATS score,
   the requirement-evidence map, the "Removed from master: nothing"
   diff proof, checklist results, and the salary pick with its source.
-- **Providers** — capability table with connect links and free
-  allowances, Top-10 Strong Fits and Best-Paying tables from stored
+- **Providers**: capability table with connect links and free
+  allowances, Top 10 strong fits and best paying tables from stored
   jobs, percentile salary card, exec cards, and outreach drafts.
   Read-only and spends nothing: provider fetches run through the
   MCP provider tools, where a paid/quota-exhausted/unconnected tier
   pivots to the next free/default adapter instead of stalling.
   Tables stack at phone width; no sideways scroll.
-- **Referrals** — exec cards (ownership confidence, do-not-contact
+- **Referrals**: exec cards (ownership confidence, do-not-contact
   state), outreach draft view, tracker and drafts. You send every
   message yourself; nothing sends from here.
-- **Tracker** — every role, editable fields, CSV and JSON export.
-- **Settings** — profile and master resume, keyword whitelist and
+- **Tracker**: every role, editable fields, CSV and JSON export.
+- **Settings**: profile and master resume, keyword whitelist and
   blacklist, packet mode (approve each, or Auto after role approval),
   hunt times and timezone, screening answer bank, and the salary
   benchmark table, with the market percentile benchmark card beside
@@ -55,7 +55,7 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
 - Reading needs no token. Every change needs the user token:
   unlock once per browser session. The token stays server-side in
   memory; the cookie holds only a random session id.
-- If `JAW_USER_TOKEN` is not set, every change is refused — the same
+- If `JAW_USER_TOKEN` is not set, every change is refused: the same
   rule the MCP server applies to user-only tools. Automation that
   reaches this UI without the token cannot approve anything, and
   refusals are logged as events.

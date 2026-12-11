@@ -273,7 +273,7 @@ def evaluate_lead_quality(job, profile=None, now=None):
 _SALARY_RE = re.compile(
     r"(?P<cur>USD|EUR|GBP|NGN|KES|ZAR|GHS|INR|CAD|AUD|[$€£])\s?"
     r"(?P<lo>\d{2,3}(?:[,.]\d{3})+|\d+(?:\.\d+)?\s?k|\d{4,})"
-    r"(?:\s*(?:-|–|to)\s*(?:USD|EUR|GBP|NGN|KES|ZAR|GHS|INR|CAD|AUD|[$€£])?"
+    r"(?:\s*(?:-|\u2013|to)\s*(?:USD|EUR|GBP|NGN|KES|ZAR|GHS|INR|CAD|AUD|[$€£])?"
     r"\s?(?P<hi>\d{2,3}(?:[,.]\d{3})+|\d+(?:\.\d+)?\s?k|\d{4,}))?"
     r"(?:\s*(?:per|/)\s*(?P<per>year|annum|month|hour|hr|yr|mo))?",
     re.IGNORECASE)

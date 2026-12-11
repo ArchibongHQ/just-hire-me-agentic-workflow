@@ -31,8 +31,8 @@ apply inside LinkedIn (see `../RULEBOOK.md`).
 }
 ```
 
-Rings follow the rulebook: ring1 under 24 hours, ring2 1–7 days,
-ring3 8–30 days, unknown date is manual browse, over 30 days is
+Rings follow the rulebook: ring1 under 24 hours, ring2 1-7 days,
+ring3 8-30 days, unknown date is manual browse, over 30 days is
 stale and dropped. The ring comes from the posting date stated in
 the alert. The email date is never used as the posting date: an
 alert with no posting-date wording returns `date_posted: null` and
@@ -58,9 +58,9 @@ or written to a config file, and the password is never logged.
 
 | Variable | Required | Default | Meaning |
 |---|---|---|---|
-| `JAW_IMAP_HOST` | yes | — | IMAP server hostname |
-| `JAW_IMAP_USER` | yes | — | Mailbox login, usually the address |
-| `JAW_IMAP_PASSWORD` | yes | — | App password where offered |
+| `JAW_IMAP_HOST` | yes | None | IMAP server hostname |
+| `JAW_IMAP_USER` | yes | None | Mailbox login, usually the address |
+| `JAW_IMAP_PASSWORD` | yes | None | App password where offered |
 | `JAW_IMAP_PORT` | no | `993` | IMAP port |
 | `JAW_IMAP_USE_SSL` | no | `true` | Set `false` only for a server you control |
 | `JAW_IMAP_FOLDER` | no | `INBOX` | Folder to scan; a dedicated alerts folder works well |
@@ -100,7 +100,7 @@ python3 -m jaw_email confirmations --company "Example Fintech Ltd" --title "Prod
 ### Self-hosted (Dovecot, Mailcow, and similar)
 
 - Host is your mail server, port `993` for IMAP over SSL (or `143`
-  with `JAW_IMAP_USE_SSL=false` only on a network you control —
+  with `JAW_IMAP_USE_SSL=false` only on a network you control:
   plain IMAP sends the password unencrypted).
 - Use a dedicated mailbox or an app-specific password if your
   server supports one, so access can be revoked without changing

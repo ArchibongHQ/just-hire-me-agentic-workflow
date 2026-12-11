@@ -1,6 +1,6 @@
 """Per-user serialization lock for submissions.
 
-One user, one submission at a time — across threads in this process
+One user, one submission at a time, across threads in this process
 and, with the file lock, across processes on the same machine. A lock
 that cannot be taken is reported, never waited on forever and never
 stolen while fresh. Stale file locks (older than ``stale_after``

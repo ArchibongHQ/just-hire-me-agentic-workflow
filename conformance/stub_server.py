@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""STUB MCP server — conformance fixture only, NOT the real server.
+"""STUB MCP server, conformance fixture only, NOT the real server.
 
 Exists so the harness can be proven before ../mcp-server lands, and so a
 reader can see the exact wire shape the harness expects. It implements a

@@ -34,7 +34,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from .canonical import canonicalise_url, make_job, strip_html
 from .mirror import is_blocked_apply_url
 
-_SUBJECT_RE = re.compile(r"google alert\s*[-–:]\s*(.+)$", re.IGNORECASE)
+_SUBJECT_RE = re.compile(r"google alert\s*[-\u2013:]\s*(.+)$", re.IGNORECASE)
 _SKIP_HINTS = (
     "google.com/alerts", "google.com/preferences", "unsubscribe",
     "support.google.com", "accounts.google.com", "myaccount.google.com",

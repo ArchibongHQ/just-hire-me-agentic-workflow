@@ -2,7 +2,7 @@
 
 This is the table layer of the aggregator lane: rows arrive from the
 primary provider, the free feeds and any other adapter, and leave as
-the two views a hunt actually reads -- Top-10 Strong Fits and
+the two views a hunt actually reads -- Top 10 strong fits and
 Best-Paying -- each row carrying company, role, location, salary,
 date, link and a one-line why-it-fits.
 
@@ -505,7 +505,7 @@ def format_salary(row):
     currency = str(_get(row, "salary_currency") or "").strip()
     prefix = f"{currency} " if currency else ""
     if low and high and low != high:
-        return f"{prefix}{low:,.0f}–{high:,.0f}"
+        return f"{prefix}{low:,.0f}-{high:,.0f}"
     return f"{prefix}{(high or low):,.0f}"
 
 

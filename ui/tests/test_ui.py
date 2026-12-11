@@ -83,7 +83,7 @@ class UiTest(unittest.TestCase):
                              ("/settings", "Salary benchmark (editable example)"),
                              ("/settings", "Market salary benchmark"),
                              ("/providers", "Capability table"),
-                             ("/providers", "Top-10 Strong Fits"),
+                             ("/providers", "Top 10 strong fits"),
                              ("/providers", "Best-Paying"),
                              ("/providers", "Free allowance"),
                              ("/referrals", "Ownership confidence"),
@@ -127,7 +127,7 @@ class UiTest(unittest.TestCase):
         self.assertEqual(job["decided_by"], "user")
         _, _, page = self.client.request("GET", "/pipeline")
         self.assertIn("Senior Nurse", page)
-        self.assertIn("Not found — not claimed", page)
+        self.assertIn("Not found, not claimed", page)
 
     def test_approve_all_skips_manual_browse(self):
         self.unlock()
@@ -175,11 +175,11 @@ class UiTest(unittest.TestCase):
         status, _, page = self.client.request("GET", "/providers")
         self.assertEqual(status, 200)
         for needle in ("Capability table", "Hirebase (direct)",
-                       "1,000 jobs", "Connect", "Top-10 Strong Fits",
+                       "1,000 jobs", "Connect", "Top 10 strong fits",
                        "Best-Paying", "Registered Nurse",
                        "stored_board", "never stalls the hunt",
-                       "Exec cards", "Ownership confidence 85%",
-                       "Do-not-contact — outreach hard-blocked",
+                       "Hiring managers", "Ownership confidence 85%",
+                       "Do-not-contact, outreach hard-blocked",
                        "Outreach drafts", "drafts only, not sent",
                        "quote_verified"):
             self.assertIn(needle, page)
@@ -199,7 +199,7 @@ class UiTest(unittest.TestCase):
 
     def test_referrals_exec_cards_and_draft_view(self):
         _, _, page = self.client.request("GET", "/referrals")
-        self.assertIn("Exec cards", page)
+        self.assertIn("Hiring managers", page)
         self.assertIn("Example VP Nursing", page)
         self.assertIn("Do-not-contact: clear", page)
         self.assertIn("Outreach drafts", page)

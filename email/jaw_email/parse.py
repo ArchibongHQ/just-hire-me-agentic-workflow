@@ -316,7 +316,7 @@ def _parse_posted_hint(block, arrived):
 _LABEL_RE = re.compile(
     r"^\s*(job title|title|company|employer|location|posted|"
     r"apply|view job|job link|link)\s*:\s*(.+)$", re.I)
-_SEPARATORS = (" · ", " • ", " | ", " — ", " – ", " - ")
+_SEPARATORS = (" \u00b7 ", " \u2022 ", " | ", " \u2014 ", " \u2013 ", " - ")
 
 
 def _clean(value):
@@ -393,7 +393,7 @@ def _roles_from_blocks(lines, context):
         elif at_match:
             title, company = _clean(at_match.group(1)), _clean(at_match.group(2))
         else:
-            parts = re.split(r"\s[-–—|]\s", window[-1])
+            parts = re.split(r"\s[-\u2013\u2014|]\s", window[-1])
             if len(parts) >= 2:
                 title, company = _clean(parts[0]), _clean(parts[1])
                 location = _clean(parts[2]) if len(parts) > 2 else None

@@ -1,7 +1,7 @@
 """Interview pack generator and take-home guardrails.
 
 The pack is built only from facts supplied by the caller. Missing
-facts are marked "Not provided" — never invented. Take-home assessment
+facts are marked "Not provided", never invented. Take-home assessment
 requests are scored against plain guardrails and returned as a
 recommendation for the user; nothing is accepted automatically.
 """
@@ -9,6 +9,20 @@ recommendation for the user; nothing is accepted automatically.
 from __future__ import annotations
 
 NOT_PROVIDED = "Not provided"
+
+def _writing_pass(text, kind="prose", master=None):
+    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:  # package root not on sys.path yet
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master)
+
 
 
 def generate_interview_pack(job: dict, *, evidence=None, requirements=None,
@@ -73,7 +87,9 @@ def generate_interview_pack(job: dict, *, evidence=None, requirements=None,
     lines += [f"- {q}" for q in pack["questions_to_ask"]]
     lines += ["", "After the interview, send a thank-you note the same "
                   "day (draft first, you approve the send)."]
-    return {"pack": pack, "markdown": "\n".join(lines) + "\n"}
+    markdown = _writing_pass("\n".join(lines) + "\n",
+                             kind="prose")["text"]
+    return {"pack": pack, "markdown": markdown}
 
 
 def evaluate_take_home(request: dict) -> dict:

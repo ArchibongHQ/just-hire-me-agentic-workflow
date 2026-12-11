@@ -12,6 +12,20 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 
 HEARTBEAT_DAYS = (7, 14, 21)
+
+def _writing_pass(text, kind="prose", master=None):
+    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:  # package root not on sys.path yet
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master)
+
 _SILENT_STATUSES = {"applied", "awaiting_response", "submitted"}
 _ANSWERED_STATUSES = {"responded", "screening", "interview", "take_home",
                       "final_interview", "offer", "accepted", "rejected",
@@ -76,6 +90,8 @@ def schedule_followups(application: dict) -> list[FollowUpItem]:
     items = []
     for days in HEARTBEAT_DAYS:
         subject, body = _draft(application, kinds[days], applied)
+        subject = _writing_pass(subject, kind="ui")["text"]
+        body = _writing_pass(body, kind="prose")["text"]
         items.append(FollowUpItem(
             job_id=application.get("id", application.get("job_id")),
             kind=kinds[days],
@@ -116,6 +132,8 @@ def thank_you_draft(application: dict, *, interviewer_name=None,
         lines.append(f"I enjoyed discussing {topic}.")
     lines += ["", "I remain very interested in the role and would "
                   "welcome next steps.", "", "Kind regards,", name]
-    return {"subject": f"Thank you - {title} interview",
-            "body": "\n".join(lines),
+    return {"subject": _writing_pass(
+                f"Thank you: {title} interview", kind="ui")["text"],
+            "body": _writing_pass("\n".join(lines),
+                                  kind="prose")["text"],
             "requires_user_approval": True, "sendable": False}

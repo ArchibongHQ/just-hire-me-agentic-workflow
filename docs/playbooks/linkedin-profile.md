@@ -10,7 +10,7 @@ posts on your behalf.
 
 ## 1. Rebuild the profile (one sitting, about an hour)
 
-Work top to bottom. Every claim must trace to your master resume —
+Work top to bottom. Every claim must trace to your master resume:
 the same evidence rule as applications. If it is not in the master
 resume, add it there first (with proof) or leave it out.
 
@@ -25,7 +25,7 @@ resume, add it there first (with proof) or leave it out.
    do not copy application cover letters.
 3. **Experience.** Each role: one line of scope, then bullets with
    outcomes and numbers. Match titles and dates to the master resume
-   exactly — recruiters cross-check, and a mismatch reads as invention.
+   exactly, recruiters cross-check, and a mismatch reads as invention.
 4. **Skills.** Pin the skills your target postings actually ask for
    and that you can evidence. Remove skills you cannot discuss in an
    interview; they attract the wrong roles and fail knockout checks.
@@ -36,7 +36,7 @@ resume, add it there first (with proof) or leave it out.
    stock-photo clichés; plain beats clever.
 7. **Settings hygiene.** Custom profile URL with your name. Location
    set to where you actually are (or honestly labelled if you are
-   targeting elsewhere — never claim a location or work eligibility
+   targeting elsewhere, never claim a location or work eligibility
    you do not have). Contact info current. Turn off "share profile
    updates" while rebuilding, back on when done if you want.
 
@@ -53,17 +53,17 @@ Two options, different audiences:
   LinkedIn Recruiter, hidden from your network and, as far as the
   platform controls it, from your current employer. Choose this if
   you are employed and not public about searching. Set job titles,
-  locations, and work modes to match your targeting exactly — loose
+  locations, and work modes to match your targeting exactly, loose
   settings bring loose roles.
 - **Public** (the photo frame): visible to everyone. Choose this only
-  if being openly on the market helps you — for example you are
+  if being openly on the market helps you, for example you are
   between roles and your network is your best channel. It can also
   read as urgency to some hiring managers; that is a judgement call,
   not a rule.
 
 Either way: revisit the settings when your targeting changes, and
 turn Open-to-Work off when you accept a role. Never let it claim
-locations or eligibility you do not have — it feeds the same
+locations or eligibility you do not have, it feeds the same
 country-eligibility gate as your applications.
 
 ## 3. Weekly proof posting (30 minutes a week)
@@ -90,7 +90,7 @@ Rules that keep it safe and credible:
 - Write it yourself or heavily edit the draft; generic machine prose
   is recognisable and undermines the proof.
 - Reply to comments like a person. Do not automate engagement, buy
-  followers, or join engagement pods — they are detectable and can
+  followers, or join engagement pods, they are detectable and can
   breach the platform's terms.
 - Keep a simple log (date, topic, link) in your tracker notes. After
   eight weeks you have a portfolio page; link the best three posts

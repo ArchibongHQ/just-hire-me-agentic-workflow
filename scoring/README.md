@@ -1,7 +1,7 @@
 # Scoring, quality gate and opportunity model
 
 Python 3.12, standard library only. Everything works on plain job
-dicts — no database, network or account needed. Scores advise; they
+dicts, no database, network or account needed. Scores advise; they
 never approve a role. Approval stays with the user.
 
 ## One-call evaluation
@@ -31,7 +31,7 @@ to `title`, `posted_at` to `employer_posted_at`, `first_seen` to
 `discovered_at`, `salary`/`compensation` to `pay_text`. Unknown keys
 are preserved under `extra`. When two different values arrive for one
 field, the canonical value is kept, an entry lands in
-`ambiguity_flags`, and `verification_status` stays `needs_review` —
+`ambiguity_flags`, and `verification_status` stays `needs_review`:
 ambiguous data is never promoted to verified truth. `verified`
 requires a company, a URL, evidence, and no ambiguity.
 
@@ -70,7 +70,7 @@ profile = {
 ```
 
 Role and location stay generic: places, families and currencies all
-come from the profile. No currency conversion is attempted — pay in
+come from the profile. No currency conversion is attempted, pay in
 a currency with no configured floor screens as `currency_mismatch`
 and routes to manual review.
 
@@ -80,13 +80,13 @@ and routes to manual review.
 |---|---|
 | `opportunity.py` | Canonical fields, aliases, ambiguity, provenance, verification, dedupe key |
 | `freshness.py` | True age from employer vs discovery date, date confidence, rings (same thresholds as the state store), freshness decay |
-| `compensation.py` | Pay parsing (symbols/codes, hourly–annual, ranges, `k` notation), annualising, pay-integrity flags (unpaid, equity-only, bond/fee, inverted/wide ranges), floor/target screening |
+| `compensation.py` | Pay parsing (symbols/codes, hourly-annual, ranges, `k` notation), annualising, pay-integrity flags (unpaid, equity-only, bond/fee, inverted/wide ranges), floor/target screening |
 | `quality.py` | Deterministic gate: dead URL flag, stale age, thin content, red-flag language, seniority mismatch, missing company/title/URL, duplicates, pay and route blocks; structured rejection reasons; primary-path filtering |
 | `ghost.py` | Ghost-job risk 0-100 with named signals (age, reposts, evergreen language, thin content, aggregator-only, …); flags, never deletes |
 | `channels.py` | Channel classification (referral, employer ATS/site, boards, aggregator, social, …) and quality weights |
 | `route.py` | Route realism from the profile: places, authorisations, relocation, sponsorship, work modes; hard blocks for impossible routes |
 | `proof.py` | Proof-fit: proof demands in the description vs evidence in the master text, matched/missing listed |
-| `textsim.py` | TF-IDF cosine text similarity (stdlib). Word overlap, honestly labelled — not a neural embedding |
+| `textsim.py` | TF-IDF cosine text similarity (stdlib). Word overlap, honestly labelled, not a neural embedding |
 | `taxonomy.py` | Generic role-family taxonomy (profile-extendable) and the seniority ladder |
 | `fit.py` | Explainable fit: component scores, weights, point caps, bands (strong/good/stretch/weak), tailor/show bars, capped ghost penalty |
 | `feedback.py` | Bounded feedback loop: small steps, ±5 per component, capped total, decay; cannot override the gate |

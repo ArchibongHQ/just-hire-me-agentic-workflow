@@ -69,7 +69,7 @@ Revoking is always allowed and needs no token:
 | `receipts.py` | Screenshot receipt helper + spec: image plus JSON sidecar, failure recorded, never raised |
 | `guards.py` | Actuator guards: dangerous-click regex, SSRF guard, monotonic deadline, DOM-ready check |
 | `retry.py` | Retry once for transient failures only; never CAPTCHA/login/LinkedIn/checklist/consent/duplicate/user-needed outcomes |
-| `followup.py` | Day 7/14 nudges and day 21 close proposal, interview thank-you drafts — drafts only, never sendable as-is |
+| `followup.py` | Day 7/14 nudges and day 21 close proposal, interview thank-you drafts, drafts only, never sendable as-is |
 | `metrics.py` | Funnel aggregation (rates are `None` on zero denominator) and weekly review report |
 | `interview.py` | Interview pack from supplied facts only ("Not provided" gaps) and take-home guardrails |
 | `tracker.py` | Tracker field expansion spec, full status vocabulary + transitions, legacy status mapping, next-action suggester |

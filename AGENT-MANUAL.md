@@ -47,7 +47,7 @@ Send only what the user approved. Report plainly what happened.
 All times are the user's local time. Cron expressions are portable.
 Adjust the timezone, never the shape, without the user's say-so.
 
-### Job Hunter — five hunts a day
+### Job Hunter: five hunts a day
 
 Cron: `0 6,9,12,15,18 * * *`
 
@@ -63,7 +63,7 @@ Each hunt:
 5. If nothing new arrived, say so in one line. No padding.
 6. Approve nothing. Tailor nothing. Send nothing. A hunt only hunts.
 
-### Morning digest — once a day
+### Morning digest: once a day
 
 Cron: `30 7 * * *` (example: 07:30 local)
 
@@ -71,7 +71,7 @@ Report new roles waiting for approval, sends confirmed since yesterday,
 blocks that need the user, and anything stuck. Verify the board live
 before reporting. Never repeat a stale summary as fact.
 
-### Tailoring batches — every 30 minutes in working hours
+### Tailoring batches: every 30 minutes in working hours
 
 Cron: `*/30 8-20 * * *`
 
@@ -79,18 +79,22 @@ Tailor at most 3 approved roles per pass. Keep a queue cursor.
 Each pass resumes where the last stopped. A pass that runs out of time
 keeps the packets it made and leaves the rest queued.
 Running out of time is a scheduling retry, never a failure stamped on a role.
-Ring order inside the queue: under 24 hours first, then 1–7 days.
+Ring order inside the queue: under 24 hours first, then 1-7 days.
 YC and verified recently funded startups rank first inside their ring.
 
-### Submission batches — every 30 minutes, offset from tailoring
+### Submission batches: every 30 minutes, offset from tailoring
 
 Cron: `15,45 8-20 * * *`
 
 Start at most 3 sends per pass, and only for packets that pass the
 16-item checklist. Record the exact confirmation wording as proof.
+   Humanizer plus unslop run in code on every packet, outreach
+   draft, follow-up, digest, and submission text. U+2014 is
+   banned, use and mention: count zero, always. Rewrite with a
+   period, comma, colon, or plain hyphen.
 A block records the reason and the next step. Nothing sits in limbo.
 
-### Automation cycles — four times a day
+### Automation cycles: four times a day
 
 Cron: `30 10,13,16,19 * * *` (example)
 
@@ -99,14 +103,14 @@ stuck-send watchdog. Every cycle ends with a one-line activity summary:
 packets made, sends started, sends confirmed, blocked with reasons,
 still queued. A stalled pipeline must be visible at a glance, never silent.
 
-### Heartbeats — five times a day
+### Heartbeats: five times a day
 
 Cron: `0 9,12,15,18,21 * * *`
 
 Short status: new high-fit roles, packets waiting, blocks, follow-ups due.
 If nothing needs the user, keep it to one line.
 
-### Stuck-send watchdog — inside every submission pass
+### Stuck-send watchdog: inside every submission pass
 
 Any role at "submitting" for over 4 hours with no outcome gets checked:
 search the user's email for a real confirmation. Found: mark applied,
@@ -150,12 +154,12 @@ For everything you write for the user:
 - Claim, then evidence, then the strongest point against it, then so-what.
 - State gaps plainly. "I could not verify this" beats a smooth paragraph.
 - No filler: no "utilize", "facilitate", "in conclusion", "great question".
-- Cover letters: 3–4 body paragraphs (greeting, sign-off, and
+- Cover letters: 3-4 body paragraphs (greeting, sign-off, and
   signature lines do not count), one company-specific fact,
   two numbered results, correct company and role name throughout.
   No other company's name anywhere in the text.
 - Anti-sameness: banned stock phrases stay banned. Every packet carries
-  2–3 specifics only this user could write. Openings vary per job.
+  2-3 specifics only this user could write. Openings vary per job.
 
 ## Self-heal rule
 

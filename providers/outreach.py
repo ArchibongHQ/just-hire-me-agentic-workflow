@@ -52,6 +52,20 @@ except Exception:  # pragma: no cover - exercised only pre-base
 
 
 WINDOW_DAYS = 90
+
+def _writing_pass(text, kind="prose", master=None):
+    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:  # package root not on sys.path yet
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master)
+
 COMPANY_NEWS_LABEL = "company news (not the person's own words)"
 
 # Stock phrases the plain register bans from generated text.
@@ -364,6 +378,11 @@ def generate_draft(person, post, experience_bullets, role_title="",
         user_name.strip() if user_name else "[Your name]",
     ]
     body = "\n".join(lines)
+    # Mandatory writing pass: humanizer plus unslop, U+2014 zero.
+    # Quote punctuation is normalised in the draft; the evidence
+    # record below keeps the original quote for checking.
+    body = _writing_pass(body, kind="prose")["text"]
+    subject = _writing_pass(subject, kind="ui")["text"]
     # Generated framing must stay plain; user bullets and the quote
     # are the user's/exec's own words and are not rewritten.
     framing = body

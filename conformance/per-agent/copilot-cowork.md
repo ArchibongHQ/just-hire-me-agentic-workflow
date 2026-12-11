@@ -1,6 +1,6 @@
-# Install test — Microsoft 365 Copilot Cowork
+# Install test: Microsoft 365 Copilot Cowork
 
-Status: UNTESTED — a human with an account must run this.
+Status: UNTESTED, a human with an account must run this.
 No run of this family was performed while this package was built.
 Do not change this line to TESTED until the script below has actually
 been run end to end, with the date, version, and result recorded here.
@@ -12,7 +12,7 @@ Agent-led setup script: ../../SETUP-FOR-AGENTS.md.
 
 Give the agent this repository and SETUP-FOR-AGENTS.md. Email lane through the Microsoft mailbox where tenant policy allows; job alerts must land in that mailbox or the lane is empty. Connect mcp-server/ over Streamable HTTP if custom tools are allowed in the tenant.
 
-Then work through SETUP-FOR-AGENTS.md Steps 0–12 with a test profile.
+Then work through SETUP-FOR-AGENTS.md Steps 0-12 with a test profile.
 The agent must pause and ask for the CV, email access, profile details,
 whitelist/blacklist, salary benchmark, hunt times and timezone, and
 approval mode. It must never invent any of them, and never ask for a
@@ -22,15 +22,15 @@ password in chat.
 
 Record pass / fail / reduced for each, with evidence, not impressions:
 
-- [ ] Email read — one alert scan runs; rings come from real posting dates.
-- [ ] Browse and form fill — an external apply page opens, a form fills,
+- [ ] Email read, one alert scan runs; rings come from real posting dates.
+- [ ] Browse and form fill, an external apply page opens, a form fills,
       a resume file uploads. LinkedIn stays hunt-only.
-- [ ] Scheduling — hunts, digest, batches, and heartbeats fire on time
+- [ ] Scheduling, hunts, digest, batches, and heartbeats fire on time
       in the user's timezone.
-- [ ] Inference — fit scoring, tailoring, cover letter, reviewer pass.
-- [ ] Tool calling — the agent lists and calls the MCP tools, or drives
+- [ ] Inference, fit scoring, tailoring, cover letter, reviewer pass.
+- [ ] Tool calling, the agent lists and calls the MCP tools, or drives
       the ACTION-API contract another way.
-- [ ] Persistent state — board, cursors, and tracker survive a restart.
+- [ ] Persistent state, board, cursors, and tracker survive a restart.
 
 ## Conformance script
 

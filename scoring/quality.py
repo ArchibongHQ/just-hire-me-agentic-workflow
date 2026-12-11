@@ -1,6 +1,6 @@
 """Deterministic quality gate.
 
-Same input, same verdict, every time — no model judgement. The gate
+Same input, same verdict, every time, no model judgement. The gate
 checks dead URLs (from a recorded check result; this module never
 fetches the network), age, thin content, red-flag language,
 seniority mismatch, missing company/title/URL, duplicates, pay

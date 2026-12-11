@@ -1,4 +1,4 @@
-# Providers — Firecrawl-agnostic data layer
+# Providers: Firecrawl-agnostic data layer
 
 One interface per capability, many interchangeable adapters. The hunt is
 never locked to one vendor: free tiers run first, every result names the
@@ -13,14 +13,14 @@ tier that served it, and paid spend is off until the user approves a cap.
 
 Foundation (`base.py`): typed result dataclasses, error types
 (`NotConnected` with connect link, `OutOfCredits`, `AuthFailed`,
-`BudgetExceeded`), a `BudgetGuard`, and `run_waterfall` — cheapest
+`BudgetExceeded`), a `BudgetGuard`, and `run_waterfall`, cheapest
 adapter first, not-connected providers skipped with their connect link
 recorded, empty/failed tiers named in `attempts`, never a silent
 downgrade.
 
 Registry (`registry.py`): the provider catalogue (capabilities, connect
 URL, key env var, free tier, cost rank), `capability_probe(env)` for
-connected/missing status, and `connect_step()` — the generalised step 1.
+connected/missing status, and `connect_step()`, the generalised step 1.
 It shows each missing provider's connect link and what it unlocks, then
 the hunt runs with the available tiers. It never blocks.
 
@@ -73,7 +73,7 @@ to the free default and the hunt completes.
 Partly. Verified live 2026-12-11:
 
 - `alexandria_library_search` (the catalogue: contracts, inputs,
-  pricing lines) is **free** — "Free; does not run providers."
+  pricing lines) is **free**, "Free; does not run providers."
 - `alexandria_library_read` (running a provider) **bills Firecrawl
   credits** per provider rate, drawn from the account's plan allowance.
   The free plan allowance observed on the connected account was
@@ -107,9 +107,9 @@ capped probe confirms them on your account.
 
 | Provider | Free allowance | Cost after / per call | Runs on free tier |
 |---|---|---|---|
-| Free keyless feeds | Keyless public feeds | — | Job rows (remote-leaning) |
-| Own corpus | Built from ingested postings | — | Salary percentiles + n |
-| Web search + scrape | No account needed | — | Talks/podcasts/blogs/posts |
+| Free keyless feeds | Keyless public feeds | None | Job rows (remote-leaning) |
+| Own corpus | Built from ingested postings | None | Salary percentiles + n |
+| Web search + scrape | No account needed | None | Talks/podcasts/blogs/posts |
 | Hirebase direct | 1,000 jobs + 100 companies + 5 salary benchmarks/mo, no card | Starter $99/mo | Jobs with salary + apply link, benchmarks, hiring-manager lookups |
 | Firecrawl (+ Alexandria) | 1,000 credits/mo on the free plan (observed) | Paid plans add credits; provider rates above | jobs_search, people search/enrich, Alexandria routes to Hirebase/BlitzAPI/Apollo/HarvestAPI/Hunter |
 | Hunter direct | 50 credits/mo, API included | Paid plans after | Domain email find/verify |
@@ -129,7 +129,7 @@ Firecrawl's job-search launch page,
 <https://alexandria.firecrawl.dev/go/jobtools>, offers a plugin/deep-link
 route for chat harnesses ("connect Firecrawl, paste your resume, run
 the hunt from one chat"). It is credited here as one harness option
-among the agnostic adapters above — the same capabilities are reachable
+among the agnostic adapters above, the same capabilities are reachable
 through this package's provider interfaces with any agent, and each
 provider keeps its own generalised connect link in the registry.
 
@@ -162,7 +162,7 @@ exposes no capability list beyond those claims.
   (`verified_only`) with Apollo-via-Alexandria fallback, tier renamed
   when the fallback serves
 - `recent_posts(PostsQuery)` → HarvestAPI via Alexandria, 90-day window
-- `credit_usage()`, `alexandria_catalogue(command)` — free reads
+- `credit_usage()`, `alexandria_catalogue(command)`, free reads
 
 Transport: injected callable (tests), else the hosted-MCP subprocess
 client when present, else direct HTTPS to the hosted MCP endpoint with
@@ -175,7 +175,7 @@ missing fields stay `None`, never invented.
 The MCP server's seven read-only provider tools and the UI
 Providers tab share one integration layer so they cannot drift:
 `provider_capabilities` (probe + connect links + free allowances),
-`job_table` (Top-10 Strong Fits / Best-Paying from stored jobs
+`job_table` (Top 10 strong fits / Best-Paying from stored jobs
 merged with provider rows), `salary_benchmark` (Hirebase → corpus,
 compared with floor-target-stretch; `corpus_only=True` for page
 renders so opening a page spends nothing), `find_execs` (selection
@@ -197,5 +197,5 @@ a cap.
 python3 -m unittest discover -s providers/tests -v
 ```
 
-159 tests. Fixture transports only — no live network in tests, no
+159 tests. Fixture transports only, no live network in tests, no
 keys, no spend. Standard library only, zero install.

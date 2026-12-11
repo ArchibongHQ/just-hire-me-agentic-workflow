@@ -45,7 +45,7 @@ def apply_feedback(state: Optional[dict], signal: str,
 
     ``components`` names the fit components the signal speaks to
     (e.g. the strongest components of a role the user liked). With
-    none named, the signal is recorded but moves nothing — feedback
+    none named, the signal is recorded but moves nothing, feedback
     must say what it is about.
     """
     state = state or new_feedback_state()

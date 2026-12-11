@@ -1,6 +1,6 @@
 """Submission attempt audit trail.
 
-Every attempt — submitted, blocked, refused, handed off, failed — is
+Every attempt, submitted, blocked, refused, handed off, failed, is
 one append-only record. Records form a SHA-256 hash chain so edits to
 history are detectable. Secrets (tokens, passwords, credentials) are
 stripped before anything is written. There is deliberately no update

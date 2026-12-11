@@ -5,13 +5,13 @@ dict: canonicalise, quality gate, ghost risk, true age, channel,
 route, proof, text similarity, pay screen, explainable fit, and a
 final applicability decision:
 
-- ``strong`` — passes the gate, meets the tailor bar, low ghost risk.
-- ``stretch`` — passes the gate and the show bar; worth a look, or
+- ``strong``, passes the gate, meets the tailor bar, low ghost risk.
+- ``stretch``, passes the gate and the show bar; worth a look, or
   worth tailoring with eyes open about the weak components.
-- ``manual-review`` — something a human must resolve first:
+- ``manual-review``, something a human must resolve first:
   ambiguous fields, unknown pay against a floor, currency mismatch,
   high ghost risk, or fit below the show bar but not rejected.
-- ``skip`` — hard gate failure. Reasons are always attached.
+- ``skip``, hard gate failure. Reasons are always attached.
 
 The decision advises; it never approves. Approval stays the user's.
 """

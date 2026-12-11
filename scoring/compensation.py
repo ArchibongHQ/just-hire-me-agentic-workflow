@@ -60,7 +60,7 @@ def parse_compensation(text: Any) -> dict:
     Returns min/max as written (sorted, with ``inverted_range``
     flagged when the text had them backwards), currency, period,
     annualised bounds, integrity flags and a confidence label.
-    Unparseable text yields ``parsed: False`` — never invented pay.
+    Unparseable text yields ``parsed: False``, never invented pay.
     """
     raw = str(text or "").strip()
     low = raw.lower()

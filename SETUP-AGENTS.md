@@ -6,13 +6,13 @@ and which parts run reduced when a capability is missing.
 
 ## Capabilities the workflow needs
 
-1. **Email read** — scan job alerts, follow links, check confirmations.
-2. **Web browse and form fill** — open apply pages, fill forms, upload files.
-3. **Scheduling** — run hunts, batches, digests, and heartbeats on time.
-4. **Model inference** — fit scoring, tailoring, cover letters, reviewer pass.
-5. **Tool calling** — drive the action contract in ACTION-API.md,
+1. **Email read**: scan job alerts, follow links, check confirmations.
+2. **Web browse and form fill**: open apply pages, fill forms, upload files.
+3. **Scheduling**: run hunts, batches, digests, and heartbeats on time.
+4. **Model inference**: fit scoring, tailoring, cover letters, reviewer pass.
+5. **Tool calling**: drive the action contract in ACTION-API.md,
    directly or through the MCP spec.
-6. **Persistent state** — board data, cursors, tracker, activity log.
+6. **Persistent state**: board data, cursors, tracker, activity log.
    In the reference build this is the Space database.
    Elsewhere it is whatever store the implementation provides.
 
@@ -27,7 +27,7 @@ Product features change often. Where this file is unsure, it says
 "verify against current docs" and states the capability requirement instead.
 Do not treat a requirement as proof the product has the feature.
 
-## Muse (Meta) — native
+## Muse (Meta): native
 
 The reference build. The board is a Muse Space.
 Model inference, connected Gmail, browser submission agents,
@@ -50,7 +50,7 @@ Setup shape:
 Reduced notes: if the machine sleeps, hunts sleep. Freshness is the cost.
 Form filling depends entirely on the browser tool you attach.
 
-## OpenClaw and Hermes — self-hosted
+## OpenClaw and Hermes: self-hosted
 
 Self-hosted always-on agents. The natural fit after Muse:
 your machine, your tools, your data.
@@ -178,18 +178,18 @@ is runnable today against the MCP server with fictional data:
 
 | Family | Script | Status |
 |---|---|---|
-| Muse (Meta) | `conformance/per-agent/muse.md` | UNTESTED — reference build exists; this script not yet run and recorded |
-| Claude Code | `conformance/per-agent/claude-code.md` | UNTESTED — human with an account must run it |
-| OpenClaw | `conformance/per-agent/openclaw.md` | UNTESTED — human with an account must run it |
-| Hermes | `conformance/per-agent/hermes.md` | UNTESTED — human with an account must run it |
-| Dots | `conformance/per-agent/dots.md` | UNTESTED — hosted product, no account available to the builders |
-| Claude Duet | `conformance/per-agent/claude-duet.md` | UNTESTED — hosted product, no account available to the builders |
-| Gemini Spark | `conformance/per-agent/gemini-spark.md` | UNTESTED — hosted product, no account available to the builders |
-| Grok Bot | `conformance/per-agent/grok-bot.md` | UNTESTED — hosted product, no account available to the builders |
-| Instinct | `conformance/per-agent/instinct.md` | UNTESTED — hosted product, no account available to the builders |
-| Hark Pro | `conformance/per-agent/hark-pro.md` | UNTESTED — hosted product, no account available to the builders |
-| Copilot Cowork | `conformance/per-agent/copilot-cowork.md` | UNTESTED — hosted product, no account available to the builders |
-| AGY | `conformance/per-agent/agy.md` | UNTESTED — hosted product, no account available to the builders |
+| Muse (Meta) | `conformance/per-agent/muse.md` | UNTESTED, reference build exists; this script not yet run and recorded |
+| Claude Code | `conformance/per-agent/claude-code.md` | UNTESTED, human with an account must run it |
+| OpenClaw | `conformance/per-agent/openclaw.md` | UNTESTED, human with an account must run it |
+| Hermes | `conformance/per-agent/hermes.md` | UNTESTED, human with an account must run it |
+| Dots | `conformance/per-agent/dots.md` | UNTESTED, hosted product, no account available to the builders |
+| Claude Duet | `conformance/per-agent/claude-duet.md` | UNTESTED, hosted product, no account available to the builders |
+| Gemini Spark | `conformance/per-agent/gemini-spark.md` | UNTESTED, hosted product, no account available to the builders |
+| Grok Bot | `conformance/per-agent/grok-bot.md` | UNTESTED, hosted product, no account available to the builders |
+| Instinct | `conformance/per-agent/instinct.md` | UNTESTED, hosted product, no account available to the builders |
+| Hark Pro | `conformance/per-agent/hark-pro.md` | UNTESTED, hosted product, no account available to the builders |
+| Copilot Cowork | `conformance/per-agent/copilot-cowork.md` | UNTESTED, hosted product, no account available to the builders |
+| AGY | `conformance/per-agent/agy.md` | UNTESTED, hosted product, no account available to the builders |
 
 Agent-led setup for every family: SETUP-FOR-AGENTS.md.
 

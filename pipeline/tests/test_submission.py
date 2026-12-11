@@ -115,7 +115,7 @@ class EmailTests(unittest.TestCase):
     def test_draft_builder(self):
         with tempfile.TemporaryDirectory() as tmp:
             draft = self.draft(tmp)
-            self.assertEqual(draft.subject, "Application for Analyst - "
+            self.assertEqual(draft.subject, "Application for Analyst: "
                                             "Example Candidate")
             self.assertIn("Example Co", draft.body)
             self.assertTrue(draft.requires_user_approval)

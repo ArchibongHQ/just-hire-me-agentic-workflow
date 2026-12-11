@@ -147,3 +147,27 @@ class GuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class MandatoryWritingPassTests(unittest.TestCase):
+    def test_banned_dash_zero_tolerance_no_voice_override(self):
+        from jaw_writing import mandatory_writing_pass
+        banned = chr(0x2014)
+        sample = f"I write like this {banned} short notes {banned} plain."
+        result = mandatory_writing_pass(
+            f"Furthermore, seamless work {banned} done well {banned} "
+            "unlocks 42% growth in 2025.",
+            kind="prose", voice_sample=sample)
+        self.assertTrue(result["passed"], result)
+        self.assertEqual(result["text"].count(banned), 0)
+        self.assertIn("42%", result["text"])
+        self.assertNotIn("seamless", result["text"].lower())
+        self.assertNotIn("unlock", result["text"].lower())
+
+    def test_unslop_interface_copy(self):
+        from jaw_writing import mandatory_writing_pass
+        result = mandatory_writing_pass(
+            "Welcome back!\nUnlock seamless growth!",
+            kind="ui")
+        self.assertNotIn("!", result["text"])
+        self.assertNotIn("welcome back", result["text"].lower())

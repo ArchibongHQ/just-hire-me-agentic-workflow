@@ -124,7 +124,7 @@ def seed(store):
         "requirement_evidence_map": {
             "Acute-care experience": "Evidence found: 6 years in acute care",
             "Triage": "Evidence found: triage lead, 40-bed unit",
-            "Dialysis": "Not found — not claimed"}})
+            "Dialysis": "Not found, not claimed"}})
     store.save_checklist_result(packet, [
         {"item": "User approved the role", "passed": True, "detail": ""},
         {"item": "Removed from master: nothing", "passed": True,

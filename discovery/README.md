@@ -1,7 +1,7 @@
 # Discovery: sources, adapters, scheduling, health
 
 Finds roles from official employer boards, offered feeds, community
-threads, email alerts, and (optionally, keyed) an aggregator — and
+threads, email alerts, and (optionally, keyed) an aggregator, and
 returns every find as the same canonical job dict. Python standard
 library only. Tests run offline against fixtures; no live network, no
 account, no key.
@@ -37,7 +37,7 @@ source exposes it: Greenhouse `first_published` over `updated_at`,
 Ashby `publishedAt`, Workable `published_on` over `created_at`, Atom
 `published` over `updated`. An edit stamp never poses as the posting
 date. Relative hints are resolved against a caller-supplied `now`
-and kept verbatim. Unknown stays `None` — the fetch date and the
+and kept verbatim. Unknown stays `None`, the fetch date and the
 email date are never substituted. Freshness rings downstream depend
 on this honesty.
 
@@ -55,9 +55,9 @@ One adapter per source. An adapter provides:
 
 - `build_url(config) -> str`, or `build_request(config) -> (url, body)`
   for POST endpoints (Workday);
-- `parse(payload, **context) -> list[dict]` — pure, fixture-testable,
+- `parse(payload, **context) -> list[dict]`: pure, fixture-testable,
   no network, no clock except an explicit `now=`;
-- optionally `fetch(config, opener=None)` — the only impure step.
+- optionally `fetch(config, opener=None)`, the only impure step.
 
 `registry.validate_adapter(source_id, adapter)` checks the contract.
 Contract rules: public endpoints and offered feeds only; first-
@@ -75,7 +75,7 @@ failures reported to source health, never swallowed as empty success.
 | YC Work at a Startup | C | manual | deep-link | 24h | `query`, `role` |
 | Regional / field boards | C | regional_board | manual sweep | weekly | board list |
 | Talent platforms | C | talent_platform | profile | weekly | platform list |
-| LinkedIn, Indeed | C | manual | **hunt-only** | 24h | — |
+| LinkedIn, Indeed | C | manual | **hunt-only** | 24h | None |
 
 ## Tier A: ATS public endpoints (`ats.py`)
 
@@ -106,8 +106,8 @@ jobs = ats.fetch("greenhouse",
 **User-Agent note.** Several of these endpoints answer `403` to the
 default `Python-urllib` agent string while serving the same payload
 to ordinary browsers. `fetch.py` therefore sends a real browser
-User-Agent by default. That is not a disguise for scraping — the
-endpoints are public and the rate is one board sweep per cadence —
+User-Agent by default. That is not a disguise for scraping, the
+endpoints are public and the rate is one board sweep per cadence:
 it is the difference between the endpoint working and not. Pass
 `user_agent=` to identify your own client instead. One request per
 board per run, 30s timeout, 10 MB cap; do not tighten cadences to
@@ -117,7 +117,7 @@ hammer a board.
 
 Tier A is driven by a user-owned seed list of target employers and
 the board each publishes on. Board tokens are explicit, never
-guessed — a wrong token fetches another company's board.
+guessed, a wrong token fetches another company's board.
 
 ```json
 [
@@ -143,21 +143,21 @@ it joins the weekly sweep instead of inventing an endpoint. Example:
 
 ## Feeds, community, alerts
 
-- **`feeds.py`** — one generic RSS 2.0 / Atom adapter for any board
+- **`feeds.py`**: one generic RSS 2.0 / Atom adapter for any board
   that offers a feed. Register each named board feed as a config
   (`feed_url`, optional `company`/`publisher` labels). Only offered
   feeds; a rendered page is never scraped. "Company: Role" and
   "Role at Company" titles are split; undated items stay undated.
-- **`community.py`** — Hacker News "Who is hiring?" parser for both
+- **`community.py`**: Hacker News "Who is hiring?" parser for both
   the Algolia and Firebase public API shapes. Top-level comments
   only; the conventional `Company | Role | Location` first line is
   split, the first external link becomes the job URL, contact email
   is captured in provenance. Human-written posts: verify on the
   employer's page before tailoring.
-- **YC Work at a Startup** — manual/deep-link registry entry only
+- **YC Work at a Startup**: manual/deep-link registry entry only
   (`registry.yc_deep_link(query, role, location)`). No scraping; a
   startup found there becomes a Tier A seed via its own ATS board.
-- **`alerts.py`** — Google Alerts email parser. Unwraps
+- **`alerts.py`**: Google Alerts email parser. Unwraps
   `google.com/url?...&url=` result links, drops Google's own
   settings/help links, flags hunt-only targets. An alert is a lead:
   `date_posted` is always `None`, the email date lives in
@@ -176,12 +176,12 @@ urls)` ranks the external mirrors and reports blocked URLs
 separately. `BLOCKED_APPLY_DOMAINS` (LinkedIn, Indeed, Glassdoor,
 and other in-platform-apply aggregators) must never receive an
 application from this workflow. If no mirror exists, record "only
-in-platform apply found" and stop — never fall back to Easy Apply.
+in-platform apply found" and stop, never fall back to Easy Apply.
 
 ## Regional boards and talent platforms (`regional.py`)
 
 Regional/field boards (examples shipped: Jobberman, MyJobMag, Hot
-Nigerian Jobs — swap per user region/field) run as a **weekly manual
+Nigerian Jobs, swap per user region/field) run as a **weekly manual
 sweep**: configured board list, `sweep_due()` check, and a
 record-per-find checklist. `access: "crawl"` is rejected by
 validation; a board that offers a feed moves to the `rss` source.
@@ -201,21 +201,21 @@ due, disabled sources never are, degraded sources back off (cadence
 priority. `schedule_summary()` gives status-screen counts.
 
 `health.HealthLog` appends one record per attempt (JSON Lines file
-optional): success with jobs found — zero jobs on a quiet board is
-still success — or failure with a classified `error_kind`
+optional): success with jobs found, zero jobs on a quiet board is
+still success, or failure with a classified `error_kind`
 (`http_403`, `http_404`, `http_429_rate_limited`, `timeout`,
 `bad_payload`, `network`). Query strings are stripped before
 logging, so keys never reach the log. `evaluate_health()` marks a
 source **degraded** after 3 consecutive failures or silence beyond
 3× its cadence; degraded sources are backed off and surfaced, never
-silently dropped — a 404ing board may have moved, not closed.
+silently dropped, a 404ing board may have moved, not closed.
 
 ## Keyed aggregator and the paid-source budget
 
 `jsearch.py` is optional and fenced twice: **off without the user's
 own API key** (none bundled, none read from a file, never logged),
 and every call passes `budget.BudgetGuard`, whose **default limit is
-zero** — so even with a key, nothing runs until the user sets a
+zero**, so even with a key, nothing runs until the user sets a
 spend budget (money and/or call count, per period). Every result
 labels its `publisher`; a hunt-only publisher's listing is marked
 `hunt_only` with no apply URL; dates carry
@@ -247,5 +247,5 @@ Alerts email, registry contract, seed loading/validation, health
 degradation, scheduler due/backoff ordering, mirror hunt and blocked
 list, regional sweep validation, talent checklist doc parity,
 JSearch publisher labelling and key/budget refusals, and the budget
-guard. Fetch paths are exercised only through fake openers — the
+guard. Fetch paths are exercised only through fake openers, the
 suite makes no network calls.
