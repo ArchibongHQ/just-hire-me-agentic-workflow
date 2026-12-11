@@ -11,7 +11,7 @@ fresh jobs, checks fit, and tailors your resume and cover letter.
 Nothing is sent until you approve it.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.4.1](https://img.shields.io/badge/status-v0.4.1-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.4.2](https://img.shields.io/badge/status-v0.4.2-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -361,7 +361,7 @@ The pieces, and who drives them:
 | `jaw_platform/` | Extra MCP tools, LLM adapters, cost cap, digest, dashboard data, evals, launcher. | Your agent |
 | `docs/playbooks/` | LinkedIn profile rebuild and credential/visa evidence playbooks. You do the profile actions. | You |
 | `state/` | Portable state store: jobs, packets, profile, referrals, events, cursors, benchmark. One SQLite file. | Everything |
-| `ui/` | The board: Review, Pipeline, Providers, Referrals, Tracker, Settings. Standard library only. | You |
+| `ui/` | The board: Review, Pipeline, Providers, Referrals, Tracker, Settings. Pipeline shows queue ages, items per hour, oldest age, and ETA to drain. Standard library only. | You |
 | `runner/` | Browser submission runner (Playwright/Chromium): form fill and upload on external apply pages only. | Your agent |
 | `email/` | Email lane: IMAP alert scan and confirmation checks for Outlook, Yahoo, self-hosted mail. | Your agent |
 | `conformance/` | Mock MCP client harness plus one install-test script per agent family. | Setup |
@@ -612,9 +612,9 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.1 (500 unit tests): writing gate 6, state 26,
+Test counts at v0.4.2 (517 unit tests): writing gate 6, state 26,
 MCP server 36, UI 10, email 23, runner 13, scoring 62, writing 41,
-discovery 60, pipeline 44, jaw_platform 20, providers 159, plus the export
+discovery 60, pipeline 61, jaw_platform 20, providers 159, plus the export
 round-trip checks and the conformance harness. Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
