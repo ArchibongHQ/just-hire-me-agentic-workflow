@@ -1,0 +1,41 @@
+{
+  "status": "OK",
+  "data": [
+    {
+      "job_id": "js-1",
+      "employer_name": "Example Fintech Ltd",
+      "job_title": "Product Manager",
+      "job_publisher": "LinkedIn",
+      "job_apply_link": "https://www.linkedin.com/jobs/view/123456",
+      "job_apply_is_direct": false,
+      "job_city": "Lagos",
+      "job_state": "Lagos",
+      "job_country": "NG",
+      "job_is_remote": false,
+      "job_employment_type": "FULLTIME",
+      "job_posted_at_datetime_utc": "2026-12-10T06:00:00.000Z",
+      "job_description": "Own payments.",
+      "job_min_salary": null,
+      "job_max_salary": null
+    },
+    {
+      "job_id": "js-2",
+      "employer_name": "Sample Health Ltd",
+      "job_title": "Backend Engineer",
+      "job_publisher": "Greenhouse",
+      "job_apply_link": "https://boards.greenhouse.io/samplehealth/jobs/7",
+      "job_apply_is_direct": true,
+      "job_city": null,
+      "job_state": null,
+      "job_country": "NG",
+      "job_is_remote": true,
+      "job_employment_type": "FULLTIME",
+      "job_posted_at_datetime_utc": "2026-12-09T06:00:00.000Z",
+      "job_description": "APIs.",
+      "job_min_salary": 60000,
+      "job_max_salary": 90000,
+      "job_salary_currency": "USD",
+      "job_salary_period": "YEAR"
+    }
+  ]
+}

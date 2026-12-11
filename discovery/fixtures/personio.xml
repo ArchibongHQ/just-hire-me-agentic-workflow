@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<workzag-jobs>
+  <position>
+    <id>1234567</id>
+    <name>People Operations Partner</name>
+    <office>Munich</office>
+    <department>People</department>
+    <employmentType>permanent</employmentType>
+    <seniority>experienced</seniority>
+    <schedule>full-time</schedule>
+    <createdAt>2026-12-04T09:15:00+01:00</createdAt>
+    <jobDescriptions>
+      <jobDescription><name>About the role</name>
+        <value>&lt;p&gt;Run people ops.&lt;/p&gt;</value></jobDescription>
+    </jobDescriptions>
+  </position>
+</workzag-jobs>

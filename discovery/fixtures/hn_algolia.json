@@ -1,0 +1,25 @@
+{
+  "hits": [
+    {
+      "objectID": "40000001",
+      "author": "founder_a",
+      "parent_id": 39999999,
+      "created_at": "2026-12-01T15:00:00Z",
+      "comment_text": "Example Robotics | Robotics Engineer | Remote (Worldwide) | Full-time<p>We build robots. Apply at https://boards.greenhouse.io/examplerobotics/jobs/9 or mail jobs@examplerobotics.example.invalid</p>"
+    },
+    {
+      "objectID": "40000002",
+      "author": "reply_b",
+      "parent_id": 40000001,
+      "created_at": "2026-12-01T16:00:00Z",
+      "comment_text": "Are you hiring interns?"
+    },
+    {
+      "objectID": "40000003",
+      "author": "founder_c",
+      "parent_id": 39999999,
+      "created_at": "2026-12-01T17:00:00Z",
+      "comment_text": "Sample Grid | Product Manager | Lagos, Nigeria | Hybrid<p>Energy products.</p>"
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+[
+  {
+    "id": "lv-1",
+    "text": "Product Manager",
+    "categories": {
+      "location": "Remote",
+      "team": "Product",
+      "commitment": "Full-time",
+      "department": "Product"
+    },
+    "hostedUrl": "https://jobs.lever.co/samplehealth/lv-1",
+    "applyUrl": "https://jobs.lever.co/samplehealth/lv-1/apply",
+    "createdAt": 1796904000000,
+    "workplaceType": "remote",
+    "descriptionPlain": "Own the roadmap.",
+    "lists": [
+      {
+        "text": "Requirements",
+        "content": "<li>3 years PM</li>"
+      }
+    ]
+  }
+]

@@ -1,0 +1,35 @@
+[
+  {
+    "company": "Example Fintech Ltd",
+    "ats": "greenhouse",
+    "board_token": "examplefintech",
+    "priority": 1,
+    "notes": "Example seed; replace with a real target board token."
+  },
+  {
+    "company": "Sample Health Ltd",
+    "ats": "lever",
+    "site": "samplehealth",
+    "priority": 2
+  },
+  {
+    "company": "Example Labs",
+    "ats": "ashby",
+    "org": "examplelabs",
+    "priority": 2
+  },
+  {
+    "company": "Example Bank Group",
+    "ats": "workday",
+    "tenant": "examplebank",
+    "site": "External",
+    "wd_host": "wd5",
+    "priority": 3
+  },
+  {
+    "company": "Local Example Ltd",
+    "ats": "manual",
+    "priority": 4,
+    "notes": "No public board endpoint; weekly manual sweep."
+  }
+]
