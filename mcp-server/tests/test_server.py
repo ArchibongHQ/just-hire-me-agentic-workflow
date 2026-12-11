@@ -1,0 +1,487 @@
+"""Tests for the standalone MCP server.
+
+Run from the mcp-server folder:
+    python3 -m unittest discover -s tests -v
+
+Uses the real ../state/jaw_state store when present; otherwise the stub
+in tests/stub_jaw_state/. Force the stub with JAW_TEST_USE_STUB=1.
+A separate test class always exercises the stub directly.
+Temp DBs only. No network except localhost HTTP transport test.
+"""
+import base64
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+import urllib.request
+import zipfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+SERVER_DIR = HERE.parent
+PACKAGE_DIR = SERVER_DIR.parent
+sys.path.insert(0, str(SERVER_DIR))
+
+import server  # noqa: E402
+
+REAL_STATE = PACKAGE_DIR / "state"
+USE_STUB = os.environ.get("JAW_TEST_USE_STUB") == "1" or not (
+    REAL_STATE / "jaw_state").exists()
+TOKEN = "test-user-token"
+USER = {"user_token": TOKEN, "user_initiated": True}
+
+MASTER = """Alex Example
+alex@example.com | +10000000000
+Product Manager
+- Built roadmap and backlog process for a payments product used by 40000 users, lifting activation by 18 percent.
+- Ran a/b testing and analytics dashboards with sql, raising conversion from 3.1 to 4.2 percent.
+- Led cross-functional delivery with stakeholders across 3 teams and shipped 12 launches.
+Skills: product management, roadmap, sql, analytics, a/b testing, stakeholders, backlog, payments, conversion, activation
+"""
+
+
+def hours_ago(hours):
+    return (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat()
+
+
+def load_stub_store_class():
+    path = HERE / "stub_jaw_state" / "jaw_state" / "__init__.py"
+    spec = importlib.util.spec_from_file_location("stub_jaw_state", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.Store
+
+
+def make_server(token=TOKEN, use_stub=None):
+    if use_stub is None:
+        use_stub = USE_STUB
+    if use_stub:
+        store = load_stub_store_class()(":memory:")
+        return server.McpServer(server.Context(
+            server.StoreAdapter(store), token))
+    tmp = tempfile.mkdtemp(prefix="jaw-test-")
+    return server.build_server(db_path=str(Path(tmp) / "test.db"),
+                               user_token=token)
+
+
+class ToolCase(unittest.TestCase):
+    use_stub = None
+
+    def setUp(self):
+        self._old_runner = os.environ.get("JAW_RUNNER")
+        os.environ["JAW_RUNNER"] = "off"
+        self.srv = make_server(use_stub=self.use_stub)
+        self.call("update_profile", {"profile": {
+            "name": "Alex Example", "email": "alex@example.com",
+            "phone": "+10000000000", "master_resume": MASTER,
+            "home_country": "Nigeria"}})
+
+    def tearDown(self):
+        if self._old_runner is None:
+            os.environ.pop("JAW_RUNNER", None)
+        else:
+            os.environ["JAW_RUNNER"] = self._old_runner
+
+    def call(self, name, args=None):
+        response = self.srv.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": args or {}}})
+        return response["result"]
+
+    def ok(self, name, args=None):
+        result = self.call(name, args)
+        self.assertFalse(result["isError"],
+                         f"{name} failed: {result['content'][0]['text']}")
+        return json.loads(result["content"][0]["text"])
+
+    def err(self, name, args=None):
+        result = self.call(name, args)
+        self.assertTrue(result["isError"],
+                        f"{name} should have failed: {result}")
+        return result["content"][0]["text"]
+
+    def save_job(self, title="Product Manager", company="Acme",
+                 posted=None, description=None, **extra):
+        job = {"title": title, "company": company,
+               "url": f"https://boards.example.com/jobs/{company}-{title}"
+                      .replace(" ", "-"),
+               "posted_at": posted or hours_ago(2),
+               "description": description or (
+                   "Worldwide remote role. Need product management, "
+                   "roadmap, sql, analytics and a/b testing experience. "
+                   "Experience with stakeholders and backlog work."),
+               "fit_score": 80}
+        job.update(extra)
+        return self.ok("save_discovered_jobs", {"jobs": [job]})
+
+
+class TestToolList(ToolCase):
+    def test_29_tools_and_7_user_only(self):
+        response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
+                                    "method": "tools/list"})
+        tools = response["result"]["tools"]
+        self.assertEqual(len(tools), 29)
+        user_only = [t["name"] for t in tools
+                     if t.get("annotations", {}).get("userOnly")]
+        self.assertEqual(sorted(user_only),
+                         sorted(server.USER_ONLY_TOOLS))
+        self.assertEqual(len(user_only), 7)
+        for tool in tools:
+            self.assertIn("inputSchema", tool)
+
+    def test_initialize_and_ping(self):
+        response = self.srv.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05"}})
+        self.assertEqual(response["result"]["serverInfo"]["name"],
+                         "just-hire-me-agentic-workflow")
+        ping = self.srv.handle({"jsonrpc": "2.0", "id": 2,
+                                "method": "ping"})
+        self.assertEqual(ping["result"], {})
+
+
+class TestFullFlow(ToolCase):
+    def test_save_refuse_approve_prepare_checklist_submit(self):
+        saved = self.save_job()
+        job_id = saved["saved"][0]["id"]
+        self.assertEqual(saved["saved"][0]["ring"], "ring1")
+        self.assertEqual(saved["saved"][0]["status"], "awaiting_approval")
+
+        # Automation approval is refused, with and without a fake token.
+        self.err("approve_all_roles")
+        self.err("approve_all_roles",
+                 {"user_token": "wrong", "user_initiated": True})
+        self.err("set_job_status",
+                 {"job_id": job_id, "decision": "approve"})
+        events = self.ok("list_jobs")["recent_events"]
+        self.assertTrue(any(e["type"] == "approval_blocked"
+                            for e in events))
+
+        # Tailoring before approval is refused.
+        self.err("prepare_packet", {"job_id": job_id})
+
+        # The user approves.
+        approved = self.ok("approve_all_roles", USER)
+        self.assertEqual(approved["approved_job_ids"], [job_id])
+
+        # Deterministic packet: diff proof removed=[].
+        packet = self.ok("prepare_packet", {"job_id": job_id})
+        self.assertEqual(packet["diff_proof"]["removed"], [])
+        self.assertEqual(packet["status"], "ready")
+        self.assertTrue(packet["requirement_evidence_map"])
+
+        # Submit before materials approval: checklist blocks, item named.
+        message = self.err("request_submission", {"job_id": job_id})
+        self.assertIn("packet_approved_or_auto_mode", message)
+
+        # User approves materials; checklist passes; no runner installed.
+        self.ok("decide_packet", {"packet_id": packet["packet_id"],
+                                  "decision": "approved", **USER})
+        result = self.ok("request_submission", {"job_id": job_id})
+        self.assertEqual(result["outcome"], "runner_not_installed")
+        self.assertEqual(len(result["checklist"]), 16)
+        self.assertTrue(all(i["passed"] for i in result["checklist"]),
+                        result["checklist"])
+
+        # Role stays ready; nothing was faked as sent.
+        state = self.ok("get_workflow_state")
+        self.assertEqual([j["id"] for j in state["ready_to_submit"]],
+                         [job_id])
+
+    def test_no_token_configured_refuses_everything(self):
+        srv = make_server(token="", use_stub=self.use_stub)
+        response = srv.handle({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": "approve_all_roles",
+                       "arguments": {"user_token": "",
+                                     "user_initiated": True}}})
+        self.assertTrue(response["result"]["isError"])
+        self.assertIn("JAW_USER_TOKEN is not set",
+                      response["result"]["content"][0]["text"])
+
+
+class TestKeywordLists(ToolCase):
+    def test_blacklist_wins_over_whitelist(self):
+        self.ok("update_profile", {"profile": {
+            "whitelist": ["Product Manager"],
+            "blacklist": ["Associate Product Manager"]}})
+        saved = self.save_job(title="Associate Product Manager")
+        self.assertEqual(saved["saved"][0]["status"], "filtered")
+        self.assertIn("Blacklisted", saved["saved"][0]["fit_reason"])
+        # Approve All never takes it.
+        self.assertEqual(self.ok("approve_all_roles", USER)["count"], 0)
+
+    def test_whitelist_shows_in_review_despite_low_fit(self):
+        saved = self.save_job(title="Associate Product Manager",
+                              company="Beta", fit_score=10)
+        self.assertEqual(saved["saved"][0]["status"], "awaiting_approval")
+        self.assertIn("Whitelisted", saved["saved"][0]["fit_reason"])
+
+    def test_saving_blacklist_rechecks_board_but_skipped_stays(self):
+        keep = self.save_job(company="KeepCo")["saved"][0]["id"]
+        skip = self.save_job(company="SkipCo")["saved"][0]["id"]
+        self.ok("set_job_status", {"job_id": skip, "decision": "skip",
+                                   **USER})
+        self.ok("update_profile",
+                {"profile": {"blacklist": ["Product Manager"]}})
+        jobs = {j["id"]: j for j in self.ok("list_jobs")["jobs"]}
+        self.assertEqual(server.job_status(jobs[keep]), "filtered")
+        self.assertEqual(server.job_status(jobs[skip]), "skipped")
+
+
+class TestRingsAndEligibility(ToolCase):
+    def test_ring3_manual_browse_promote_then_approve(self):
+        saved = self.save_job(posted=hours_ago(24 * 10))
+        job_id = saved["saved"][0]["id"]
+        self.assertEqual(saved["saved"][0]["ring"], "ring3")
+        self.assertEqual(saved["saved"][0]["status"], "manual_browse")
+        self.assertEqual(self.ok("approve_all_roles", USER)["count"], 0)
+        self.ok("promote_from_manual_browse", {"job_id": job_id, **USER})
+        self.assertEqual(self.ok("approve_all_roles", USER)["count"], 1)
+
+    def test_over_30_days_dropped_and_unknown_ring(self):
+        saved = self.save_job(posted=hours_ago(24 * 40))
+        self.assertEqual(saved["saved_count"], 0)
+        self.assertEqual(saved["dropped"][0]["reason"],
+                         "over_30_days_dropped")
+        scan = self.ok("save_scan_results", {"jobs": [{
+            "title": "Product Manager", "company": "ScanCo",
+            "url": "https://boards.example.com/scan/1",
+            "message_id": "msg-1"}]})
+        self.assertEqual(scan["saved"][0]["ring"], "unknown")
+        self.assertEqual(scan["saved"][0]["status"], "manual_browse")
+
+    def test_country_restricted_refused_at_prepare(self):
+        saved = self.save_job(
+            company="RestrictedCo",
+            description="You must be based in the US. US citizens only. "
+                        "Need product management and roadmap experience.")
+        job_id = saved["saved"][0]["id"]
+        self.assertEqual(saved["saved"][0]["eligibility"],
+                         "country_restricted")
+        self.ok("set_job_status", {"job_id": job_id,
+                                   "decision": "approve", **USER})
+        message = self.err("prepare_packet", {"job_id": job_id})
+        self.assertIn("country-restricted", message)
+
+
+class TestChecklistBlock(ToolCase):
+    def test_removed_content_and_banned_phrase_block_send(self):
+        job_id = self.save_job()["saved"][0]["id"]
+        self.ok("approve_all_roles", USER)
+        bad_resume = "Alex Example\nalex@example.com\nShort resume."
+        packet = self.ok("save_packet", {
+            "job_id": job_id, "tailored_resume": bad_resume,
+            "cover_letter": "I am excited to apply for the Product "
+                            "Manager role at Acme.\n\nI delve into "
+                            "synergy.\n\nThank you.\n\nAlex Example",
+            "keyword_coverage_percent": 50,
+            "requirement_evidence_map": [
+                {"requirement": "roadmap", "status": "Evidence found",
+                 "evidence": "roadmap"}]})
+        self.assertTrue(packet["diff_proof"]["removed"])
+        self.ok("decide_packet", {"packet_id": packet["packet_id"],
+                                  "decision": "approved", **USER})
+        message = self.err("request_submission", {"job_id": job_id})
+        self.assertIn("resume_proof_add_only", message)
+        self.assertIn("anti_sameness", message)
+
+
+class TestBatchesAndStubs(ToolCase):
+    def test_drive_workflow_batches_at_most_3(self):
+        for index in range(5):
+            self.save_job(company=f"BatchCo{index}")
+        self.ok("approve_all_roles", USER)
+        result = self.ok("drive_workflow")
+        made = [t for t in result["tailored"] if "packet_id" in t]
+        self.assertEqual(len(made), 3)
+        self.assertIn("still queued 2", result["summary"])
+
+    def test_honest_stubs(self):
+        discovery = self.ok("refresh_discovery")
+        self.assertFalse(discovery["results_invented"])
+        self.assertIn("save_discovered_jobs", discovery["next_step"])
+        digest = self.ok("refresh_digest")
+        self.assertFalse(digest["results_invented"])
+        status = self.ok("refresh_application_status")
+        self.assertEqual(status["status"], "not_configured")
+        heartbeat = self.ok("send_heartbeat")
+        self.assertFalse(heartbeat["sent_externally"])
+        cycle = self.ok("run_automation_cycle")
+        self.assertIn("automation cycle:", cycle["summary"])
+
+    def test_import_resume_text_docx_and_pdf(self):
+        result = self.ok("import_resume_file", {
+            "filename": "resume.txt", "text": MASTER})
+        self.assertEqual(result["parsed_fields"]["email"],
+                         "alex@example.com")
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr(
+                "word/document.xml",
+                "<w:document><w:body><w:p><w:r><w:t>Alex Example"
+                "</w:t></w:r></w:p><w:p><w:r><w:t>alex@example.com"
+                "</w:t></w:r></w:p></w:body></w:document>")
+        result = self.ok("import_resume_file", {
+            "filename": "resume.docx",
+            "content_base64": base64.b64encode(
+                buffer.getvalue()).decode()})
+        self.assertGreater(result["chars"], 10)
+        message = self.err("import_resume_file", {
+            "filename": "resume.pdf",
+            "content_base64": base64.b64encode(b"%PDF-fake").decode()})
+        self.assertIn("PDF", message)
+
+    def test_linkedin_external_link_refused(self):
+        job_id = self.save_job()["saved"][0]["id"]
+        self.err("save_external_apply_link", {
+            "job_id": job_id,
+            "external_apply_url": "https://www.linkedin.com/jobs/1"})
+        result = self.ok("save_external_apply_link",
+                         {"job_id": job_id, "not_found": True})
+        self.assertIsNone(result["external_apply_url"])
+
+
+class TestRunnerHook(ToolCase):
+    def _ready_job(self):
+        job_id = self.save_job()["saved"][0]["id"]
+        self.ok("approve_all_roles", USER)
+        packet = self.ok("prepare_packet", {"job_id": job_id})
+        self.ok("decide_packet", {"packet_id": packet["packet_id"],
+                                  "decision": "approved", **USER})
+        return job_id
+
+    def _fake_runner(self, body):
+        folder = tempfile.mkdtemp(prefix="jaw-runner-")
+        Path(folder, "jaw_runner.py").write_text(body)
+        os.environ["JAW_RUNNER"] = "on"
+        os.environ["JAW_RUNNER_PATH"] = folder
+        self.addCleanup(os.environ.pop, "JAW_RUNNER_PATH", None)
+        sys.modules.pop("jaw_runner", None)
+        self.addCleanup(sys.modules.pop, "jaw_runner", None)
+
+    def test_runner_submitted_with_confirmation(self):
+        job_id = self._ready_job()
+        self._fake_runner(
+            "def submit(job, packet):\n"
+            "    return {'outcome': 'submitted',\n"
+            "            'confirmation': 'Thank you for applying.'}\n")
+        result = self.ok("request_submission", {"job_id": job_id})
+        self.assertEqual(result["outcome"], "submitted")
+        jobs = {j["id"]: j for j in self.ok("list_jobs")["jobs"]}
+        self.assertEqual(server.job_status(jobs[job_id]), "applied")
+
+    def test_runner_unconfirmed_is_blocked_not_submitted(self):
+        job_id = self._ready_job()
+        self._fake_runner(
+            "def submit(job, packet):\n"
+            "    return {'outcome': 'submitted_unconfirmed',\n"
+            "            'blocked_reason': 'no confirmation seen'}\n")
+        result = self.ok("request_submission", {"job_id": job_id})
+        self.assertEqual(result["outcome"], "blocked")
+        jobs = {j["id"]: j for j in self.ok("list_jobs")["jobs"]}
+        self.assertNotEqual(server.job_status(jobs[job_id]), "applied")
+
+
+class TestStubStoreFlow(TestFullFlow):
+    """The full flow against the stub, even when the real store exists."""
+    use_stub = True
+
+
+def subprocess_env(tmp):
+    env = dict(os.environ)
+    env["JAW_DB_PATH"] = str(Path(tmp) / "sub.db")
+    env["JAW_USER_TOKEN"] = TOKEN
+    env["JAW_RUNNER"] = "off"
+    if USE_STUB:
+        env["JAW_STATE_PATH"] = str(HERE / "stub_jaw_state")
+    return env
+
+
+class TestTransports(unittest.TestCase):
+    def test_stdio_initialize_tools_list_ping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "server"], cwd=SERVER_DIR,
+                env=subprocess_env(tmp), stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, text=True)
+            try:
+                requests = [
+                    {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                     "params": {"protocolVersion": "2024-11-05"}},
+                    {"jsonrpc": "2.0", "method": "notifications/initialized"},
+                    {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                    {"jsonrpc": "2.0", "id": 3, "method": "ping"},
+                ]
+                out, _ = proc.communicate(
+                    "\n".join(json.dumps(r) for r in requests) + "\n",
+                    timeout=30)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+            responses = [json.loads(line) for line in out.splitlines()
+                         if line.strip()]
+            self.assertEqual([r["id"] for r in responses], [1, 2, 3])
+            self.assertEqual(
+                len(responses[1]["result"]["tools"]), 29)
+
+    def test_http_initialize_tools_list_health(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = subprocess_env(tmp)
+            env["JAW_HTTP_PORT"] = "18765"
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "server"], cwd=SERVER_DIR, env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            try:
+                deadline = time.time() + 15
+                health = None
+                while time.time() < deadline:
+                    try:
+                        with urllib.request.urlopen(
+                                "http://127.0.0.1:18765/health",
+                                timeout=2) as resp:
+                            health = json.loads(resp.read())
+                        break
+                    except Exception:
+                        time.sleep(0.2)
+                self.assertEqual(health["status"], "ok")
+
+                def post(payload):
+                    request = urllib.request.Request(
+                        "http://127.0.0.1:18765/mcp",
+                        data=json.dumps(payload).encode(),
+                        headers={"Content-Type": "application/json"})
+                    with urllib.request.urlopen(request, timeout=5) as resp:
+                        body = resp.read()
+                        return resp.status, (json.loads(body)
+                                             if body else None)
+
+                status, init = post({"jsonrpc": "2.0", "id": 1,
+                                     "method": "initialize",
+                                     "params": {}})
+                self.assertEqual(status, 200)
+                self.assertIn("protocolVersion", init["result"])
+                status, _ = post({"jsonrpc": "2.0",
+                                  "method": "notifications/initialized"})
+                self.assertEqual(status, 202)
+                status, listed = post({"jsonrpc": "2.0", "id": 2,
+                                       "method": "tools/list"})
+                self.assertEqual(len(listed["result"]["tools"]), 29)
+            finally:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+
+
+if __name__ == "__main__":
+    print(f"state store under test: "
+          f"{'stub' if USE_STUB else 'real ../state/jaw_state'}")
+    unittest.main()

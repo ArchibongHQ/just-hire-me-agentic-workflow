@@ -1,0 +1,2563 @@
+#!/usr/bin/env python3
+"""Standalone MCP server for Just Hire Me (Agentic Workflow).
+
+Python 3.12, standard library only. No pip installs.
+Transports: stdio (default) and Streamable HTTP (POST /mcp).
+Protocol: MCP over JSON-RPC 2.0 (initialize, tools/list, tools/call, ping).
+
+State lives in the sibling `jaw_state` package (../state/). This server
+codes against that interface and adds an adapter layer so small naming
+differences in stored dicts do not break tools.
+
+Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
+- User-only tools need user_token == env JAW_USER_TOKEN and
+  user_initiated=true. If JAW_USER_TOKEN is unset they refuse everything.
+  Refusals are logged as `approval_blocked` events.
+- Tailoring refuses roles the user has not approved and
+  country-restricted roles. Tailoring is add-only.
+- Sending refuses packets that fail the 16-item checklist.
+- Batches are at most 3 tailored and 3 sends per pass.
+- LinkedIn is hunt-only. Nothing is ever sent inside LinkedIn.
+- Nothing is invented. Missing data is reported plainly.
+"""
+from __future__ import annotations
+
+import base64
+import hashlib
+import hmac
+import io
+import json
+import os
+import re
+import sys
+import zipfile
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+SERVER_NAME = "just-hire-me-agentic-workflow"
+SERVER_VERSION = "0.1.0"
+DEFAULT_PROTOCOL = "2024-11-05"
+BATCH_LIMIT = 3
+RATE_LIMIT_PER_SITE_PER_HOUR = 5
+STUCK_AFTER_HOURS = 4
+
+# Stock machine wording. Enforced in code (anti-sameness rule).
+BANNED_PHRASES = [
+    "delve", "leverage synergies", "synergy", "results-driven",
+    "detail-oriented professional", "passionate about", "excited to apply",
+    "i am writing to express my interest", "dynamic team player",
+    "think outside the box", "proven track record", "fast-paced environment",
+    "utilize", "facilitate", "in conclusion", "great question",
+    "cutting-edge", "game-changer", "world-class", "best-in-class",
+    "seamless", "robust solutions", "drive innovation", "spearheaded",
+    "tapestry", "realm", "furthermore", "moreover", "additionally,",
+    "it is important to note", "plays a crucial role", "crucial role",
+]
+
+# Keyword lexicon used by the deterministic tailoring stub. Agents may
+# supply better packets through save_packet; this stub never calls an LLM.
+KEYWORD_LEXICON = [
+    "product management", "roadmap", "roadmapping", "user research",
+    "a/b testing", "ab testing", "experimentation", "analytics", "sql",
+    "python", "javascript", "typescript", "react", "api", "apis",
+    "stakeholder management", "stakeholders", "prioritisation",
+    "prioritization", "backlog", "sprint", "agile", "scrum", "kanban",
+    "metrics", "kpi", "kpis", "okr", "okrs", "retention", "activation",
+    "conversion", "onboarding", "growth", "pricing", "monetisation",
+    "monetization", "payments", "fintech", "marketplace", "b2b", "b2c",
+    "saas", "mobile", "ios", "android", "web", "data analysis",
+    "dashboards", "funnel", "cohort", "segmentation", "wireframes",
+    "prototyping", "figma", "jira", "notion", "crm", "salesforce",
+    "hubspot", "customer interviews", "usability testing", "discovery",
+    "delivery", "launch", "go-to-market", "positioning", "messaging",
+    "competitive analysis", "market research", "requirements",
+    "user stories", "acceptance criteria", "documentation", "training",
+    "support", "operations", "automation", "ai", "machine learning",
+    "llm", "prompt engineering", "workflow", "integration", "integrations",
+    "security", "compliance", "accessibility", "localisation",
+    "localization", "internationalisation", "remote", "distributed team",
+    "cross-functional", "leadership", "mentoring", "hiring", "budget",
+    "forecasting", "reporting", "excel", "google sheets", "tableau",
+    "looker", "amplitude", "mixpanel", "segment", "hubspot",
+]
+
+STOPWORDS = set(
+    "the and for with you your our are will this that from have has who "
+    "work working team role job years year experience strong ability "
+    "skills including etc within across into about their they them then "
+    "than more most other such each all any can may should would".split()
+)
+
+USER_ONLY_TOOLS = {
+    "approve_all_roles", "approve_all_packets", "set_job_status",
+    "decide_packet", "override_fit", "promote_from_manual_browse",
+    "update_packet",
+}
+
+# ACTION-API.md name -> tool name (snake_case). Documented in README too.
+ACTION_NAME_MAP = {
+    "approveallroles": "approve_all_roles",
+    "approveallpackets": "approve_all_packets",
+    "setjobstatus": "set_job_status",
+    "decidepacket": "decide_packet",
+    "overridefit": "override_fit",
+    "promotefrommanualbrowse": "promote_from_manual_browse",
+    "updatepacket": "update_packet",
+    "getworkflowstate": "get_workflow_state",
+    "listjobs": "list_jobs",
+    "refreshdiscovery": "refresh_discovery",
+    "refreshdigest": "refresh_digest",
+    "savediscoveredjobs": "save_discovered_jobs",
+    "savescanresults": "save_scan_results",
+    "savejobdescription": "save_job_description",
+    "saveexternalapplylink": "save_external_apply_link",
+    "driveworkflow": "drive_workflow",
+    "runautomationcycle": "run_automation_cycle",
+    "preparepacket": "prepare_packet",
+    "savepacket": "save_packet",
+    "submitallready": "submit_all_ready",
+    "requestsubmission": "request_submission",
+    "checkstucksubmissions": "check_stuck_submissions",
+    "savesubmissionresult": "save_submission_result",
+    "refreshapplicationstatus": "refresh_application_status",
+    "sendheartbeat": "send_heartbeat",
+    "updateprofile": "update_profile",
+    "importresumefile": "import_resume_file",
+    "setapplicationdetails": "set_application_details",
+    "updatetrackerrow": "update_tracker_row",
+}
+
+
+class ToolError(Exception):
+    """Plain, final-for-this-run tool error."""
+
+
+def now_utc() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso_now() -> str:
+    return now_utc().isoformat()
+
+
+def parse_dt(value):
+    """Parse an ISO date/datetime string. Return aware datetime or None."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%d %b %Y", "%B %d, %Y"):
+            try:
+                dt = datetime.strptime(text, fmt)
+                break
+            except ValueError:
+                continue
+        else:
+            return None
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
+def first(d: dict, *keys, default=None):
+    for key in keys:
+        if isinstance(d, dict) and d.get(key) not in (None, ""):
+            return d[key]
+    return default
+
+
+def as_dict(value) -> dict:
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def as_list(value) -> list:
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+            return parsed if isinstance(parsed, list) else []
+        except json.JSONDecodeError:
+            return [v.strip() for v in value.split(",") if v.strip()]
+    return []
+
+
+def ring_for(posted_at, now=None):
+    """Freshness ring from the real posting date. None means over 30 days."""
+    dt = parse_dt(posted_at)
+    if dt is None:
+        return "unknown"
+    age = (now or now_utc()) - dt
+    if age < timedelta(hours=24):
+        return "ring1"
+    if age <= timedelta(days=7):
+        return "ring2"
+    if age <= timedelta(days=30):
+        return "ring3"
+    return None  # stale: over 30 days, dropped
+
+
+def canonical_url(url: str) -> str:
+    if not url:
+        return ""
+    parsed = urlparse(str(url).strip())
+    host = (parsed.netloc or "").lower().removeprefix("www.")
+    path = (parsed.path or "").rstrip("/")
+    return f"{host}{path}".lower()
+
+
+def is_linkedin(url: str) -> bool:
+    return "linkedin.com" in (url or "").lower()
+
+
+def domain_of(url: str) -> str:
+    return (urlparse(url or "").netloc or "").lower().removeprefix("www.")
+
+
+# --------------------------------------------------------------------------
+# State store loading + adapter
+# --------------------------------------------------------------------------
+
+def load_store_class():
+    """Import jaw_state.Store from ../state, JAW_STATE_PATH, or sys.path."""
+    candidates = []
+    env_path = os.environ.get("JAW_STATE_PATH")
+    if env_path:
+        candidates.append(Path(env_path))
+    here = Path(__file__).resolve().parent
+    candidates.append(here.parent / "state")
+    candidates.append(here / "state")
+    for cand in candidates:
+        if (cand / "jaw_state").exists() or (cand / "jaw_state.py").exists():
+            if str(cand) not in sys.path:
+                sys.path.insert(0, str(cand))
+            break
+    try:
+        import jaw_state  # type: ignore
+    except ImportError as exc:
+        raise RuntimeError(
+            "jaw_state package not found. Expected it in ../state/ "
+            "(or set JAW_STATE_PATH to the folder that contains it). "
+            f"Import error: {exc}"
+        ) from exc
+    return jaw_state.Store
+
+
+# Logical stages this server reasons in, mapped to the store model:
+# job status is pending/approved/skipped/filtered/applied and the finer
+# stage lives in workflow_stage.
+LOGICAL_TO_STORE = {
+    "awaiting_approval": ("pending", "awaiting_approval"),
+    "manual_browse": ("pending", "manual_browse"),
+    "pending": ("pending", "awaiting_approval"),
+    "approved": ("approved", "approved"),
+    "ready_to_submit": ("approved", "ready_to_submit"),
+    "submitting": ("approved", "submitting"),
+    "blocked": ("approved", "blocked"),
+    "failed": ("approved", "failed"),
+    "skipped": ("skipped", "skipped"),
+    "filtered": ("filtered", "filtered"),
+    "applied": ("applied", "applied"),
+}
+RING_ORDER = {"ring1": 0, "ring2": 1, "ring3": 2, "unknown": 3, "stale": 4}
+FIELD_ALIASES = {
+    "confirmation": "confirmation_text",
+    "retry_count": "submission_retry_count",
+    "proof_link": "proof_url",
+    "promoted_from_manual_browse": "promoted_from_manual",
+    "submission_reason": "blocked_reason",
+    "description": "job_description",
+    "posted_at": "date_posted",
+    "external_apply_url": "apply_url",
+}
+
+
+def normalise_ring(value):
+    if value in (1, "1", "ring1"):
+        return "ring1"
+    if value in (2, "2", "ring2"):
+        return "ring2"
+    if value in (3, "3", "ring3"):
+        return "ring3"
+    return str(value) if value else "unknown"
+
+
+def translate_job_for_store(job: dict) -> dict:
+    data = {}
+    for key, value in dict(job).items():
+        if key in ("id", "created_at", "updated_at", "packets",
+                   "approved_by_user", "approved_at", "message_id",
+                   "external_apply_not_found", "apply_note",
+                   "eligibility_overruled", "fit_overridden",
+                   "salary_asked", "knockout_questions",
+                   "knockout_answers", "whitelist_keyword",
+                   "blacklist_keyword", "badge_evidence"):
+            continue
+        data[FIELD_ALIASES.get(key, key)] = value
+    if job.get("whitelist_keyword") is not None:
+        data["whitelist_match"] = job["whitelist_keyword"]
+    if job.get("blacklist_keyword") is not None:
+        data["blacklist_match"] = job["blacklist_keyword"]
+    status = data.get("status")
+    if status in LOGICAL_TO_STORE:
+        store_status, stage = LOGICAL_TO_STORE[status]
+        data["status"] = store_status
+        data.setdefault("workflow_stage", stage)
+        if status not in ("pending",):
+            data["workflow_stage"] = stage
+    if data.get("ring") is not None:
+        data["ring"] = normalise_ring(data["ring"])
+    return data
+
+
+class StoreAdapter:
+    """Normalises the sibling store interface.
+
+    Known interface: Store(path), init_db(), get_setting/set_setting,
+    save_job(dict)->id, get_job(id), list_jobs(status, ring),
+    set_job_status(id, status, decided_by), save_packet(dict)->id,
+    get_packet(id), list_packets(job_id, status),
+    save_checklist_result(packet_id, items), latest_checklist(packet_id),
+    add_event(type, message, job_id), list_events(limit),
+    get_cursor/set_cursor, add_referral/list_referrals,
+    export_json/import_json, seed_defaults().
+    Optional richer methods (update_job, update_packet) are used when present.
+    """
+
+    def __init__(self, store):
+        self.store = store
+        for method in ("init_db", "seed_defaults"):
+            fn = getattr(store, method, None)
+            if callable(fn):
+                try:
+                    fn()
+                except TypeError:
+                    pass
+
+    # -- settings ---------------------------------------------------------
+    def get_setting(self, key, default=None):
+        fn = self.store.get_setting
+        for args in ((key, default), (key,)):
+            try:
+                value = fn(*args)
+                return default if value is None else value
+            except TypeError:
+                continue
+        return default
+
+    def set_setting(self, key, value):
+        return self.store.set_setting(key, value)
+
+    # -- jobs -------------------------------------------------------------
+    def save_job(self, job: dict):
+        result = self.store.save_job(translate_job_for_store(job))
+        return int(result)
+
+    def get_job(self, job_id):
+        job = self.store.get_job(job_id)
+        return dict(job) if job else None
+
+    def list_jobs(self, status=None, ring=None):
+        fn = self.store.list_jobs
+        for args in ((), (None, None)):
+            try:
+                rows = fn(*args)
+                break
+            except TypeError:
+                continue
+        else:
+            rows = []
+        jobs = [dict(r) for r in (rows or [])]
+        if status is not None:
+            jobs = [j for j in jobs if job_status(j) == status]
+        if ring is not None:
+            jobs = [j for j in jobs
+                    if normalise_ring(j.get("ring")) == normalise_ring(ring)]
+        return jobs
+
+    def set_job_status(self, job_id, status, decided_by="automation"):
+        store_status, stage = LOGICAL_TO_STORE.get(
+            status, (status, status))
+        if status in ("ready_to_submit", "submitting", "blocked",
+                      "failed"):
+            # Stage-only move on an already user-approved role. Do not
+            # re-decide approval; automation must never approve.
+            return self.store.update_job(job_id, workflow_stage=stage)
+        result = self.store.set_job_status(job_id, store_status,
+                                           decided_by)
+        # Record the finer stage alongside the store status.
+        try:
+            self.store.update_job(job_id, workflow_stage=stage)
+        except Exception:
+            pass
+        return result
+
+    def update_job(self, job: dict):
+        """Persist field changes. Prefer a real update; else save_job merge."""
+        data = translate_job_for_store(job)
+        fn = getattr(self.store, "update_job", None)
+        if callable(fn) and job.get("id") is not None:
+            return fn(job["id"], **data)
+        merged = dict(data)
+        if job.get("id") is not None:
+            merged["id"] = job["id"]
+        return int(self.store.save_job(merged))
+
+    # -- packets ----------------------------------------------------------
+    def save_packet(self, packet: dict):
+        data = dict(packet)
+        if data.get("supported_keywords") is not None:
+            data.setdefault("keywords_matched", data["supported_keywords"])
+        if data.get("missing_keywords") is not None:
+            data.setdefault("keywords_missing", data["missing_keywords"])
+        if data.get("keyword_coverage_percent") is not None:
+            data.setdefault("ats_score", data["keyword_coverage_percent"])
+        return int(self.store.save_packet(data))
+
+    def get_packet(self, packet_id):
+        packet = self.store.get_packet(packet_id)
+        return dict(packet) if packet else None
+
+    def list_packets(self, job_id=None, status=None):
+        fn = self.store.list_packets
+        for args in ((job_id, status), (job_id,), ()):
+            try:
+                rows = fn(*args)
+                break
+            except TypeError:
+                continue
+        else:
+            rows = []
+        packets = [dict(r) for r in (rows or [])]
+        if job_id is not None:
+            packets = [p for p in packets
+                       if str(first(p, "job_id", "role_id")) == str(job_id)]
+        if status is not None:
+            packets = [p for p in packets if packet_status(p) == status]
+        return packets
+
+    def update_packet(self, packet: dict):
+        fn = getattr(self.store, "update_packet", None)
+        if callable(fn):
+            try:
+                return fn(packet)
+            except TypeError:
+                return fn(packet.get("id"), packet)
+        return self.store.save_packet(packet)
+
+    # -- checklist / events / cursor --------------------------------------
+    def save_checklist(self, packet_id, items):
+        try:
+            return self.store.save_checklist_result(packet_id, items)
+        except TypeError:
+            return self.store.save_checklist_result(packet_id, json.dumps(items))
+
+    def latest_checklist(self, packet_id):
+        fn = getattr(self.store, "latest_checklist", None)
+        if not callable(fn):
+            return None
+        result = fn(packet_id)
+        if isinstance(result, dict):
+            return as_list(first(result, "items", "checklist", default=result))
+        return as_list(result)
+
+    def add_event(self, event_type, message, job_id=None):
+        fn = self.store.add_event
+        for args in ((event_type, message, job_id), (event_type, message)):
+            try:
+                return fn(*args)
+            except TypeError:
+                continue
+
+    def list_events(self, limit=50):
+        fn = self.store.list_events
+        for args in ((limit,), ()):
+            try:
+                rows = fn(*args)
+                break
+            except TypeError:
+                continue
+        else:
+            rows = []
+        return [dict(r) if isinstance(r, dict) else {"message": str(r)}
+                for r in (rows or [])][:limit]
+
+    def get_cursor(self, name="drive_workflow", default=None):
+        fn = getattr(self.store, "get_cursor", None)
+        if not callable(fn):
+            return default
+        for args in ((name,), ()):
+            try:
+                value = fn(*args)
+                break
+            except TypeError:
+                continue
+        else:
+            return default
+        if isinstance(value, dict):
+            return value.get(name, value.get("value", default))
+        return default if value is None else value
+
+    def set_cursor(self, name, value):
+        fn = getattr(self.store, "set_cursor", None)
+        if not callable(fn):
+            return
+        for args in ((name, value), (value,)):
+            try:
+                return fn(*args)
+            except TypeError:
+                continue
+
+
+# Field accessors tolerant of naming variants in stored dicts.
+def job_status(job: dict) -> str:
+    """Logical stage: workflow_stage when set, else the store status."""
+    stage = str(job.get("workflow_stage") or "")
+    if stage in LOGICAL_TO_STORE:
+        return stage
+    status = str(first(job, "status", "state", default="") or "")
+    if status == "pending":
+        ring = normalise_ring(job.get("ring"))
+        if ring in ("ring3", "unknown") and not job.get(
+                "promoted_from_manual"):
+            return "manual_browse"
+        return "awaiting_approval"
+    return status
+
+
+def packet_status(packet: dict) -> str:
+    return str(first(packet, "status", "stage", "state", default="") or "")
+
+
+def job_title(job): return str(first(job, "title", "role", "job_title", default="") or "")
+def job_company(job): return str(first(job, "company", "company_name", default="") or "")
+def job_url(job): return str(first(job, "apply_url", "url", "canonical_url", "link", default="") or "")
+def packet_resume(p): return str(first(p, "tailored_resume", "resume", "resume_text", default="") or "")
+def packet_cover(p): return str(first(p, "cover_letter", "cover", default="") or "")
+
+
+# --------------------------------------------------------------------------
+# Eligibility, keyword lists, fit
+# --------------------------------------------------------------------------
+
+RESTRICTED_PATTERNS = [
+    r"\b(us|u\.s\.|uk|u\.k\.|eu|eea|canadian|australian)\s+citizens?\s+only\b",
+    r"\bonly\s+(open\s+to|available\s+to|for)\s+(us|uk|eu|eea|canadian|australian)\b",
+    r"\bmust\s+be\s+(based|located|resident|living)\s+in\s+(the\s+)?(us|usa|united states|uk|united kingdom|eu|europe|canada|australia|germany|france|india)\b",
+    r"\bno\s+(visa\s+)?sponsorship\b.*\b(must|required to)\s+be\s+(based|located|authorised|authorized)\b",
+    r"\bcountry[- ]restricted\b",
+    r"\bnot\s+open\s+to\s+(international|overseas|non[- ])\b",
+]
+WORLDWIDE_PATTERNS = [
+    r"\bworldwide\b", r"\bremote\s*[-–—]?\s*global\b", r"\bglobally\s+remote\b",
+    r"\banywhere\s+in\s+the\s+world\b", r"\bwork\s+from\s+anywhere\b",
+]
+# Broad region words. The user's own home country is matched first,
+# from profile/settings; this list only catches regional postings.
+REGION_PATTERNS = [r"\bafrica\b", r"\bemea\b", r"\bapac\b",
+                   r"\blatam\b", r"\basia[- ]pacific\b",
+                   r"\blatin america\b", r"\bsouth america\b",
+                   r"\bnorth america\b", r"\beurope\b",
+                   r"\bmiddle east\b", r"\boceania\b"]
+
+
+def tag_eligibility(text: str, home_country: str = "") -> str:
+    """Tag from real posting text. Never guess: unclear stays unclear."""
+    low = (text or "").lower()
+    if home_country and home_country.lower() in low:
+        return "home_country"
+    if any(re.search(p, low) for p in RESTRICTED_PATTERNS):
+        return "country_restricted"
+    if any(re.search(p, low) for p in WORLDWIDE_PATTERNS):
+        return "worldwide"
+    if any(re.search(p, low) for p in REGION_PATTERNS):
+        return "region"
+    if re.search(r"\brelocat\w+\b.*\bsponsor", low) or re.search(
+            r"\bsponsor\w*\b.*\brelocat", low):
+        return "relocation_sponsorship"
+    return "unclear"
+
+
+def match_keyword_list(job: dict, keywords) -> str:
+    """Case-insensitive, title first, description second."""
+    title = job_title(job).lower()
+    desc = str(first(job, "description", "job_description", default="") or "").lower()
+    for kw in keywords or []:
+        kw = str(kw).strip()
+        if kw and kw.lower() in title:
+            return kw
+    for kw in keywords or []:
+        kw = str(kw).strip()
+        if kw and kw.lower() in desc:
+            return kw
+    return ""
+
+
+def banned_phrases_in(text: str):
+    low = (text or "").lower()
+    return sorted({p for p in BANNED_PHRASES if p in low})
+
+
+# --------------------------------------------------------------------------
+# Deterministic add-only tailoring stub (no LLM call)
+# --------------------------------------------------------------------------
+
+def jd_keywords(description: str):
+    low = (description or "").lower()
+    found = []
+    for kw in KEYWORD_LEXICON:
+        if re.search(r"(?<![a-z0-9])" + re.escape(kw) + r"(?![a-z0-9])", low):
+            if kw not in found:
+                found.append(kw)
+    return found
+
+
+def keyword_supported(keyword: str, master: str) -> bool:
+    """Supported only if the master resume truly backs it.
+
+    Exact phrase in master, or every content word of the phrase in master.
+    """
+    low = (master or "").lower()
+    if keyword.lower() in low:
+        return True
+    words = [w for w in re.findall(r"[a-z0-9]+", keyword.lower())
+             if w not in STOPWORDS and len(w) > 2]
+    return bool(words) and all(
+        re.search(r"(?<![a-z0-9])" + re.escape(w) + r"s?(?![a-z0-9])", low)
+        for w in words)
+
+
+def requirement_evidence_map(description: str, master: str):
+    master_lines = [ln.strip(" -*•\t") for ln in (master or "").splitlines()
+                    if ln.strip()]
+    requirements = []
+    for raw in re.split(r"[\n•·;]+", description or ""):
+        line = raw.strip(" -*\t")
+        if len(line) < 25 or len(line) > 300:
+            continue
+        if re.search(r"\b(experience|knowledge|skills?|ability|familiar|"
+                     r"proficien|background|track record|years|degree|"
+                     r"understanding|expertise)\b", line, re.I):
+            requirements.append(line)
+        if len(requirements) >= 12:
+            break
+    if not requirements:
+        for kw in jd_keywords(description)[:8]:
+            requirements.append(f"Experience with {kw}")
+    result = []
+    for req in requirements:
+        req_words = {w for w in re.findall(r"[a-z0-9]+", req.lower())
+                     if w not in STOPWORDS and len(w) > 3}
+        best, best_overlap = "", 0
+        for line in master_lines:
+            overlap = len(req_words & set(re.findall(r"[a-z0-9]+", line.lower())))
+            if overlap > best_overlap:
+                best, best_overlap = line, overlap
+        if best and best_overlap >= 2:
+            result.append({"requirement": req, "status": "Evidence found",
+                           "evidence": best})
+        else:
+            result.append({"requirement": req, "status": "Evidence not found",
+                           "evidence": ""})
+    return result
+
+
+def master_specifics(master: str, limit=3):
+    lines = [ln.strip(" -*•\t") for ln in (master or "").splitlines() if ln.strip()]
+    numbered = [ln for ln in lines if re.search(r"\d", ln) and len(ln) > 20]
+    return numbered[:limit]
+
+
+def build_cover_letter(job: dict, profile: dict, master: str,
+                       added_keywords) -> str:
+    company = job_company(job) or "your company"
+    title = job_title(job) or "this role"
+    name = str(profile.get("name") or "").strip()
+    specifics = master_specifics(master, 2)
+    openings = [
+        f"I am applying for the {title} role at {company}.",
+        f"The {title} opening at {company} matches the work I do best.",
+        f"Your {title} role at {company} is the kind of problem I solve.",
+        f"I want the {title} job at {company}, and here is the proof.",
+    ]
+    pick = int(hashlib.sha256(f"{company}|{title}".encode()).hexdigest(), 16)
+    opening = openings[pick % len(openings)]
+    proof_bits = []
+    for spec in specifics:
+        proof_bits.append(spec.rstrip(".") + ".")
+    if not proof_bits:
+        proof_bits.append(
+            "My resume lists the systems I built and the results they gave.")
+    skills = ", ".join(added_keywords[:6])
+    middle = " ".join(proof_bits)
+    if skills:
+        middle += f" The parts of my background closest to this role: {skills}."
+    closing = (f"I would welcome a short call about how this fits {company}. "
+               "Thank you for reading.")
+    if name:
+        closing += f"\n\n{name}"
+    return f"{opening}\n\n{middle}\n\n{closing}"
+
+
+def tailor_packet(job: dict, profile: dict, master: str) -> dict:
+    """Add-only tailoring. Removed is always empty by construction."""
+    description = str(first(job, "description", "job_description",
+                            default="") or "")
+    keywords = jd_keywords(description)
+    supported = [k for k in keywords if keyword_supported(k, master)]
+    missing = [k for k in keywords if k not in supported]
+    already_exact = [k for k in supported if k.lower() in master.lower()]
+    to_add = [k for k in supported if k not in already_exact]
+    tailored = master.rstrip()
+    additions = []
+    if to_add:
+        section = ("Relevant skills for this role: "
+                   + ", ".join(to_add) + ".")
+        tailored = tailored + "\n\n" + section
+        additions.append(section)
+    cover = build_cover_letter(job, profile, master, supported)
+    banned = banned_phrases_in(tailored + "\n" + cover)
+    evidence = requirement_evidence_map(description, master)
+    coverage = (round(100 * len(supported) / len(keywords))
+                if keywords else 100)
+    return {
+        "tailored_resume": tailored,
+        "cover_letter": cover,
+        "diff_proof": {
+            "additions": additions,
+            "rewordings": [],
+            "removed": [],
+            "removed_from_master": "nothing",
+        },
+        "added_keywords": to_add,
+        "supported_keywords": supported,
+        "missing_keywords": missing,
+        "unsupported_keywords": missing,
+        "keyword_coverage_percent": coverage,
+        "requirement_evidence_map": evidence,
+        "banned_phrases_found": banned,
+        "specifics": master_specifics(master, 3),
+        "reviewer_notes": (
+            "Deterministic add-only stub. Keywords added only where the "
+            "master resume supports them. Unsupported keywords are listed "
+            "as missing, never claimed. An agent may supply a better "
+            "packet through save_packet."),
+        "scores": {"keyword_coverage_percent": coverage},
+        "tailoring_method": "deterministic_stub_no_llm",
+    }
+
+
+def diff_removed(master: str, tailored: str):
+    """Lines in the master that are missing from the tailored text."""
+    tailored_low = (tailored or "").lower()
+    removed = []
+    for line in (master or "").splitlines():
+        clean = line.strip(" -*•\t")
+        if len(clean) >= 12 and clean.lower() not in tailored_low:
+            removed.append(clean)
+    return removed
+
+
+# --------------------------------------------------------------------------
+# 16-item pre-submission checklist (RULEBOOK.md). Hard fail = no send.
+# --------------------------------------------------------------------------
+
+CHECKLIST_NAMES = [
+    "role_approved_by_user",
+    "packet_approved_or_auto_mode",
+    "resume_proof_add_only",
+    "writing_plain",
+    "cover_letter_correct",
+    "contact_details_match_profile",
+    "external_apply_page_only",
+    "no_duplicate_application",
+    "posting_open_ring_from_real_date",
+    "rate_caps_respected",
+    "ats_basics",
+    "eligibility_tag_present_not_restricted",
+    "knockout_questions_checked",
+    "salary_answer_from_picking_rule",
+    "anti_sameness",
+    "requirement_evidence_map_present",
+]
+
+
+def run_checklist(ctx, job: dict, packet: dict):
+    """Return list of 16 dicts: item, name, passed, detail."""
+    profile = ctx.profile()
+    master = ctx.master_resume()
+    resume = packet_resume(packet)
+    cover = packet_cover(packet)
+    diff = as_dict(first(packet, "diff_proof", default={}))
+    removed = as_list(diff.get("removed")) if diff else []
+    if master and resume:
+        removed = sorted(set(removed) | set(diff_removed(master, resume)))
+    banned = banned_phrases_in(resume + "\n" + cover)
+    evidence = as_list(first(packet, "requirement_evidence_map",
+                             "evidence_map", default=[]))
+    auto_mode = ctx.submit_mode() == "auto"
+    company, title = job_company(job), job_title(job)
+    apply_url = str(first(job, "external_apply_url", "apply_url", "url",
+                          default="") or "")
+    eligibility = str(first(job, "eligibility", "eligibility_tag",
+                            default="") or "")
+    overruled = bool(job.get("eligibility_overruled"))
+
+    items = []
+
+    def add(idx, passed, detail):
+        items.append({"item": CHECKLIST_NAMES[idx - 1], "number": idx,
+                      "name": CHECKLIST_NAMES[idx - 1],
+                      "passed": bool(passed), "detail": detail})
+
+    approved = job_status(job) in ("approved", "ready_to_submit",
+                                   "submitting") or bool(
+        job.get("approved_by_user"))
+    add(1, approved, "role status: " + (job_status(job) or "unknown"))
+
+    pkt_ok = packet_status(packet) == "approved" or auto_mode
+    add(2, pkt_ok, f"packet status: {packet_status(packet) or 'unknown'}; "
+                   f"submit mode: {ctx.submit_mode()}")
+
+    add(3, bool(resume) and not removed,
+        "Removed from master: nothing" if not removed
+        else f"removed from master: {removed[:5]}")
+
+    long_sentences = [s for s in re.split(r"[.!?]+", cover)
+                      if len(s.split()) > 35]
+    add(4, bool(cover) and not banned and not long_sentences,
+        ("banned phrases: " + ", ".join(banned)) if banned else
+        ("over-long sentences in cover letter" if long_sentences
+         else "plain words, short sentences"))
+
+    paragraphs = [p for p in cover.split("\n\n") if p.strip()]
+    other_companies = [job_company(j) for j in ctx.db.list_jobs()
+                       if job_company(j) and job_company(j) != company
+                       and job_company(j).lower() in cover.lower()]
+    cover_ok = (3 <= len(paragraphs) <= 5 and company
+                and company.lower() in cover.lower()
+                and (not title or title.lower() in cover.lower())
+                and not other_companies)
+    add(5, cover_ok,
+        f"{len(paragraphs)} paragraphs; company named: "
+        f"{bool(company and company.lower() in cover.lower())}; "
+        f"other companies named: {other_companies or 'none'}")
+
+    email = str(profile.get("email") or "")
+    phone = str(profile.get("phone") or "")
+    contact_ok = bool(email) and email.lower() in (resume + cover).lower()
+    if phone:
+        contact_ok = contact_ok and phone in (resume + cover)
+    add(6, contact_ok,
+        "profile email present in packet" if contact_ok
+        else "profile email/phone missing from packet or profile")
+
+    add(7, bool(apply_url) and not is_linkedin(apply_url),
+        f"apply page: {apply_url or 'none recorded'}")
+
+    canon = canonical_url(job_url(job))
+    duplicates = [j for j in ctx.db.list_jobs()
+                  if str(j.get("id")) != str(job.get("id"))
+                  and job_status(j) in ("applied", "submitting")
+                  and ((canon and canonical_url(job_url(j)) == canon)
+                       or (job_company(j).lower() == company.lower()
+                           and job_title(j).lower() == title.lower()
+                           and company))]
+    add(8, not duplicates,
+        "no duplicate application" if not duplicates
+        else f"duplicate of job ids {[d.get('id') for d in duplicates]}")
+
+    ring = job.get("ring")
+    closed = bool(job.get("posting_closed")) or job_status(job) == "closed"
+    add(9, ring not in (None, "") and not closed,
+        f"ring: {ring}; closed: {closed}")
+
+    site = domain_of(apply_url)
+    recent = 0
+    for event in ctx.db.list_events(200):
+        if str(first(event, "type", "event_type", default="")) != "submission_started":
+            continue
+        when = parse_dt(first(event, "created_at", "at", "timestamp"))
+        msg = str(first(event, "message", default="") or "")
+        if when and when >= now_utc() - timedelta(hours=1) and (
+                not site or site in msg):
+            recent += 1
+    add(10, recent < RATE_LIMIT_PER_SITE_PER_HOUR,
+        f"{recent} sends started to {site or 'site'} in the last hour "
+        f"(cap {RATE_LIMIT_PER_SITE_PER_HOUR})")
+
+    coverage = first(packet, "keyword_coverage_percent", "ats_score",
+                     default=None)
+    if coverage is None:
+        coverage = as_dict(packet.get("scores")).get("keyword_coverage_percent")
+    words = len(resume.split())
+    add(11, bool(resume) and coverage is not None,
+        f"keyword coverage recorded: {coverage}; resume words: {words}"
+        + ("; over-length flagged, not cut" if words > 1100 else ""))
+
+    add(12, bool(eligibility)
+        and (eligibility != "country_restricted" or overruled),
+        f"eligibility: {eligibility or 'missing'}"
+        + (" (user overruled)" if overruled else ""))
+
+    knockouts = as_list(first(job, "knockout_questions", default=[]))
+    knockout_answers = as_dict(first(job, "knockout_answers", default={}))
+    list_answers = getattr(ctx.db.store, "list_screening_answers", None)
+    if callable(list_answers):
+        try:
+            for row in list_answers(job.get("id")) or []:
+                question = str(row.get("question") or "")
+                if question and question not in knockouts:
+                    knockouts.append(question)
+                if question and row.get("answer"):
+                    knockout_answers[question] = row["answer"]
+        except Exception:
+            pass
+    unanswered = [q for q in knockouts
+                  if str(q) not in knockout_answers
+                  and not (isinstance(q, dict)
+                           and str(q.get("question", "")) in knockout_answers)]
+    add(13, not unanswered,
+        "no knockout questions recorded" if not knockouts else
+        (f"{len(knockouts)} checked, answers recorded" if not unanswered
+         else f"unanswered knockout questions: {unanswered[:3]}"))
+
+    salary = {}
+    if isinstance(job.get("salary_answer"), (int, float)):
+        salary = {"amount": job["salary_answer"],
+                  "currency": job.get("salary_answer_currency"),
+                  "source": job.get("salary_answer_source")}
+    else:
+        salary = as_dict(job.get("salary_answer")) or as_dict(
+            first(packet, "salary_answer", default={}))
+    salary_asked = bool(job.get("salary_asked"))
+    if salary:
+        amount = salary.get("amount")
+        add(14, amount not in (None, 0, 1, 999999)
+            and bool(salary.get("currency")) and bool(salary.get("source")),
+            f"salary answer: {salary}")
+    else:
+        add(14, not salary_asked,
+            "no salary question recorded; nothing to answer"
+            if not salary_asked else
+            "salary asked but no picking-rule answer recorded")
+
+    specifics = as_list(first(packet, "specifics", default=[])) or \
+        master_specifics(resume, 3)
+    opening = cover.strip().split("\n")[0].strip().lower()
+    copied = False
+    for other in ctx.db.list_packets():
+        if str(other.get("id")) == str(packet.get("id")):
+            continue
+        other_opening = packet_cover(other).strip().split("\n")[0].strip().lower()
+        if opening and other_opening and opening == other_opening:
+            copied = True
+    add(15, not banned and len(specifics) >= 2 and not copied,
+        f"banned phrases: {banned or 'none'}; user specifics: "
+        f"{len(specifics)}; opening copied: {copied}")
+
+    add(16, bool(evidence),
+        f"{len(evidence)} requirements mapped; missing marked, not hidden"
+        if evidence else "requirement-evidence map missing")
+    return items
+
+
+# --------------------------------------------------------------------------
+# Workflow context and tools
+# --------------------------------------------------------------------------
+
+class Context:
+    def __init__(self, db: StoreAdapter, user_token: str = ""):
+        self.db = db
+        self.user_token = user_token or ""
+
+    def profile(self) -> dict:
+        return as_dict(self.db.get_setting("profile", {}))
+
+    def master_resume(self) -> str:
+        direct = self.db.get_setting("master_resume", "")
+        if isinstance(direct, str) and direct.strip():
+            return direct
+        profile = self.profile()
+        return str(first(profile, "master_resume", "resume_text",
+                         "master_resume_text", default="") or "")
+
+    def submit_mode(self) -> str:
+        mode = self.db.get_setting("submit_mode", None) or \
+            self.profile().get("submit_mode") or "packet_review"
+        return "auto" if str(mode).lower().startswith("auto") else "packet_review"
+
+    def keyword_list(self, name, default):
+        value = self.db.get_setting(name, None)
+        if value is None:
+            value = self.profile().get(name, default)
+        return [str(v) for v in as_list(value)]
+
+    def whitelist(self):
+        value = self.db.get_setting("keyword_whitelist", None)
+        if value is None:
+            value = self.keyword_list("whitelist",
+                                      ["Associate Product Manager"])
+        return [str(v) for v in as_list(value)]
+
+    def blacklist(self):
+        value = self.db.get_setting("keyword_blacklist", None)
+        if value is None:
+            value = self.keyword_list("blacklist", [])
+        return [str(v) for v in as_list(value)]
+
+    def home_country(self):
+        return str(self.db.get_setting("home_country", "")
+                   or self.profile().get("home_country")
+                   or self.profile().get("country") or "")
+
+    def fit_threshold(self):
+        try:
+            return float(self.db.get_setting("fit_threshold", 50) or 50)
+        except (TypeError, ValueError):
+            return 50.0
+
+    def log(self, event_type, message, job_id=None):
+        try:
+            self.db.add_event(event_type, message, job_id)
+        except Exception:
+            pass  # logging must never break the tool itself
+
+    def require_user(self, tool_name, args):
+        """User-only gate. Automation cannot forge this: the token comes
+        only from the env var the user sets on the server process."""
+        supplied = str(args.get("user_token") or "")
+        initiated = args.get("user_initiated") is True
+        ok = bool(self.user_token) and initiated and bool(supplied) and \
+            hmac.compare_digest(supplied, self.user_token)
+        if not ok:
+            if not self.user_token:
+                reason = ("JAW_USER_TOKEN is not set on the server, so "
+                          "user-only tools refuse everything")
+            elif not initiated:
+                reason = "user_initiated=true is required"
+            else:
+                reason = "user_token does not match"
+            self.log("approval_blocked",
+                     f"{tool_name} refused: {reason}. "
+                     "Only the user's own action may call this tool.")
+            raise ToolError(
+                f"{tool_name} is user-only and was refused: {reason}. "
+                "The refusal was logged. Do not retry in this run.")
+
+
+def public_job(job: dict) -> dict:
+    return {k: v for k, v in job.items() if k not in ("user_token",)}
+
+
+def classify_new_job(ctx: Context, raw: dict, source_kind: str):
+    """Apply rings, keyword lists, eligibility at save time.
+
+    Returns (job_dict, dropped_reason_or_None).
+    """
+    job = dict(raw)
+    job["title"] = job_title(job)
+    job["company"] = job_company(job)
+    url = str(first(job, "apply_url", "url", "link", default="") or "")
+    job["url"] = url
+    job["apply_url"] = url
+    job["canonical_url"] = canonical_url(
+        str(first(job, "canonical_url", default="") or url))
+    job.setdefault("source", source_kind)
+    posted = first(job, "posted_at", "posting_date", "date_posted")
+    if posted:
+        job["posted_at"] = str(posted)
+    ring = ring_for(posted)
+    if ring is None:
+        return job, "over_30_days_dropped"
+    job["ring"] = ring
+    description = str(first(job, "description", "job_description",
+                            default="") or "")
+    job["description"] = description
+    if not job.get("eligibility"):
+        job["eligibility"] = tag_eligibility(
+            description + " " + str(job.get("location") or ""),
+            ctx.home_country())
+    black = match_keyword_list(job, ctx.blacklist())
+    white = match_keyword_list(job, ctx.whitelist())
+    job["blacklist_keyword"] = black
+    job["whitelist_keyword"] = white
+    fit = job.get("fit_score")
+    try:
+        fit = float(fit) if fit is not None else None
+    except (TypeError, ValueError):
+        fit = None
+    if fit is not None:
+        job["fit_score"] = fit
+    if black:
+        job["status"] = "filtered"
+        job["fit_reason"] = f"Blacklisted: {black}"
+    elif ring in ("ring3", "unknown"):
+        job["status"] = "manual_browse"
+        job["fit_reason"] = (f"Whitelisted: {white}" if white else
+                             "Manual browse ring; user moves it by hand")
+    elif white:
+        job["status"] = "awaiting_approval"
+        job["fit_reason"] = f"Whitelisted: {white}"
+    elif fit is not None and fit < ctx.fit_threshold():
+        job["status"] = "filtered"
+        job["fit_reason"] = (f"Fit score {fit:g} below bar "
+                             f"{ctx.fit_threshold():g}")
+    else:
+        job["status"] = "awaiting_approval"
+        job.setdefault("fit_reason", "")
+    job["workflow_stage"] = job["status"]
+    return job, None
+
+
+def save_jobs_batch(ctx, raw_jobs, source_kind):
+    saved, dropped, duplicates = [], [], []
+    existing = ctx.db.list_jobs()
+    seen_keys = {(job_company(j).lower(), job_title(j).lower())
+                 for j in existing if job_company(j) and job_title(j)}
+    seen_messages = {str(j.get("message_id")) for j in existing
+                     if j.get("message_id")}
+    for raw in raw_jobs or []:
+        if not isinstance(raw, dict):
+            dropped.append({"reason": "not_an_object", "job": str(raw)[:80]})
+            continue
+        job, drop_reason = classify_new_job(ctx, raw, source_kind)
+        if drop_reason:
+            dropped.append({"title": job_title(job),
+                            "company": job_company(job),
+                            "reason": drop_reason})
+            continue
+        key = (job_company(job).lower(), job_title(job).lower())
+        message_id = str(job.get("message_id") or "")
+        if (message_id and message_id in seen_messages) or (
+                key in seen_keys and key != ("", "")):
+            duplicates.append({"title": job_title(job),
+                               "company": job_company(job),
+                               "reason": "duplicate_company_title_or_message"})
+            continue
+        job_id = ctx.db.save_job(job)
+        saved.append({"id": job_id, "title": job_title(job),
+                      "company": job_company(job), "ring": job.get("ring"),
+                      "status": job.get("status"),
+                      "eligibility": job.get("eligibility"),
+                      "fit_reason": job.get("fit_reason", "")})
+        seen_keys.add(key)
+        if message_id:
+            seen_messages.add(message_id)
+    ctx.log("jobs_saved",
+            f"{source_kind}: saved {len(saved)}, dropped {len(dropped)}, "
+            f"duplicates {len(duplicates)}")
+    return {"saved": saved, "saved_count": len(saved),
+            "dropped": dropped, "duplicates": duplicates}
+
+
+def latest_packet_for(ctx, job_id, statuses=None):
+    packets = ctx.db.list_packets(job_id)
+    if statuses:
+        packets = [p for p in packets if packet_status(p) in statuses]
+    if not packets:
+        return None
+    return sorted(packets, key=lambda p: str(p.get("id")))[-1]
+
+
+def set_status(ctx, job, status, decided_by="automation", **fields):
+    job = dict(job)
+    job["status"] = status
+    job["updated_at"] = iso_now()
+    job.update(fields)
+    try:
+        ctx.db.set_job_status(job.get("id"), status, decided_by)
+    except PermissionError:
+        raise
+    except Exception:
+        pass
+    # Persist extra fields too; harmless if the store already saved status.
+    try:
+        ctx.db.update_job(job)
+    except Exception:
+        pass
+    return job
+
+
+def approve_job(ctx, job):
+    return set_status(ctx, job, "approved", decided_by="user",
+                      approved_by_user=True, approved_at=iso_now())
+
+
+# -- read tools ------------------------------------------------------------
+
+def tool_get_workflow_state(ctx, args):
+    jobs = ctx.db.list_jobs()
+    packets = ctx.db.list_packets()
+    by_status = Counter(job_status(j) for j in jobs)
+    by_ring = Counter(str(j.get("ring")) for j in jobs)
+
+    def brief(job):
+        return {"id": job.get("id"), "title": job_title(job),
+                "company": job_company(job), "ring": job.get("ring"),
+                "status": job_status(job),
+                "eligibility": job.get("eligibility")}
+
+    ordered = sorted(jobs, key=lambda j: (RING_ORDER.get(
+        normalise_ring(j.get("ring")), 9),
+                                          str(j.get("id"))))
+    stuck = [brief(j) for j in ordered if is_stuck(j)]
+    checklist_blocks = []
+    for packet in packets:
+        latest = ctx.db.latest_checklist(packet.get("id"))
+        failed = [i for i in (latest or [])
+                  if isinstance(i, dict) and not i.get("passed", True)]
+        if failed:
+            checklist_blocks.append(
+                {"packet_id": packet.get("id"),
+                 "job_id": first(packet, "job_id", "role_id"),
+                 "failed_items": [f.get("name") for f in failed]})
+    referrals = []
+    list_referrals = getattr(ctx.db.store, "list_referrals", None)
+    if callable(list_referrals):
+        try:
+            referrals = [dict(r) for r in (list_referrals() or [])]
+        except TypeError:
+            referrals = []
+    return {
+        "counts_by_status": dict(by_status),
+        "counts_by_ring": dict(by_ring),
+        "total_jobs": len(jobs),
+        "awaiting_approval": [brief(j) for j in ordered
+                              if job_status(j) == "awaiting_approval"],
+        "awaiting_tailoring": [brief(j) for j in ordered
+                               if job_status(j) == "approved" and not any(
+                                   str(first(p, "job_id", "role_id"))
+                                   == str(j.get("id")) for p in packets)],
+        "packets_ready": [{"packet_id": p.get("id"),
+                           "job_id": first(p, "job_id", "role_id")}
+                          for p in packets if packet_status(p) == "ready"],
+        "ready_to_submit": [brief(j) for j in ordered
+                            if job_status(j) == "ready_to_submit"],
+        "blocked": [brief(j) for j in ordered
+                    if job_status(j) == "blocked"],
+        "stuck": stuck,
+        "eligibility_counts": dict(Counter(
+            str(j.get("eligibility") or "unclear") for j in jobs)),
+        "referrals": referrals,
+        "checklist_blocks": checklist_blocks,
+        "submit_mode": ctx.submit_mode(),
+    }
+
+
+def tool_list_jobs(ctx, args):
+    jobs = ctx.db.list_jobs(args.get("status"), args.get("ring"))
+    packets = ctx.db.list_packets()
+    by_job = {}
+    for packet in packets:
+        by_job.setdefault(str(first(packet, "job_id", "role_id")),
+                          []).append(packet)
+    rows = []
+    for job in jobs:
+        row = public_job(job)
+        row["packets"] = by_job.get(str(job.get("id")), [])
+        rows.append(row)
+    return {"jobs": rows, "count": len(rows),
+            "profile": {k: v for k, v in ctx.profile().items()
+                        if k != "master_resume"},
+            "master_resume_present": bool(ctx.master_resume()),
+            "recent_events": ctx.db.list_events(
+                int(args.get("event_limit") or 20))}
+
+
+def is_stuck(job) -> bool:
+    if job_status(job) != "submitting":
+        return False
+    since = parse_dt(first(job, "submitting_since", "updated_at",
+                           "submitted_at"))
+    return bool(since and since <= now_utc() - timedelta(
+        hours=STUCK_AFTER_HOURS))
+
+
+# -- discovery tools ---------------------------------------------------------
+
+def tool_save_discovered_jobs(ctx, args):
+    return save_jobs_batch(ctx, args.get("jobs") or [], "discovery")
+
+
+def tool_save_scan_results(ctx, args):
+    return save_jobs_batch(ctx, args.get("jobs") or [], "email_scan")
+
+
+def tool_save_job_description(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    job["description"] = str(args.get("description") or "")
+    posted = args.get("posted_at") or args.get("posting_date")
+    if posted:
+        job["posted_at"] = str(posted)
+        ring = ring_for(posted)
+        if ring is None:
+            job = set_status(ctx, job, "filtered",
+                             fit_reason="Over 30 days old; dropped")
+            return {"job_id": job.get("id"), "ring": None,
+                    "status": "filtered",
+                    "note": "posting over 30 days old"}
+        job["ring"] = ring
+        if job_status(job) == "manual_browse" and ring in ("ring1", "ring2") \
+                and not job.get("blacklist_keyword"):
+            job["status"] = "awaiting_approval"
+            job["workflow_stage"] = "awaiting_approval"
+    if not job.get("eligibility") or job.get("eligibility") == "unclear":
+        job["eligibility"] = tag_eligibility(job["description"],
+                                             ctx.home_country())
+    black = match_keyword_list(job, ctx.blacklist())
+    white = match_keyword_list(job, ctx.whitelist())
+    job["blacklist_keyword"], job["whitelist_keyword"] = black, white
+    if black and job_status(job) not in ("approved", "applied", "skipped"):
+        job["status"] = "filtered"
+        job["fit_reason"] = f"Blacklisted: {black}"
+    job["updated_at"] = iso_now()
+    ctx.db.update_job(job)
+    ctx.log("job_description_saved",
+            f"job {job.get('id')} ring {job.get('ring')}", job.get("id"))
+    return {"job_id": job.get("id"), "ring": job.get("ring"),
+            "status": job_status(job), "eligibility": job.get("eligibility")}
+
+
+def tool_save_external_apply_link(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    url = str(args.get("external_apply_url") or args.get("url") or "")
+    not_found = bool(args.get("not_found"))
+    if url and is_linkedin(url):
+        raise ToolError("external apply URL must not be a LinkedIn URL. "
+                        "LinkedIn is hunt-only.")
+    if not_found or not url:
+        job["external_apply_url"] = ""
+        job["external_apply_not_found"] = True
+        job["apply_note"] = ("Only an internal LinkedIn apply was offered. "
+                             "Recorded plainly; not applied.")
+        ctx.db.update_job(job)
+        ctx.log("external_apply_not_found",
+                f"job {job.get('id')}: internal apply only", job.get("id"))
+        return {"job_id": job.get("id"), "external_apply_url": None,
+                "note": job["apply_note"]}
+    job["external_apply_url"] = url
+    job["apply_url"] = url
+    job["external_apply_not_found"] = False
+    ctx.db.update_job(job)
+    ctx.log("external_apply_saved", f"job {job.get('id')}: {url}",
+            job.get("id"))
+    return {"job_id": job.get("id"), "external_apply_url": url}
+
+
+def _refresh_stub(ctx, kind, instructions):
+    ctx.db.set_setting(f"last_{kind}_requested_at", iso_now())
+    add_scan_run = getattr(ctx.db.store, "add_scan_run", None)
+    if callable(add_scan_run):
+        try:
+            add_scan_run({"source": kind, "status": "instructions_only",
+                          "summary": "Agent-driven; no results invented "
+                                     "by the server."})
+        except Exception:
+            pass
+    ctx.log(f"{kind}_requested",
+            f"{kind} requested. Discovery is agent-driven; no results "
+            "were invented by the server.")
+    return {"status": "instructions_only", "kind": kind,
+            "results_invented": False, "instructions": instructions,
+            "next_step": "Save real findings with save_discovered_jobs "
+                         "(or save_scan_results for email alerts), with "
+                         "real posting dates."}
+
+
+def tool_refresh_discovery(ctx, args):
+    return _refresh_stub(ctx, "refresh_discovery",
+        "Hunt in ring order: Tier A ATS board APIs for target companies, "
+        "Tier B feeds and Google for Jobs, direct LinkedIn crawl "
+        "(hunt-only, external apply page only), YC listings, verified "
+        "recently funded startups. Follow links for real posting dates.")
+
+
+def tool_refresh_digest(ctx, args):
+    return _refresh_stub(ctx, "refresh_digest",
+        "Scan email job alerts. Follow each link to capture the real "
+        "posting date and external apply page. A fresh alert is never a "
+        "fresh posting. Save findings with save_scan_results.")
+
+
+# -- packet tools ------------------------------------------------------------
+
+def store_packet(ctx, job, packet_fields):
+    packet = dict(packet_fields)
+    packet["job_id"] = job.get("id")
+    packet.setdefault("created_at", iso_now())
+    packet["updated_at"] = iso_now()
+    if ctx.submit_mode() == "auto" and packet.get("status") in (None, "ready"):
+        packet["status"] = "approved"
+        packet["decided_by"] = "automation"  # allowed only in Auto mode
+        packet["auto_approved"] = True
+    else:
+        packet.setdefault("status", "ready")
+    packet_id = ctx.db.save_packet(packet)
+    packet["id"] = packet_id
+    if packet_status(packet) == "approved":
+        set_status(ctx, job, "ready_to_submit")
+    ctx.log("packet_saved",
+            f"packet {packet_id} for job {job.get('id')} "
+            f"status {packet_status(packet)}", job.get("id"))
+    return packet
+
+
+def tool_prepare_packet(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    if job_status(job) != "approved":
+        ctx.log("tailoring_refused",
+                f"job {job.get('id')} not approved "
+                f"(status {job_status(job)})", job.get("id"))
+        raise ToolError(
+            f"prepare_packet refused: job {job.get('id')} is not approved "
+            f"by the user (status: {job_status(job) or 'unknown'}). "
+            "Tailoring never runs before role approval.")
+    if job.get("eligibility") == "country_restricted" \
+            and not job.get("eligibility_overruled"):
+        ctx.log("tailoring_refused",
+                f"job {job.get('id')} is country-restricted", job.get("id"))
+        raise ToolError(
+            f"prepare_packet refused: job {job.get('id')} is "
+            "country-restricted. The user can overrule the tag; "
+            "automation cannot.")
+    if job.get("blacklist_keyword"):
+        raise ToolError(
+            f"prepare_packet refused: job {job.get('id')} is blacklisted "
+            f"({job['blacklist_keyword']}).")
+    master = ctx.master_resume()
+    if not master:
+        raise ToolError("no master resume saved. Set one with "
+                        "update_profile or import_resume_file first.")
+    fields = tailor_packet(job, ctx.profile(), master)
+    packet = store_packet(ctx, job, fields)
+    return {"packet_id": packet.get("id"), "job_id": job.get("id"),
+            "status": packet_status(packet),
+            "diff_proof": fields["diff_proof"],
+            "added_keywords": fields["added_keywords"],
+            "missing_keywords": fields["missing_keywords"],
+            "keyword_coverage_percent": fields["keyword_coverage_percent"],
+            "requirement_evidence_map": fields["requirement_evidence_map"],
+            "banned_phrases_found": fields["banned_phrases_found"],
+            "tailoring_method": fields["tailoring_method"],
+            "note": "Deterministic stub, no LLM call. Agents may supply "
+                    "a better packet through save_packet."}
+
+
+def tool_save_packet(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    resume = str(args.get("tailored_resume") or "")
+    cover = str(args.get("cover_letter") or "")
+    if not resume or not cover:
+        raise ToolError("save_packet needs tailored_resume and cover_letter")
+    master = ctx.master_resume()
+    removed = diff_removed(master, resume) if master else []
+    diff = as_dict(args.get("diff_proof")) or {
+        "additions": [], "rewordings": [], "removed": removed,
+        "removed_from_master": "nothing" if not removed else removed}
+    if removed and not as_list(diff.get("removed")):
+        diff["removed"] = removed
+        diff["removed_from_master"] = removed
+    fields = {
+        "tailored_resume": resume,
+        "cover_letter": cover,
+        "diff_proof": diff,
+        "scores": as_dict(args.get("scores")),
+        "reviewer_notes": str(args.get("reviewer_notes")
+                              or args.get("notes") or ""),
+        "requirement_evidence_map": as_list(
+            args.get("requirement_evidence_map")),
+        "added_keywords": as_list(args.get("added_keywords")),
+        "missing_keywords": as_list(args.get("missing_keywords")),
+        "keyword_coverage_percent": args.get("keyword_coverage_percent"),
+        "specifics": as_list(args.get("specifics"))
+        or master_specifics(resume, 3),
+        "banned_phrases_found": banned_phrases_in(resume + "\n" + cover),
+        "tailoring_method": "agent_supplied",
+        "status": "ready",
+    }
+    if fields["keyword_coverage_percent"] is None:
+        fields["keyword_coverage_percent"] = fields["scores"].get(
+            "keyword_coverage_percent")
+    packet = store_packet(ctx, job, fields)
+    return {"packet_id": packet.get("id"), "job_id": job.get("id"),
+            "status": packet_status(packet), "diff_proof": diff,
+            "banned_phrases_found": fields["banned_phrases_found"],
+            "note": "Packet still needs materials approval unless Auto "
+                    "mode is on."}
+
+
+# -- submission tools --------------------------------------------------------
+
+def load_runner():
+    """Runner hook: sibling ../runner/. Returns (kind, callable) or None.
+
+    Kinds:
+    - "submit_module": ../runner/submit.py submit_application(job,
+      packet_files, profile, checklist, ...) — the shipped runner.
+    - "simple": jaw_runner.submit(job, packet) or runner.submit(job,
+      packet) — a minimal custom hook (JAW_RUNNER_PATH can point at a
+      folder containing jaw_runner.py).
+    JAW_RUNNER=off disables the runner entirely (recorded plainly as
+    runner_not_installed). Import failure also means not installed.
+    """
+    if os.environ.get("JAW_RUNNER", "").lower() in ("off", "none", "0"):
+        return None
+    here = Path(__file__).resolve().parent
+    candidates = []
+    if os.environ.get("JAW_RUNNER_PATH"):
+        candidates.append(Path(os.environ["JAW_RUNNER_PATH"]))
+    candidates += [here.parent / "runner", here / "runner"]
+    for cand in candidates:
+        if cand.exists() and str(cand) not in sys.path:
+            sys.path.insert(0, str(cand))
+    try:
+        import jaw_runner  # type: ignore
+        fn = getattr(jaw_runner, "submit", None) or getattr(
+            jaw_runner, "submit_application", None)
+        if callable(fn):
+            return ("simple", fn)
+    except Exception:
+        pass
+    try:
+        import submit as runner_submit  # type: ignore
+        fn = getattr(runner_submit, "submit_application", None)
+        if callable(fn):
+            return ("submit_module", fn)
+    except Exception:
+        pass
+    return None
+
+
+def write_packet_files(ctx, job, packet):
+    """Write resume/cover text files for the runner to upload."""
+    base = Path(os.environ.get("JAW_PACKET_DIR")
+                or Path(__file__).resolve().parent / "packet-files")
+    folder = base / f"job-{job.get('id')}-packet-{packet.get('id')}"
+    folder.mkdir(parents=True, exist_ok=True)
+    resume_path = folder / "resume.txt"
+    cover_path = folder / "cover-letter.txt"
+    resume_path.write_text(packet_resume(packet), encoding="utf-8")
+    cover_path.write_text(packet_cover(packet), encoding="utf-8")
+    return {"cv": str(resume_path), "cover_letter": str(cover_path)}
+
+
+def call_runner(ctx, job, packet, checklist_items):
+    """Call the runner hook. Return (outcome, confirmation, reason)."""
+    loaded = load_runner()
+    if loaded is None:
+        return None
+    kind, fn = loaded
+    if kind == "simple":
+        result = fn(dict(job), dict(packet))
+    else:
+        profile = ctx.profile()
+        answer_bank = as_dict(profile.get("answer_bank"))
+        salary = job.get("salary_answer")
+        salary_answer = None
+        if isinstance(salary, (int, float)) and salary:
+            salary_answer = (f"{job.get('salary_answer_currency') or ''} "
+                             f"{salary:g}").strip()
+        result = fn(
+            {**job, "packet_id": packet.get("id"),
+             "apply_url": str(first(job, "apply_url", "job_url",
+                                    default="") or "")},
+            write_packet_files(ctx, job, packet),
+            profile,
+            {"all_passed": all(i["passed"] for i in checklist_items),
+             "items": checklist_items},
+            answer_bank=answer_bank,
+            salary_answer=salary_answer,
+        )
+    result = result if isinstance(result, dict) else {}
+    outcome = str(result.get("outcome") or result.get("status") or "blocked")
+    confirmation = str(result.get("confirmation")
+                       or result.get("confirmation_text") or "")
+    reason = str(result.get("reason") or result.get("blocked_reason")
+                 or "")
+    if outcome == "submitted" and confirmation:
+        return ("submitted", confirmation, reason)
+    if outcome in ("submitted", "submitted_unconfirmed"):
+        return ("blocked", "",
+                reason or "runner reported a send with no confirmation "
+                          "wording; not counted as submitted")
+    if outcome == "failed":
+        return ("failed", "", reason or "runner failed")
+    # blocked_*, needs_user, refused_checklist, anything else: blocked,
+    # recorded with the exact reason, never bypassed.
+    return ("blocked", "", reason or outcome)
+
+
+def record_submission_result(ctx, job, outcome, confirmation="", reason=""):
+    outcome = str(outcome or "").lower()
+    if outcome in ("submitted", "applied", "confirmed", "success"):
+        if not confirmation:
+            raise ToolError("a submitted outcome needs the exact "
+                            "confirmation wording as proof")
+        job = set_status(ctx, job, "applied",
+                         confirmation=confirmation, applied_at=iso_now(),
+                         submission_outcome="submitted")
+        ctx.log("submission_confirmed",
+                f"job {job.get('id')}: {confirmation}", job.get("id"))
+    elif outcome in ("blocked", "failed", "runner_not_installed"):
+        status = "blocked" if outcome == "blocked" else job_status(job)
+        if outcome == "failed":
+            status = "failed"
+        # runner_not_installed keeps the role ready; nothing was sent.
+        job = set_status(ctx, job, status or "ready_to_submit",
+                         submission_outcome=outcome,
+                         submission_reason=reason or outcome)
+        ctx.log("submission_blocked" if outcome == "blocked"
+                else "submission_outcome",
+                f"job {job.get('id')}: {outcome} {reason}".strip(),
+                job.get("id"))
+    else:
+        raise ToolError(f"unknown submission outcome: {outcome!r}. Use "
+                        "submitted, blocked, or failed.")
+    return job
+
+
+def attempt_submission(ctx, job):
+    """Checklist gate, then runner hook. Never fakes a send."""
+    packet = latest_packet_for(ctx, job.get("id"), ("approved", "ready"))
+    if not packet:
+        return {"job_id": job.get("id"), "outcome": "no_packet",
+                "reason": "no packet found for this role"}
+    items = run_checklist(ctx, job, packet)
+    ctx.db.save_checklist(packet.get("id"), items)
+    failed = [i for i in items if not i["passed"]]
+    if failed:
+        names = [f["name"] for f in failed]
+        ctx.log("checklist_blocked",
+                f"job {job.get('id')} packet {packet.get('id')} failed: "
+                + ", ".join(names), job.get("id"))
+        return {"job_id": job.get("id"), "packet_id": packet.get("id"),
+                "outcome": "checklist_blocked", "failed_items": failed,
+                "checklist": items}
+    if load_runner() is None:
+        record_submission_result(
+            ctx, job, "runner_not_installed",
+            reason="runner not installed or disabled (JAW_RUNNER=off); "
+                   "checklist passed, nothing was sent, role stays ready")
+        return {"job_id": job.get("id"), "packet_id": packet.get("id"),
+                "outcome": "runner_not_installed", "checklist": items,
+                "note": "Checklist passed. No runner is available, so "
+                        "nothing was sent. The role stays ready."}
+    job = set_status(ctx, job, "submitting", submitting_since=iso_now())
+    ctx.log("submission_started",
+            f"job {job.get('id')} via {domain_of(job_url(job))}",
+            job.get("id"))
+    try:
+        outcome, confirmation, reason = call_runner(ctx, job, packet, items)
+    except Exception as exc:  # runner failure is recorded, never hidden
+        record_submission_result(ctx, job, "failed",
+                                 reason=f"runner error: {exc}")
+        return {"job_id": job.get("id"), "outcome": "failed",
+                "reason": f"runner error: {exc}", "checklist": items}
+    record_submission_result(ctx, job, outcome, confirmation, reason)
+    return {"job_id": job.get("id"), "packet_id": packet.get("id"),
+            "outcome": outcome, "confirmation": confirmation,
+            "reason": reason, "checklist": items}
+
+
+def tool_submit_all_ready(ctx, args):
+    watchdog = tool_check_stuck_submissions(ctx, {})
+    ready = [j for j in ctx.db.list_jobs()
+             if job_status(j) == "ready_to_submit"]
+    if ctx.submit_mode() == "auto":
+        # Auto mode: approved roles with a ready packet count as ready.
+        for job in ctx.db.list_jobs():
+            if job_status(job) == "approved" and latest_packet_for(
+                    ctx, job.get("id"), ("ready", "approved")):
+                ready.append(job)
+    ready.sort(key=lambda j: (RING_ORDER.get(
+        normalise_ring(j.get("ring")), 9),
+                              str(j.get("id"))))
+    results = [attempt_submission(ctx, job)
+               for job in ready[:BATCH_LIMIT]]
+    summary = (f"sends attempted {len(results)}, confirmed "
+               f"{sum(1 for r in results if r['outcome'] == 'submitted')}, "
+               f"blocked {sum(1 for r in results if 'blocked' in r['outcome'])}, "
+               f"still queued {max(0, len(ready) - len(results))}")
+    ctx.log("submit_batch", summary)
+    return {"results": results, "watchdog": watchdog, "summary": summary}
+
+
+def tool_request_submission(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    if job_status(job) not in ("ready_to_submit", "approved"):
+        raise ToolError(
+            f"request_submission refused: job {job.get('id')} status is "
+            f"{job_status(job) or 'unknown'}, not ready to submit. The "
+            "packet must be approved first (or Auto mode on).")
+    result = attempt_submission(ctx, job)
+    if result["outcome"] == "checklist_blocked":
+        raise ToolError(
+            "checklist hard fail for job "
+            f"{job.get('id')}: "
+            + ", ".join(f["name"] for f in result["failed_items"])
+            + ". No send started.")
+    return result
+
+
+def tool_save_submission_result(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    job = record_submission_result(
+        ctx, job, args.get("outcome"),
+        confirmation=str(args.get("confirmation") or ""),
+        reason=str(args.get("reason") or ""))
+    return {"job_id": job.get("id"), "status": job_status(job),
+            "outcome": job.get("submission_outcome")}
+
+
+def tool_check_stuck_submissions(ctx, args):
+    stuck = [j for j in ctx.db.list_jobs() if is_stuck(j)]
+    results = []
+    for job in stuck:
+        # No email lane is wired into this server, so no confirmation can
+        # be found here. Say so plainly; queue one retry only.
+        retries = int(job.get("retry_count") or 0)
+        if retries < 1:
+            job = set_status(
+                ctx, job, "ready_to_submit", retry_count=retries + 1,
+                submission_outcome="failed",
+                submission_reason="submission agent gave no result; "
+                                  "email confirmation check not configured "
+                                  "in this server; one retry queued")
+            results.append({"job_id": job.get("id"),
+                            "outcome": "failed_retry_queued"})
+        else:
+            job = set_status(
+                ctx, job, "failed",
+                submission_outcome="failed",
+                submission_reason="submission agent gave no result; "
+                                  "retry already used")
+            results.append({"job_id": job.get("id"), "outcome": "failed"})
+        ctx.log("watchdog", f"job {job.get('id')} stuck over "
+                f"{STUCK_AFTER_HOURS}h: {results[-1]['outcome']}",
+                job.get("id"))
+    return {"stuck_count": len(stuck), "results": results,
+            "email_check": "not_configured_in_this_server"}
+
+
+def tool_refresh_application_status(ctx, args):
+    email_lane = ctx.db.get_setting("email_lane", None) or \
+        ctx.profile().get("email_lane")
+    if not email_lane:
+        ctx.log("application_status_check",
+                "not configured: no email lane set")
+        return {"status": "not_configured",
+                "note": "No email lane is configured, so inbox checks "
+                        "cannot run. Nothing was invented. Set an email "
+                        "lane in profile settings or check the inbox "
+                        "through your agent and record outcomes with "
+                        "save_submission_result."}
+    return {"status": "email_lane_named_but_not_wired",
+            "email_lane": str(email_lane),
+            "note": "This server does not read email itself. The agent "
+                    "reads the inbox and records what it finds with "
+                    "save_submission_result."}
+
+
+def tool_send_heartbeat(ctx, args):
+    state = tool_get_workflow_state(ctx, {})
+    lines = [
+        f"Heartbeat {iso_now()}",
+        f"Waiting for approval: {len(state['awaiting_approval'])}",
+        f"Packets waiting: {len(state['packets_ready'])}",
+        f"Ready to submit: {len(state['ready_to_submit'])}",
+        f"Blocked: {len(state['blocked'])}; stuck: {len(state['stuck'])}",
+        f"Counts by status: {state['counts_by_status']}",
+    ]
+    digest = "\n".join(lines)
+    ctx.log("heartbeat", digest.replace("\n", " | "))
+    return {"digest": digest, "sent_externally": False,
+            "note": "Digest built and logged. This server sends no "
+                    "external message; the agent delivers it."}
+
+
+# -- batch drivers -----------------------------------------------------------
+
+def tailor_batch(ctx):
+    approved = [j for j in ctx.db.list_jobs()
+                if job_status(j) == "approved"
+                and not latest_packet_for(ctx, j.get("id"),
+                                          ("ready", "approved"))]
+    approved.sort(key=lambda j: (RING_ORDER.get(
+        normalise_ring(j.get("ring")), 9),
+                                 str(j.get("id"))))
+    cursor = ctx.db.get_cursor("drive_workflow")
+    if cursor not in (None, ""):
+        after = [j for j in approved if str(j.get("id")) > str(cursor)]
+        if after:
+            approved = after + [j for j in approved if j not in after]
+    results = []
+    for job in approved[:BATCH_LIMIT]:
+        try:
+            results.append(tool_prepare_packet(ctx, {"job_id": job.get("id")}))
+        except ToolError as exc:
+            results.append({"job_id": job.get("id"), "error": str(exc)})
+        ctx.db.set_cursor("drive_workflow", job.get("id"))
+    return results, max(0, len(approved) - len(results))
+
+
+def tool_drive_workflow(ctx, args):
+    watchdog = tool_check_stuck_submissions(ctx, {})
+    tailored, still_queued = tailor_batch(ctx)
+    sends = tool_submit_all_ready(ctx, {})
+    summary = (f"tailored {len([t for t in tailored if 'packet_id' in t])}, "
+               f"packets made {len([t for t in tailored if 'packet_id' in t])}, "
+               f"{sends['summary']}, tailoring still queued {still_queued}")
+    ctx.log("drive_workflow", summary)
+    return {"tailored": tailored, "sends": sends["results"],
+            "watchdog": watchdog, "summary": summary}
+
+
+def tool_run_automation_cycle(ctx, args):
+    drive = tool_drive_workflow(ctx, {})
+    discovery = tool_refresh_discovery(ctx, {})
+    digest = tool_refresh_digest(ctx, {})
+    summary = (f"automation cycle: {drive['summary']}; discovery and "
+               "email scan are agent-driven (instructions returned, "
+               "nothing invented)")
+    ctx.log("automation_cycle", summary)
+    return {"summary": summary, "drive_workflow": drive,
+            "discovery": discovery, "digest_scan": digest}
+
+
+# -- profile and tracker -----------------------------------------------------
+
+def recheck_keyword_lists(ctx):
+    moved = []
+    for job in ctx.db.list_jobs():
+        if job_status(job) in ("skipped", "applied", "submitting",
+                               "approved", "ready_to_submit"):
+            continue  # a role the user skipped stays skipped
+        black = match_keyword_list(job, ctx.blacklist())
+        white = match_keyword_list(job, ctx.whitelist())
+        old = job_status(job)
+        job["blacklist_keyword"], job["whitelist_keyword"] = black, white
+        if black:
+            job["status"] = "filtered"
+            job["fit_reason"] = f"Blacklisted: {black}"
+        elif white and normalise_ring(job.get("ring")) in ("ring1", "ring2"):
+            job["status"] = "awaiting_approval"
+            job["fit_reason"] = f"Whitelisted: {white}"
+        elif old == "filtered" and not black:
+            fit = job.get("fit_score")
+            if normalise_ring(job.get("ring")) in ("ring3", "unknown"):
+                job["status"] = "manual_browse"
+            elif fit is None or float(fit) >= ctx.fit_threshold():
+                job["status"] = "awaiting_approval"
+                job["fit_reason"] = ""
+        job["workflow_stage"] = job_status(job) if job.get("status") \
+            in LOGICAL_TO_STORE else job.get("workflow_stage")
+        if job_status(job) != old:
+            moved.append({"job_id": job.get("id"), "from": old,
+                          "to": job_status(job)})
+            ctx.log("keyword_recheck",
+                    f"job {job.get('id')} {old} -> {job_status(job)}",
+                    job.get("id"))
+        ctx.db.update_job(job)
+    return moved
+
+
+def tool_update_profile(ctx, args):
+    profile = ctx.profile()
+    fields = args.get("profile") if isinstance(args.get("profile"), dict) \
+        else {k: v for k, v in args.items()
+              if k not in ("user_token", "user_initiated")}
+    setting_keys = {"whitelist": "keyword_whitelist",
+                    "blacklist": "keyword_blacklist"}
+    for key, value in fields.items():
+        if key in ("whitelist", "blacklist", "submit_mode", "home_country",
+                   "master_resume", "fit_threshold", "email_lane"):
+            ctx.db.set_setting(setting_keys.get(key, key), value)
+        profile[key] = value
+    ctx.db.set_setting("profile", profile)
+    moved = []
+    if "whitelist" in fields or "blacklist" in fields:
+        moved = recheck_keyword_lists(ctx)
+    ctx.log("profile_updated",
+            f"fields: {', '.join(sorted(fields)) or 'none'}")
+    return {"profile": {k: v for k, v in profile.items()
+                        if k != "master_resume"},
+            "master_resume_present": bool(ctx.master_resume()),
+            "submit_mode": ctx.submit_mode(),
+            "board_moves_from_keyword_recheck": moved}
+
+
+def extract_docx_text(data: bytes) -> str:
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        xml = archive.read("word/document.xml").decode("utf-8", "replace")
+    xml = re.sub(r"</w:p>", "\n", xml)
+    xml = re.sub(r"<[^>]+>", "", xml)
+    return re.sub(r"\n{3,}", "\n\n", xml).strip()
+
+
+def tool_import_resume_file(ctx, args):
+    filename = str(args.get("filename") or "resume.txt")
+    text = str(args.get("text") or "")
+    if not text and args.get("content_base64"):
+        try:
+            data = base64.b64decode(args["content_base64"])
+        except Exception as exc:
+            raise ToolError(f"content_base64 is not valid base64: {exc}")
+        lower = filename.lower()
+        if lower.endswith(".docx"):
+            try:
+                text = extract_docx_text(data)
+            except Exception as exc:
+                raise ToolError(f"could not read .docx file: {exc}")
+        elif lower.endswith(".pdf"):
+            raise ToolError(
+                "PDF text extraction is not built into this stdlib-only "
+                "server. Paste the resume text, or import .txt/.md/.docx. "
+                "Nothing was saved.")
+        else:
+            text = data.decode("utf-8", "replace")
+    if not text.strip():
+        raise ToolError("no resume text supplied. Pass text, or "
+                        "content_base64 with a filename.")
+    email_match = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text)
+    phone_match = re.search(r"(\+?\d[\d\s()-]{7,}\d)", text)
+    first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()),
+                      "")
+    profile = ctx.profile()
+    found = {}
+    if email_match:
+        profile["email"] = email_match.group(0)
+        found["email"] = profile["email"]
+    if phone_match:
+        profile["phone"] = phone_match.group(1).strip()
+        found["phone"] = profile["phone"]
+    if first_line and "@" not in first_line and len(first_line) <= 60 \
+            and not profile.get("name"):
+        profile["name"] = first_line
+        found["name"] = first_line
+    ctx.db.set_setting("master_resume", text)
+    profile["master_resume"] = text
+    ctx.db.set_setting("profile", profile)
+    ctx.log("resume_imported",
+            f"{filename}: {len(text)} chars; found {sorted(found)}")
+    return {"filename": filename, "chars": len(text),
+            "parsed_fields": found,
+            "note": "Nothing invented; missing fields stay empty."}
+
+
+def tool_set_application_details(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    method = str(args.get("method") or "")
+    proof = str(args.get("proof_link") or args.get("proof") or "")
+    confirmation = str(args.get("confirmation") or "")
+    job["application_method"] = method
+    job["proof_link"] = proof
+    if confirmation or (proof and args.get("mark_applied")):
+        job = set_status(ctx, job, "applied",
+                         confirmation=confirmation or proof,
+                         applied_at=iso_now())
+    else:
+        ctx.db.update_job(job)
+    ctx.log("application_details",
+            f"job {job.get('id')} method {method or 'unspecified'}",
+            job.get("id"))
+    return {"job_id": job.get("id"), "status": job_status(job),
+            "method": method, "proof_link": proof}
+
+
+def tool_update_tracker_row(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    fields = args.get("fields") if isinstance(args.get("fields"), dict) \
+        else {k: v for k, v in args.items()
+              if k not in ("job_id", "user_token", "user_initiated")}
+    allowed = {"notes", "follow_up_date", "salary", "industry",
+               "role_family", "work_mode", "location", "salary_answer",
+               "knockout_questions", "knockout_answers", "salary_asked",
+               "eligibility_overruled"}
+    applied = {}
+    for key, value in fields.items():
+        if key not in allowed:
+            continue
+        applied[key] = value
+        if key == "salary_answer" and isinstance(value, dict):
+            job["salary_answer"] = value.get("amount")
+            job["salary_answer_currency"] = value.get("currency")
+            job["salary_answer_source"] = value.get("source")
+        elif key in ("knockout_questions", "knockout_answers"):
+            save_answer = getattr(ctx.db.store,
+                                  "save_screening_answer", None)
+            answers = fields.get("knockout_answers") or {}
+            if callable(save_answer):
+                for question in as_list(fields.get("knockout_questions")):
+                    save_answer({"job_id": job.get("id"),
+                                 "question": str(question),
+                                 "answer": str(answers.get(str(question),
+                                                           "") or ""),
+                                 "is_knockout": True})
+            job[key] = value
+        else:
+            job[key] = value
+    ctx.db.update_job(job)
+    return {"job_id": job.get("id"), "updated": applied}
+
+
+# -- user-only tools -----------------------------------------------------------
+
+def tool_approve_all_roles(ctx, args):
+    ctx.require_user("approve_all_roles", args)
+    candidates = []
+    for job in ctx.db.list_jobs():
+        if job_status(job) != "awaiting_approval":
+            continue
+        if job.get("blacklist_keyword"):
+            continue
+        ring_ok = normalise_ring(job.get("ring")) in ("ring1", "ring2") or \
+            bool(job.get("promoted_from_manual"))
+        fit = job.get("fit_score")
+        fit_ok = bool(job.get("whitelist_keyword")) or fit is None or \
+            float(fit) >= ctx.fit_threshold()
+        if ring_ok and fit_ok:
+            candidates.append(job)
+    candidates.sort(key=lambda j: (RING_ORDER.get(
+        normalise_ring(j.get("ring")), 9),
+                                   str(j.get("id"))))
+    approved = []
+    for job in candidates:
+        approve_job(ctx, job)
+        approved.append(job.get("id"))
+    ctx.log("approve_all_roles", f"user approved {len(approved)} roles")
+    return {"approved_job_ids": approved, "count": len(approved)}
+
+
+def tool_approve_all_packets(ctx, args):
+    ctx.require_user("approve_all_packets", args)
+    approved = []
+    for packet in ctx.db.list_packets():
+        if packet_status(packet) != "ready":
+            continue
+        packet["status"] = "approved"
+        packet["decided_by"] = "user"
+        packet["updated_at"] = iso_now()
+        ctx.db.update_packet(packet)
+        job = ctx.db.get_job(first(packet, "job_id", "role_id"))
+        if job:
+            set_status(ctx, job, "ready_to_submit")
+        approved.append(packet.get("id"))
+    ctx.log("approve_all_packets",
+            f"user approved {len(approved)} packets; nothing sent")
+    return {"approved_packet_ids": approved, "count": len(approved),
+            "note": "Sends nothing itself."}
+
+
+def tool_set_job_status(ctx, args):
+    ctx.require_user("set_job_status", args)
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    decision = str(args.get("decision") or args.get("status") or "").lower()
+    mapping = {"approve": "approved", "approved": "approved",
+               "skip": "skipped", "skipped": "skipped",
+               "pending": "awaiting_approval",
+               "awaiting_approval": "awaiting_approval"}
+    if decision not in mapping:
+        raise ToolError("decision must be approve, skip, or pending")
+    status = mapping[decision]
+    if status == "approved":
+        if job.get("blacklist_keyword"):
+            raise ToolError("blacklisted roles never approve. Remove the "
+                            "blacklist keyword first.")
+        job = approve_job(ctx, job)
+    else:
+        job = set_status(ctx, job, status, decided_by="user")
+    ctx.log("user_job_decision", f"job {job.get('id')} -> {status}",
+            job.get("id"))
+    return {"job_id": job.get("id"), "status": status}
+
+
+def tool_decide_packet(ctx, args):
+    ctx.require_user("decide_packet", args)
+    packet = ctx.db.get_packet(args.get("packet_id"))
+    if not packet:
+        raise ToolError(f"packet {args.get('packet_id')} not found")
+    decision = str(args.get("decision") or "").lower()
+    job = ctx.db.get_job(first(packet, "job_id", "role_id"))
+    if decision in ("approve", "approved"):
+        packet["status"] = "approved"
+        packet["decided_by"] = "user"
+        ctx.db.update_packet(packet)
+        if job:
+            set_status(ctx, job, "ready_to_submit")
+    elif decision in ("reject", "rejected"):
+        packet["status"] = "rejected"
+        ctx.db.update_packet(packet)
+        if job and job_status(job) in ("ready_to_submit", "approved"):
+            set_status(ctx, job, "approved", decided_by="user")
+    else:
+        raise ToolError("decision must be approved or rejected")
+    ctx.log("user_packet_decision",
+            f"packet {packet.get('id')} -> {packet['status']}",
+            first(packet, "job_id", "role_id"))
+    return {"packet_id": packet.get("id"), "status": packet["status"]}
+
+
+def tool_override_fit(ctx, args):
+    ctx.require_user("override_fit", args)
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    if job.get("blacklist_keyword"):
+        raise ToolError("blacklisted roles cannot be moved to approval. "
+                        "Remove the blacklist keyword first.")
+    job = set_status(ctx, job, "awaiting_approval", decided_by="user",
+                     fit_overridden=True)
+    ctx.log("override_fit", f"job {job.get('id')} moved to approval; "
+            "not approved", job.get("id"))
+    return {"job_id": job.get("id"), "status": "awaiting_approval",
+            "note": "Moved to approval. Not approved."}
+
+
+def tool_promote_from_manual_browse(ctx, args):
+    ctx.require_user("promote_from_manual_browse", args)
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    if job.get("blacklist_keyword"):
+        raise ToolError("blacklisted roles cannot be promoted.")
+    job = set_status(ctx, job, "awaiting_approval", decided_by="user",
+                     promoted_from_manual_browse=True)
+    ctx.log("promote_from_manual_browse",
+            f"job {job.get('id')} promoted; not approved", job.get("id"))
+    return {"job_id": job.get("id"), "status": "awaiting_approval",
+            "note": "In the approval queue. Not approved."}
+
+
+def tool_update_packet(ctx, args):
+    ctx.require_user("update_packet", args)
+    packet = ctx.db.get_packet(args.get("packet_id"))
+    if not packet:
+        raise ToolError(f"packet {args.get('packet_id')} not found")
+    was_approved = packet_status(packet) == "approved"
+    if args.get("tailored_resume"):
+        packet["tailored_resume"] = str(args["tailored_resume"])
+    if args.get("cover_letter"):
+        packet["cover_letter"] = str(args["cover_letter"])
+    master = ctx.master_resume()
+    removed = diff_removed(master, packet_resume(packet)) if master else []
+    packet["diff_proof"] = {"additions": [], "rewordings": [],
+                            "removed": removed,
+                            "removed_from_master":
+                                "nothing" if not removed else removed}
+    packet["banned_phrases_found"] = banned_phrases_in(
+        packet_resume(packet) + "\n" + packet_cover(packet))
+    packet["status"] = "ready"  # edits need re-approval
+    packet["updated_at"] = iso_now()
+    ctx.db.update_packet(packet)
+    if was_approved:
+        job = ctx.db.get_job(first(packet, "job_id", "role_id"))
+        if job and job_status(job) == "ready_to_submit":
+            set_status(ctx, job, "approved", decided_by="user")
+    ctx.log("user_packet_edit",
+            f"packet {packet.get('id')} edited; back to ready",
+            first(packet, "job_id", "role_id"))
+    return {"packet_id": packet.get("id"), "status": "ready",
+            "note": "Editing returns the packet to ready for re-approval."}
+
+
+# --------------------------------------------------------------------------
+# Tool registry
+# --------------------------------------------------------------------------
+
+def _schema(properties=None, required=None):
+    return {"type": "object", "properties": properties or {},
+            "required": required or [], "additionalProperties": True}
+
+
+_JOB_ID = {"job_id": {"type": "integer", "description": "Role id"}}
+_USER = {"user_token": {"type": "string",
+                        "description": "Must match env JAW_USER_TOKEN"},
+         "user_initiated": {"type": "boolean",
+                            "description": "Must be true; set only from "
+                                           "the user's own action"}}
+_JOBS = {"jobs": {"type": "array", "items": {"type": "object"},
+                  "description": "Roles with title, company, url, "
+                                 "posted_at, description, source"}}
+
+TOOLS = [
+    # name, description, schema, handler
+    ("get_workflow_state", "Counts per stage and ring, plus ring-ordered "
+     "lists: awaiting approval/tailoring, packets ready, ready to submit, "
+     "blocked, stuck, eligibility, referrals, checklist blocks.",
+     _schema(), tool_get_workflow_state),
+    ("list_jobs", "Full board: every role with packets, profile summary, "
+     "recent events.", _schema({"status": {"type": "string"},
+     "ring": {"type": ["integer", "string"]},
+     "event_limit": {"type": "integer"}}), tool_list_jobs),
+    ("refresh_discovery", "Honest stub: records the request and returns "
+     "discovery instructions. Discovery is agent-driven; save findings "
+     "with save_discovered_jobs. Never fakes results.",
+     _schema(), tool_refresh_discovery),
+    ("refresh_digest", "Honest stub: records the request and returns "
+     "email-alert scan instructions. Save findings with save_scan_results.",
+     _schema(), tool_refresh_digest),
+    ("save_discovered_jobs", "Save discovered roles. Dedupe, ring from "
+     "real posting date, whitelist/blacklist and eligibility applied at "
+     "save time. Over 30 days dropped.",
+     _schema(_JOBS, ["jobs"]), tool_save_discovered_jobs),
+    ("save_scan_results", "Save email-scan roles. Dedupe by message and "
+     "company+title. No posting date means ring unknown.",
+     _schema(_JOBS, ["jobs"]), tool_save_scan_results),
+    ("save_job_description", "Save full job description and real posting "
+     "date. This is how an alert role earns its ring.",
+     _schema({**_JOB_ID, "description": {"type": "string"},
+              "posted_at": {"type": "string"}}, ["job_id", "description"]),
+     tool_save_job_description),
+    ("save_external_apply_link", "Record a hunt-only check: external apply "
+     "URL (validated non-LinkedIn) or not_found=true.",
+     _schema({**_JOB_ID, "external_apply_url": {"type": "string"},
+              "not_found": {"type": "boolean"}}, ["job_id"]),
+     tool_save_external_apply_link),
+    ("drive_workflow", "One batched pass: watchdog, tailor at most 3 "
+     "approved roles (cursor persists), then at most 3 sends.",
+     _schema(), tool_drive_workflow),
+    ("run_automation_cycle", "One full pass with a one-line summary. "
+     "Discovery/email scan steps return agent instructions, honestly.",
+     _schema(), tool_run_automation_cycle),
+    ("prepare_packet", "Tailor one approved role with the deterministic "
+     "add-only stub (no LLM): supported keywords added, diff proof with "
+     "removed=[], requirement-evidence map, banned-phrase check. "
+     "Refuses non-approved and country-restricted roles.",
+     _schema(_JOB_ID, ["job_id"]), tool_prepare_packet),
+    ("save_packet", "Save an agent-produced packet with reviewer fields. "
+     "Lands at ready; needs materials approval unless Auto mode is on.",
+     _schema({**_JOB_ID, "tailored_resume": {"type": "string"},
+              "cover_letter": {"type": "string"},
+              "scores": {"type": "object"},
+              "reviewer_notes": {"type": "string"},
+              "requirement_evidence_map": {"type": "array"},
+              "added_keywords": {"type": "array"},
+              "missing_keywords": {"type": "array"},
+              "keyword_coverage_percent": {"type": "number"}},
+             ["job_id", "tailored_resume", "cover_letter"]),
+     tool_save_packet),
+    ("submit_all_ready", "Batched submission pass: watchdog first, "
+     "16-item checklist per role, at most 3 sends via the runner hook. "
+     "Without a runner, records runner_not_installed and sends nothing.",
+     _schema(), tool_submit_all_ready),
+    ("request_submission", "Submit one role whose packet is approved and "
+     "checklist-clean, via the runner hook. Checklist hard fail blocks "
+     "with exact failed items.",
+     _schema(_JOB_ID, ["job_id"]), tool_request_submission),
+    ("check_stuck_submissions", "Watchdog: roles submitting over 4 hours "
+     "fail with one queued retry (email check not wired in this server, "
+     "stated plainly).", _schema(), tool_check_stuck_submissions),
+    ("save_submission_result", "Record a submission outcome: submitted "
+     "with confirmation wording, or blocked/failed with exact reason.",
+     _schema({**_JOB_ID, "outcome": {"type": "string",
+              "enum": ["submitted", "blocked", "failed"]},
+              "confirmation": {"type": "string"},
+              "reason": {"type": "string"}}, ["job_id", "outcome"]),
+     tool_save_submission_result),
+    ("refresh_application_status", "Inbox check for confirmations/replies. "
+     "Honest not-configured unless an email lane is set; this server "
+     "never reads email itself.", _schema(),
+     tool_refresh_application_status),
+    ("send_heartbeat", "Build and log the heartbeat digest. Sends no "
+     "external message; the agent delivers it.",
+     _schema(), tool_send_heartbeat),
+    ("update_profile", "Save profile fields: contact details, "
+     "master_resume, submit_mode (auto|packet_review), whitelist, "
+     "blacklist, home_country, target companies, answer bank, salary "
+     "benchmark. Saving keyword lists re-checks the board.",
+     _schema({"profile": {"type": "object"}}), tool_update_profile),
+    ("import_resume_file", "Import a resume: plain text via text, or "
+     "content_base64 + filename (.txt/.md/.docx). PDF returns an honest "
+     "error. Nothing invented.",
+     _schema({"filename": {"type": "string"}, "text": {"type": "string"},
+              "content_base64": {"type": "string"}}),
+     tool_import_resume_file),
+    ("set_application_details", "Record how an application was sent and "
+     "the proof link. Marks applied only with real confirmation.",
+     _schema({**_JOB_ID, "method": {"type": "string"},
+              "proof_link": {"type": "string"},
+              "confirmation": {"type": "string"},
+              "mark_applied": {"type": "boolean"}}, ["job_id"]),
+     tool_set_application_details),
+    ("update_tracker_row", "Edit tracker fields: notes, follow_up_date, "
+     "salary, industry, role_family, work_mode, location, "
+     "salary_answer, knockout questions/answers.",
+     _schema({**_JOB_ID, "fields": {"type": "object"}}, ["job_id"]),
+     tool_update_tracker_row),
+    # User-only tools. Token + user_initiated required; see Context.
+    ("approve_all_roles", "USER-ONLY. Approve every pending auto-queue "
+     "role (rings 1-2 or user-promoted) that passes the fit bar, in ring "
+     "order. Never blacklisted, never manual-browse.",
+     _schema(_USER, ["user_token", "user_initiated"]),
+     tool_approve_all_roles),
+    ("approve_all_packets", "USER-ONLY. Approve every packet waiting on "
+     "materials approval. Moves roles to ready-to-submit. Sends nothing.",
+     _schema(_USER, ["user_token", "user_initiated"]),
+     tool_approve_all_packets),
+    ("set_job_status", "USER-ONLY. Record the user's decision on one "
+     "role: approve, skip, or pending.",
+     _schema({**_JOB_ID, **_USER,
+              "decision": {"type": "string",
+                           "enum": ["approve", "skip", "pending"]}},
+             ["job_id", "decision", "user_token", "user_initiated"]),
+     tool_set_job_status),
+    ("decide_packet", "USER-ONLY. Materials decision: approved unlocks "
+     "sending; rejected returns the role to the tailoring queue.",
+     _schema({"packet_id": {"type": "integer"}, **_USER,
+              "decision": {"type": "string",
+                           "enum": ["approved", "rejected"]}},
+             ["packet_id", "decision", "user_token", "user_initiated"]),
+     tool_decide_packet),
+    ("override_fit", "USER-ONLY. Move one filtered role to awaiting "
+     "approval. Does not approve it.",
+     _schema({**_JOB_ID, **_USER},
+             ["job_id", "user_token", "user_initiated"]), tool_override_fit),
+    ("promote_from_manual_browse", "USER-ONLY. Move one manual-browse "
+     "role into the approval queue. Does not approve it.",
+     _schema({**_JOB_ID, **_USER},
+             ["job_id", "user_token", "user_initiated"]),
+     tool_promote_from_manual_browse),
+    ("update_packet", "USER-ONLY. Edit a packet. Editing an approved "
+     "packet returns it to ready for re-approval.",
+     _schema({"packet_id": {"type": "integer"}, **_USER,
+              "tailored_resume": {"type": "string"},
+              "cover_letter": {"type": "string"}},
+             ["packet_id", "user_token", "user_initiated"]),
+     tool_update_packet),
+]
+
+TOOL_HANDLERS = {name: handler for name, _, _, handler in TOOLS}
+
+
+def tools_list():
+    result = []
+    for name, description, schema, _ in TOOLS:
+        entry = {"name": name, "description": description,
+                 "inputSchema": schema}
+        if name in USER_ONLY_TOOLS:
+            entry["annotations"] = {"userOnly": True}
+        result.append(entry)
+    return result
+
+
+# --------------------------------------------------------------------------
+# JSON-RPC 2.0 / MCP dispatch
+# --------------------------------------------------------------------------
+
+class McpServer:
+    def __init__(self, ctx: Context):
+        self.ctx = ctx
+
+    def handle(self, message):
+        """Handle one JSON-RPC message. Return response dict or None."""
+        if isinstance(message, list):  # JSON-RPC batch
+            responses = [r for r in (self.handle(m) for m in message)
+                         if r is not None]
+            return responses or None
+        if not isinstance(message, dict):
+            return self._error(None, -32600, "invalid request")
+        method = message.get("method", "")
+        msg_id = message.get("id")
+        params = message.get("params") or {}
+        if msg_id is None:  # notification
+            return None
+        try:
+            if method == "initialize":
+                result = {
+                    "protocolVersion": params.get("protocolVersion")
+                    or DEFAULT_PROTOCOL,
+                    "capabilities": {"tools": {"listChanged": False}},
+                    "serverInfo": {"name": SERVER_NAME,
+                                   "version": SERVER_VERSION},
+                    "instructions": "Job-application workflow. The user "
+                    "approves every role. User-only tools need the "
+                    "user token. See AGENT-MANUAL.md.",
+                }
+            elif method == "ping":
+                result = {}
+            elif method == "tools/list":
+                result = {"tools": tools_list()}
+            elif method == "tools/call":
+                result = self._call_tool(params)
+            else:
+                return self._error(msg_id, -32601,
+                                   f"method not found: {method}")
+        except ToolError as exc:
+            result = {"content": [{"type": "text", "text": str(exc)}],
+                      "isError": True}
+        except PermissionError as exc:
+            self.ctx.log("approval_blocked", f"store refused: {exc}")
+            result = {"content": [{"type": "text",
+                                   "text": f"refused: {exc}"}],
+                      "isError": True}
+        except Exception as exc:  # plain error, no silent failure
+            result = {"content": [{"type": "text",
+                                   "text": f"error: {type(exc).__name__}: "
+                                           f"{exc}"}],
+                      "isError": True}
+        return {"jsonrpc": "2.0", "id": msg_id, "result": result}
+
+    def _call_tool(self, params):
+        name = params.get("name", "")
+        # Accept ACTION-API.md spellings too (approveallroles etc.).
+        name = ACTION_NAME_MAP.get(str(name).lower().replace("_", ""), name) \
+            if name not in TOOL_HANDLERS else name
+        handler = TOOL_HANDLERS.get(name)
+        if handler is None:
+            raise ToolError(f"unknown tool: {params.get('name')}")
+        args = params.get("arguments") or {}
+        if not isinstance(args, dict):
+            raise ToolError("tool arguments must be an object")
+        output = handler(self.ctx, args)
+        return {"content": [{"type": "text",
+                             "text": json.dumps(output, default=str)}],
+                "structuredContent": output, "isError": False}
+
+    @staticmethod
+    def _error(msg_id, code, message):
+        return {"jsonrpc": "2.0", "id": msg_id,
+                "error": {"code": code, "message": message}}
+
+
+# --------------------------------------------------------------------------
+# Transports
+# --------------------------------------------------------------------------
+
+def serve_stdio(server: McpServer, instream=None, outstream=None):
+    instream = instream or sys.stdin
+    outstream = outstream or sys.stdout
+    for line in instream:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            message = json.loads(line)
+        except json.JSONDecodeError:
+            response = McpServer._error(None, -32700, "parse error")
+            outstream.write(json.dumps(response) + "\n")
+            outstream.flush()
+            continue
+        response = server.handle(message)
+        if response is not None:
+            outstream.write(json.dumps(response, default=str) + "\n")
+            outstream.flush()
+
+
+def make_http_handler(server: McpServer):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *args):  # keep stdout clean
+            pass
+
+        def _send_json(self, code, payload):
+            body = json.dumps(payload, default=str).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path in ("/health", "/healthz"):
+                self._send_json(200, {"status": "ok",
+                                      "server": SERVER_NAME,
+                                      "version": SERVER_VERSION})
+            else:
+                self._send_json(405, {"error": "POST JSON-RPC to /mcp"})
+
+        def do_POST(self):
+            if urlparse(self.path).path != "/mcp":
+                self._send_json(404, {"error": "not found; use POST /mcp"})
+                return
+            length = int(self.headers.get("Content-Length") or 0)
+            raw = self.rfile.read(length) if length else b""
+            try:
+                message = json.loads(raw.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                self._send_json(400, McpServer._error(None, -32700,
+                                                      "parse error"))
+                return
+            response = server.handle(message)
+            if response is None:  # notification
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self._send_json(200, response)
+
+    return Handler
+
+
+def serve_http(server: McpServer, host: str, port: int):
+    httpd = ThreadingHTTPServer((host, port), make_http_handler(server))
+    print(f"{SERVER_NAME} MCP server on http://{host}:{port}/mcp",
+          file=sys.stderr)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+def build_server(db_path=None, user_token=None) -> McpServer:
+    store_cls = load_store_class()
+    path = db_path or os.environ.get("JAW_DB_PATH") or str(
+        Path(__file__).resolve().parent / "jaw.db")
+    token = user_token if user_token is not None else os.environ.get(
+        "JAW_USER_TOKEN", "")
+    return McpServer(Context(StoreAdapter(store_cls(path)), token))
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    port = os.environ.get("JAW_HTTP_PORT") or ""
+    host = os.environ.get("JAW_HTTP_HOST", "127.0.0.1")
+    if "--http" in argv:
+        idx = argv.index("--http")
+        port = argv[idx + 1] if idx + 1 < len(argv) else "8765"
+    if "--stdio" in argv:
+        port = ""
+    server = build_server()
+    if port:
+        serve_http(server, host, int(port))
+    else:
+        serve_stdio(server)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
