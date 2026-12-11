@@ -154,10 +154,29 @@ For everything you write for the user:
 - Claim, then evidence, then the strongest point against it, then so-what.
 - State gaps plainly. "I could not verify this" beats a smooth paragraph.
 - No filler: no "utilize", "facilitate", "in conclusion", "great question".
-- Cover letters: 3-4 body paragraphs (greeting, sign-off, and
-  signature lines do not count), one company-specific fact,
-  two numbered results, correct company and role name throughout.
-  No other company's name anywhere in the text.
+- Cover letters follow the mandatory structure, in order: header
+  with candidate name and contact details plus the date (format
+  matching the resume), company line and position line, greeting
+  (a named person when known, else "Dear Hiring Manager,"),
+  opening naming the role and company with why the role excites
+  the candidate or the referral, body of one or two wins matched
+  to the job description and never repeated verbatim from the
+  resume, closing with thanks, reiterated interest, and an
+  interview invite, then "Sincerely,", the candidate name, and
+  "Resume Encl.". Brief, one page at most, 3-4 body paragraphs
+  (header, company and position lines, greeting, sign-off,
+  signature, and enclosure do not count), one company-specific
+  fact, correct company and role name throughout, no other
+  company's name anywhere. No salary unless the posting asks.
+  Spelling checked before send.
+- Email applications carry the full letter as the body, never a
+  pitch fragment. Subject: "Application: <Role> - <Name>", unless
+  the job description dictates a subject. Build letters with
+  build_cover_letter in writing/jaw_writing/cover_letter.py.
+  Checklist item 4 enforces the structure as a hard fail (the
+  checklist stays at 16 items), and the runner and email send
+  paths refuse a non-compliant letter. Humanizer plus unslop run
+  on every letter; U+2014 and U+2013 counts end at zero.
 - Anti-sameness: banned stock phrases stay banned. Every packet carries
   2-3 specifics only this user could write. Openings vary per job.
 

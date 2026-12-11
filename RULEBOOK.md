@@ -246,10 +246,17 @@ on the card and in the activity log, counted separately in summaries.
    unslop pass ran on the packet. U+2014 count is zero: that
    character is banned, use and mention, in repo files and in
    anything generated. Rewrite with a period, comma, colon, or
-   plain hyphen.
-5. Cover letter: 3-4 body paragraphs (greeting, sign-off, and
-   signature lines do not count), correct company and role name,
-   no other company's name anywhere.
+   plain hyphen. This item also enforces the mandatory cover-letter
+   structure (see Cover letter standard below): header contact and
+   date, company and position lines, greeting, opening naming role
+   and company, closing thanks, reiterated interest, interview
+   invite, Sincerely sign-off, Resume Encl., one page at most, no
+   salary unless asked. A pitch fragment hard-fails this item. The
+   checklist stays at 16 items.
+5. Cover letter: 3-4 body paragraphs (header, company and position
+   lines, greeting, sign-off, signature, and enclosure do not
+   count), correct company and role name, no other company's name
+   anywhere.
 6. Contact details match the profile after normalisation: email
    case and plus-tags, phone country and trunk prefixes and spacing,
    LinkedIn slug. A different LinkedIn slug in the packet fails.
@@ -298,12 +305,44 @@ on the card and in the activity log, counted separately in summaries.
 - No stock machine phrases: the banned-phrase list in code is enforced
   by the anti-sameness pass. Cover-letter structure and openings vary;
   an opening-copy check stops repeated openings.
-- Cover letters: three to four short body paragraphs, specific to
-  the company and role, logistics stated truthfully in one plain
-  line. Greeting, sign-off, and signature lines are not body
-  paragraphs and never count toward the three to four; checklist
-  item 5 and the writing checks count the same way. A short mode
-  (200-250 words) applies only when the user opts in.
+- Cover letters follow the mandatory structure below. Three to
+  four short body paragraphs, specific to the company and role,
+  logistics stated truthfully in one plain line. Header, company
+  and position lines, greeting, sign-off, signature, and enclosure
+  are not body paragraphs and never count toward the three to four;
+  checklist item 5 and the writing checks count the same way. A
+  short mode (200-250 words) applies only when the user opts in.
+
+### Cover letter standard (mandatory)
+
+Every cover letter, and every email application body, is the full
+letter in this order. A pitch fragment is never sent.
+
+1. Header: candidate name and contact details, then the date.
+   Matching format with the resume header.
+2. Company line and position line.
+3. Greeting: a named person when known, else "Dear Hiring
+   Manager,".
+4. Opening: names the role and the company, and says why the role
+   excites the candidate, or names the referral.
+5. Body: one or two wins matched to the job description, with real
+   numbers. Wins add to the resume; they never repeat it verbatim.
+6. Closing: thanks, reiterated interest, and an interview invite.
+7. "Sincerely," sign-off, candidate name, then "Resume Encl.".
+
+Brief, one page at most (450 words). No salary unless the posting
+asks for it. Spelling checked before send. The email subject is
+"Application: <Role> - <Name>" unless the job description dictates
+a subject. The builder and renderer live in
+writing/jaw_writing/cover_letter.py (build_cover_letter,
+render_cover_letter, cover_letter_subject). Structural enforcement
+sits inside checklist item 4, the writing item, so the checklist
+stays at 16 items: greeting, date, role and company named in the
+opening, closing thanks, reiterated interest, interview invite,
+sign-off, length, and no salary unless asked are all hard fails.
+The runner and the email send path refuse a letter that fails the
+structure check. Humanizer plus unslop still run on every letter,
+and the U+2014 and U+2013 counts end at zero.
 - Long pieces open with something concrete. Lyricism only where it
   carries a real image or connection, never as decoration.
 - Guides: Orwell, "Politics and the English Language", and Paul
@@ -376,6 +415,15 @@ on the card and in the activity log, counted separately in summaries.
 - Funnel metrics and a weekly review show applied, responses,
   response rate, and fit distribution. Rates with no denominator
   are reported as unknown, never as zero or invented.
+- The tracker carries the detailed human columns: connections,
+  cover letter mode, resume upload, variant and form, salary range,
+  status pill, latest word with date, contact 1, SHADE, priority,
+  and flag, beside fit, ring, ATS score, eligibility, source, and
+  follow-up. SHADE is the real story behind the outcome and is
+  written by the user; automation never fills it in. A contact
+  email appears only when verified or user-entered, never guessed.
+  A missing industry, role, or salary reads unknown, and a benchmark
+  salary is labelled as benchmark.
 
 ## Writing checks
 

@@ -140,6 +140,24 @@ profile, lists, benchmark, hunt times, and approval mode.
   site, no duplicate apply, CAPTCHA stop, LinkedIn hunt-only,
   approval by the user only, 16-item checklist, add-only resume.
 
+## Tracker detail columns (v0.4.3)
+
+- The tracker matches a detailed human tracker: position, company,
+  industry, role, location, dates posted and applied, connections,
+  cover letter (yes/no/website/no option/unknown), resume upload,
+  variant, and form (yes/no/Indeed/unknown), salary range, notes,
+  status pill (rejection/sent/phone call/pending/interview/offer),
+  latest word with date, contact 1, SHADE, priority, and flag, plus
+  fit, ring, ATS score, eligibility, source, and follow-up.
+- State migration v3 adds the human-detail columns to jobs and
+  backfills empty fields from packets and referrals. Existing
+  databases migrate in place. Contact email is verified or
+  user-entered only, never guessed. SHADE is user-written.
+- Board tracker shows every column in one scrollable table, edits
+  every human field, and exports every column to CSV and JSON.
+  updatetrackerrow accepts the new fields. Checklist stays at 16,
+  approval stays with the user, LinkedIn stays hunt-only.
+
 ## GitHub release steps
 
 Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
@@ -147,8 +165,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.4.2`.
-2. Attach `just-hire-me-agentic-workflow-v0.4.2.zip`.
+1. Releases → Draft a new release → tag `v0.4.3`.
+2. Attach `just-hire-me-agentic-workflow-v0.4.3.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.

@@ -11,7 +11,7 @@ fresh jobs, checks fit, and tailors your resume and cover letter.
 Nothing is sent until you approve it.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.4.2](https://img.shields.io/badge/status-v0.4.2-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.4.3](https://img.shields.io/badge/status-v0.4.3-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -287,6 +287,33 @@ phone width without sideways scroll:
 
 <img src="docs/screenshots/review-phone.png" alt="Review tab at phone width" width="320">
 
+
+### The tracker
+
+The Tracker tab is a detailed human tracker, one row per role, with
+every column in one scrollable table and the same columns in the CSV
+and JSON export: Position, Company, Industry, Role, Location, Date
+Posted, Date Applied, Connections?, Cover Letter (yes, no, website,
+no option, or unknown), Resume upload?, Resume variant (light,
+simple, extended, or the tailored packet version with its ATS label),
+Resume Form? (yes, no, Indeed, or unknown), Salary Range, Notes,
+Status (rejection, sent, phone call, pending, interview, or offer),
+Latest word with its date, Contact 1 with email, and SHADE, the real
+story behind the outcome, written and edited by you. Priority and
+Flag sit beside them, plus the workflow extras: fit, ring, ATS score,
+eligibility, source, and follow-up date.
+
+Rows fill themselves from data already on the board where it exists:
+connections from referrals and exec contacts, cover letter and resume
+variant from the packet, resume upload and form from how the
+application was sent, salary range from the stated range (a benchmark
+figure is labelled as benchmark, never dressed up as the posting),
+and the latest word from response tracking. Anything not known reads
+"unknown", never a guess. A contact email shows only when it is
+verified or you entered it yourself. Every human field is editable on
+the board and through `updatetrackerrow`. Approval stays yours alone,
+and LinkedIn stays hunt-only.
+
 ---
 
 ## Who it is for
@@ -494,21 +521,46 @@ do not adjust.
 
 ### Cover letters
 
-- Three to four short **body** paragraphs. The greeting, sign-off,
-  and signature lines are not body paragraphs and do not count:
-  one rule in the rulebook, the checklist, and the writing checks.
-  A short mode (200-250 words) exists only if you opt in. One page,
-  always.
+Every cover letter, and every email application body, is the full
+letter in this order. A pitch fragment is never sent.
+
+1. Header: your name and contact details, then the date, in a
+   format matching your resume header.
+2. Company line and position line.
+3. Greeting: a named person when known, else "Dear Hiring
+   Manager,".
+4. Opening: names the role and the company, and says why the role
+   excites you, or names the referral.
+5. Body: one or two wins matched to the job description, with real
+   numbers. Wins add to the resume; they never repeat it verbatim.
+6. Closing: thanks, reiterated interest, and an interview invite.
+7. "Sincerely," sign-off, your name, then "Resume Encl.".
+
+- Three to four short **body** paragraphs. The header, company and
+  position lines, greeting, sign-off, signature, and enclosure are
+  not body paragraphs and do not count: one rule in the rulebook,
+  the checklist, and the writing checks. A short mode (200-250
+  words) exists only if you opt in. Brief, one page at most.
 - Specific to the company and role: the opening names their problem
   or product, not your life story. Openings and structure vary per
   letter, and an opening-copy check stops two letters starting the
   same way.
-- Your strongest matching proof in the middle, with numbers.
+- No salary unless the posting asks for it. Spelling is checked
+  before send.
+- Email applications carry the full letter as the body. The subject
+  is "Application: <Role> - <Name>" unless the job description
+  dictates a subject.
 - Logistics handled truthfully in one plain line where they matter:
   location, authorisation, relocation, notice period. Never dressed
   up, never hidden.
 - No banned phrases, no template sameness, no claim the resume
   cannot back.
+- Enforcement is structural, not advice: the builder in
+  writing/jaw_writing/cover_letter.py produces the compliant
+  letter, checklist item 4 (the writing item, count stays 16)
+  hard-fails a letter missing any element, and the runner and
+  email send paths refuse it. Humanizer plus unslop run on every
+  letter, and the U+2014 and U+2013 counts end at zero.
 
 ### The guides behind it
 
@@ -612,9 +664,9 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.2 (517 unit tests): writing gate 6, state 26,
-MCP server 36, UI 10, email 23, runner 13, scoring 62, writing 41,
-discovery 60, pipeline 61, jaw_platform 20, providers 159, plus the export
+Test counts at v0.4.3 (528 unit tests): writing gate 6, state 29,
+MCP server 37, UI 11, email 23, runner 13, scoring 62, writing 41,
+discovery 60, pipeline 67, jaw_platform 20, providers 159, plus the export
 round-trip checks and the conformance harness. Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
