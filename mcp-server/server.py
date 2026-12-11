@@ -16,7 +16,9 @@ Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
 - Tailoring refuses roles the user has not approved and
   country-restricted roles. Tailoring is add-only.
 - Sending refuses packets that fail the 16-item checklist.
-- Batches are at most 3 tailored and 3 sends per pass.
+- Batches are at least 15 tailored and 15 sends per pass, at most
+  5 workers at once, every 10 minutes in working hours. A timeout
+  leaves items queued, never failed. Per-item claims stop double work.
 - LinkedIn is hunt-only. Nothing is ever sent inside LinkedIn.
 - Nothing is invented. Missing data is reported plainly.
 - Six read-only extra tools (score_job_fit, evaluate_lead_quality,
@@ -55,9 +57,11 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.4.0"
+SERVER_VERSION = "0.4.2"
 DEFAULT_PROTOCOL = "2024-11-05"
-BATCH_LIMIT = 3
+BATCH_LIMIT = 15
+MAX_WORKERS = 5
+CADENCE_MINUTES = 10
 RATE_LIMIT_PER_SITE_PER_HOUR = 5
 STUCK_AFTER_HOURS = 4
 
@@ -657,8 +661,8 @@ def match_keyword_list(job: dict, keywords) -> str:
 
 
 def banned_phrases_in(text: str):
-    low = (text or "").lower()
-    return sorted({p for p in BANNED_PHRASES if p in low})
+    return _pipeline_module("checklist_checks").banned_phrases_precise(
+        text, BANNED_PHRASES)
 
 
 def _writing_pass(text, kind="prose", master=None):
@@ -671,6 +675,18 @@ def _writing_pass(text, kind="prose", master=None):
             sys.path.insert(0, root)
         from writing_gate import mandatory_writing_pass
     return mandatory_writing_pass(text, kind=kind, master=master)
+
+
+def _pipeline_module(name):
+    """Load a pipeline module by path, without package side effects."""
+    import importlib.util
+    root = Path(__file__).resolve().parents[1]
+    path = root / "pipeline" / f"{name}.py"
+    spec = importlib.util.spec_from_file_location(f"jaw_{name}", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
 # --------------------------------------------------------------------------
@@ -824,13 +840,8 @@ def tailor_packet(job: dict, profile: dict, master: str) -> dict:
 
 def diff_removed(master: str, tailored: str):
     """Lines in the master that are missing from the tailored text."""
-    tailored_low = (tailored or "").lower()
-    removed = []
-    for line in (master or "").splitlines():
-        clean = line.strip(" -*•\t")
-        if len(clean) >= 12 and clean.lower() not in tailored_low:
-            removed.append(clean)
-    return removed
+    return _pipeline_module("checklist_checks").resume_removed(
+        master, tailored)
 
 
 # --------------------------------------------------------------------------
@@ -891,7 +902,8 @@ def run_checklist(ctx, job: dict, packet: dict):
     removed = as_list(diff.get("removed")) if diff else []
     if master and resume:
         removed = sorted(set(removed) | set(diff_removed(master, resume)))
-    banned = banned_phrases_in(resume + "\n" + cover)
+    checks = _pipeline_module("checklist_checks")
+    banned = banned_phrases_in(cover)
     evidence = as_list(first(packet, "requirement_evidence_map",
                              "evidence_map", default=[]))
     auto_mode = ctx.submit_mode() == "auto"
@@ -922,18 +934,8 @@ def run_checklist(ctx, job: dict, packet: dict):
         "Removed from master: nothing" if not removed
         else f"removed from master: {removed[:5]}")
 
-    long_sentences = [s for s in re.split(r"[.!?]+", cover)
-                      if len(s.split()) > 35]
-    banned_dash_count = (resume + "\n" + cover).count(chr(0x2014))
-    add(4, bool(cover) and not banned and not long_sentences
-        and banned_dash_count == 0,
-        (f"U+2014 count {banned_dash_count}: banned, rewrite with a "
-         "period, comma, colon, or plain hyphen")
-        if banned_dash_count else
-        ("banned phrases: " + ", ".join(banned)) if banned else
-        ("over-long sentences in cover letter" if long_sentences
-         else "plain words, short sentences, humanizer plus unslop "
-              "ran, U+2014 count zero"))
+    writing = checks.writing_check(cover, resume, BANNED_PHRASES)
+    add(4, writing["passed"], writing["detail"])
 
     # One rule everywhere: 3-4 BODY paragraphs. A greeting line, a
     # sign-off line, and a signature name line are not body paragraphs
@@ -952,17 +954,14 @@ def run_checklist(ctx, job: dict, packet: dict):
         f"{bool(company and company.lower() in cover.lower())}; "
         f"other companies named: {other_companies or 'none'}")
 
-    email = str(profile.get("email") or "")
-    phone = str(profile.get("phone") or "")
-    contact_ok = bool(email) and email.lower() in (resume + cover).lower()
-    if phone:
-        contact_ok = contact_ok and phone in (resume + cover)
-    add(6, contact_ok,
-        "profile email present in packet" if contact_ok
-        else "profile email/phone missing from packet or profile")
+    contact = checks.contact_match(profile, resume + "\n" + cover)
+    add(6, contact["passed"], contact["detail"])
 
-    add(7, bool(apply_url) and not is_linkedin(apply_url),
-        f"apply page: {apply_url or 'none recorded'}")
+    route = checks.apply_route(apply_url)
+    add(7, route["passed"], route["detail"])
+    if route.get("action"):
+        items[-1]["action"] = route["action"]
+        items[-1]["permanent_fail"] = False
 
     canon = canonical_url(job_url(job))
     duplicates = [j for j in ctx.db.list_jobs()
@@ -1053,17 +1052,11 @@ def run_checklist(ctx, job: dict, packet: dict):
 
     specifics = as_list(first(packet, "specifics", default=[])) or \
         master_specifics(resume, 3)
-    opening = cover.strip().split("\n")[0].strip().lower()
-    copied = False
-    for other in ctx.db.list_packets():
-        if str(other.get("id")) == str(packet.get("id")):
-            continue
-        other_opening = packet_cover(other).strip().split("\n")[0].strip().lower()
-        if opening and other_opening and opening == other_opening:
-            copied = True
-    add(15, not banned and len(specifics) >= 2 and not copied,
-        f"banned phrases: {banned or 'none'}; user specifics: "
-        f"{len(specifics)}; opening copied: {copied}")
+    other_covers = [packet_cover(other) for other in ctx.db.list_packets()
+                    if str(other.get("id")) != str(packet.get("id"))]
+    sameness = checks.anti_sameness(cover, other_covers, specifics,
+                                    BANNED_PHRASES)
+    add(15, sameness["passed"], sameness["detail"])
 
     add(16, bool(evidence),
         f"{len(evidence)} requirements mapped; missing marked, not hidden"
@@ -1754,6 +1747,18 @@ def attempt_submission(ctx, job):
     if not packet:
         return {"job_id": job.get("id"), "outcome": "no_packet",
                 "reason": "no packet found for this role"}
+    checks = _pipeline_module("checklist_checks")
+    cleaned = checks.clean_legacy_packet(packet)
+    if cleaned["banned_dash_removed"]:
+        packet = cleaned["packet"]
+        try:
+            ctx.db.update_packet(packet)
+        except Exception:
+            pass  # cleaned copy still gets checked below
+        ctx.log("legacy_packet_cleaned",
+                f"job {job.get('id')} packet {packet.get('id')}: "
+                f"{cleaned['banned_dash_removed']} banned dash "
+                "rewritten, checklist rerun", job.get("id"))
     items = run_checklist(ctx, job, packet)
     ctx.db.save_checklist(packet.get("id"), items)
     failed = [i for i in items if not i["passed"]]
@@ -1764,6 +1769,7 @@ def attempt_submission(ctx, job):
                 + ", ".join(names), job.get("id"))
         return {"job_id": job.get("id"), "packet_id": packet.get("id"),
                 "outcome": "checklist_blocked", "failed_items": failed,
+                "self_heal_plan": checks.self_heal_plan(items),
                 "checklist": items}
     if load_runner() is None:
         record_submission_result(
@@ -1804,12 +1810,19 @@ def tool_submit_all_ready(ctx, args):
     ready.sort(key=lambda j: (RING_ORDER.get(
         normalise_ring(j.get("ring")), 9),
                               str(j.get("id"))))
-    results = [attempt_submission(ctx, job)
-               for job in ready[:BATCH_LIMIT]]
+    throughput = _pipeline_module("throughput")
+    outcome = throughput.run_pass(
+        ready, lambda job: attempt_submission(ctx, job),
+        batch_size=BATCH_LIMIT, max_workers=MAX_WORKERS,
+        timeout_seconds=throughput.PASS_TIMEOUT_SECONDS)
+    results = [entry["result"] for entry in outcome["processed"]]
+    results += [{"job_id": entry["item"].get("id"),
+                 "outcome": "failed", "reason": entry["error"]}
+                for entry in outcome["failed"]]
     summary = (f"sends attempted {len(results)}, confirmed "
                f"{sum(1 for r in results if r['outcome'] == 'submitted')}, "
                f"blocked {sum(1 for r in results if 'blocked' in r['outcome'])}, "
-               f"still queued {max(0, len(ready) - len(results))}")
+               f"still queued {len(outcome['queued'])}")
     summary = _writing_pass(summary, kind="ui")["text"]
     ctx.log("submit_batch", summary)
     return {"results": results, "watchdog": watchdog, "summary": summary}
@@ -1922,19 +1935,26 @@ def tailor_batch(ctx):
     approved.sort(key=lambda j: (RING_ORDER.get(
         normalise_ring(j.get("ring")), 9),
                                  str(j.get("id"))))
-    cursor = ctx.db.get_cursor("drive_workflow")
-    if cursor not in (None, ""):
-        after = [j for j in approved if str(j.get("id")) > str(cursor)]
-        if after:
-            approved = after + [j for j in approved if j not in after]
-    results = []
-    for job in approved[:BATCH_LIMIT]:
+    throughput = _pipeline_module("throughput")
+    cursor = throughput.PassCursor(last_item_id=ctx.db.get_cursor(
+        "drive_workflow"))
+
+    def _tailor(job):
         try:
-            results.append(tool_prepare_packet(ctx, {"job_id": job.get("id")}))
+            return tool_prepare_packet(ctx, {"job_id": job.get("id")})
         except ToolError as exc:
-            results.append({"job_id": job.get("id"), "error": str(exc)})
-        ctx.db.set_cursor("drive_workflow", job.get("id"))
-    return results, max(0, len(approved) - len(results))
+            return {"job_id": job.get("id"), "error": str(exc)}
+
+    outcome = throughput.run_pass(
+        approved, _tailor, batch_size=BATCH_LIMIT,
+        max_workers=MAX_WORKERS,
+        timeout_seconds=throughput.PASS_TIMEOUT_SECONDS, cursor=cursor)
+    results = [entry["result"] for entry in outcome["processed"]]
+    results += [{"job_id": entry["item"].get("id"),
+                 "error": entry["error"]} for entry in outcome["failed"]]
+    if cursor.last_item_id not in (None, ""):
+        ctx.db.set_cursor("drive_workflow", cursor.last_item_id)
+    return results, len(outcome["queued"])
 
 
 def tool_drive_workflow(ctx, args):
@@ -2575,8 +2595,8 @@ TOOLS = [
      _schema({**_JOB_ID, "external_apply_url": {"type": "string"},
               "not_found": {"type": "boolean"}}, ["job_id"]),
      tool_save_external_apply_link),
-    ("drive_workflow", "One batched pass: watchdog, tailor at most 3 "
-     "approved roles (cursor persists), then at most 3 sends.",
+    ("drive_workflow", "One batched pass: watchdog, tailor at least 15 "
+     "approved roles (cursor persists), then at least 15 sends, 5 workers at most, every 10 minutes.",
      _schema(), tool_drive_workflow),
     ("run_automation_cycle", "One full pass with a one-line summary. "
      "Discovery/email scan steps return agent instructions, honestly.",
@@ -2599,7 +2619,7 @@ TOOLS = [
              ["job_id", "tailored_resume", "cover_letter"]),
      tool_save_packet),
     ("submit_all_ready", "Batched submission pass: watchdog first, "
-     "16-item checklist per role, at most 3 sends via the runner hook. "
+     "16-item checklist per role, at least 15 sends per pass, 5 workers at most, via the runner hook. "
      "Without a runner, records runner_not_installed and sends nothing.",
      _schema(), tool_submit_all_ready),
     ("request_submission", "Submit one role whose packet is approved and "

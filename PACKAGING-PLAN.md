@@ -121,6 +121,25 @@ profile, lists, benchmark, hunt times, and approval mode.
   outreach draft, follow-up, digest, and submission text
   (writing_gate.py). Gate test: tests/test_writing_gate.py.
 
+## Throughput and checklist precision (v0.4.2)
+
+- Passes take at least 15 items, run at most 5 workers in parallel,
+  and repeat every 10 minutes in working hours (submission offset
+  5 minutes). Per-item claims stop double processing. Resumable
+  cursors persist between passes. A timeout leaves items queued,
+  never failed. Scheduler defaults: pipeline/throughput.py.
+- Checklist checkers are precise: normalised contact match, LinkedIn
+  apply URLs route to an external-link hunt instead of a permanent
+  packet fail, anti-sameness ignores shared greetings, the writing
+  item judges the cover letter, and the nothing-removed proof uses
+  normalised comparison. Real fails route to re-tailor or reword,
+  then a fresh checklist run. Nothing is waived. Legacy packets with
+  the banned dash are cleaned and rechecked before any send.
+- Pipeline page shows queue ages, items per hour, oldest age, and
+  ETA to drain. Safety caps unchanged: 5 applications per hour per
+  site, no duplicate apply, CAPTCHA stop, LinkedIn hunt-only,
+  approval by the user only, 16-item checklist, add-only resume.
+
 ## GitHub release steps
 
 Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
@@ -128,8 +147,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.4.1`.
-2. Attach `just-hire-me-agentic-workflow-v0.4.1.zip`.
+1. Releases → Draft a new release → tag `v0.4.2`.
+2. Attach `just-hire-me-agentic-workflow-v0.4.2.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.

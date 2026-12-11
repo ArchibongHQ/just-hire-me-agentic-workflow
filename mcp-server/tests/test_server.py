@@ -294,14 +294,14 @@ class TestChecklistBlock(ToolCase):
 
 
 class TestBatchesAndStubs(ToolCase):
-    def test_drive_workflow_batches_at_most_3(self):
-        for index in range(5):
+    def test_drive_workflow_batches_at_least_15(self):
+        for index in range(20):
             self.save_job(company=f"BatchCo{index}")
         self.ok("approve_all_roles", USER)
         result = self.ok("drive_workflow")
         made = [t for t in result["tailored"] if "packet_id" in t]
-        self.assertEqual(len(made), 3)
-        self.assertIn("still queued 2", result["summary"])
+        self.assertEqual(len(made), 15)
+        self.assertIn("tailoring still queued 5", result["summary"])
 
     def test_honest_stubs(self):
         discovery = self.ok("refresh_discovery")

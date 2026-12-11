@@ -32,7 +32,7 @@ Send only what the user approved. Report plainly what happened.
    the vacancy number if shown, the portal link, and the user's next step.
 6. **Never apply twice.** Check applied and approved roles before any send.
 7. **Rate caps hold.** At most 5 submissions per hour to one site.
-   At most 3 packets tailored per pass. At most 3 sends started per pass.
+   At least 15 packets tailored per pass. At least 15 sends started per pass. At most 5 workers at once. Per-item claims stop any item being processed twice.
 8. **Checklist before sending.** The 16-item compliance checklist runs
    before every send. A hard fail stops the send. The failed items are
    named on the card and in the activity log.
@@ -71,22 +71,22 @@ Report new roles waiting for approval, sends confirmed since yesterday,
 blocks that need the user, and anything stuck. Verify the board live
 before reporting. Never repeat a stale summary as fact.
 
-### Tailoring batches: every 30 minutes in working hours
+### Tailoring batches: every 10 minutes in working hours
 
-Cron: `*/30 8-20 * * *`
+Cron: `*/10 8-20 * * *`
 
-Tailor at most 3 approved roles per pass. Keep a queue cursor.
+Tailor at least 15 approved roles per pass, with at most 5 workers in parallel. Keep a queue cursor.
 Each pass resumes where the last stopped. A pass that runs out of time
 keeps the packets it made and leaves the rest queued.
 Running out of time is a scheduling retry, never a failure stamped on a role.
 Ring order inside the queue: under 24 hours first, then 1-7 days.
 YC and verified recently funded startups rank first inside their ring.
 
-### Submission batches: every 30 minutes, offset from tailoring
+### Submission batches: every 10 minutes, offset from tailoring
 
-Cron: `15,45 8-20 * * *`
+Cron: `5,15,25,35,45,55 8-20 * * *`
 
-Start at most 3 sends per pass, and only for packets that pass the
+Start at least 15 sends per pass, at most 5 workers in parallel, and only for packets that pass the
 16-item checklist. Record the exact confirmation wording as proof.
    Humanizer plus unslop run in code on every packet, outreach
    draft, follow-up, digest, and submission text. U+2014 is
@@ -167,7 +167,7 @@ When an issue arises, fix it and move on. Do not wait to be asked.
 
 - A batch dies or times out: keep finished work, resume from the cursor,
   report what moved and what is still queued.
-- A queue piles up: find the root cause, fix the cause, drain in small batches.
+- A queue piles up: find the root cause, fix the cause, drain at 15 or more per pass, 5 workers at most, every 10 minutes. Watch queue age, items per hour, and ETA to drain on the Pipeline page.
   Never retry the exact run that just failed at the same size.
 - A send is stuck: run the watchdog. Confirm, or fail and retry once.
 - A packet fails the checklist: name the item, fix what is fixable
