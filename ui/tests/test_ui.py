@@ -345,7 +345,9 @@ class UiTest(unittest.TestCase):
         self.assertEqual(json.loads(body)["completeness"], "complete")
         status, _, body = self.client.request(
             "GET", "/evidence/manifest.json")
-        self.assertEqual(json.loads(body)["count"], 1)
+        # Demo seed ships one applied role with complete evidence;
+        # this test records a second one.
+        self.assertEqual(json.loads(body)["count"], 2)
         _, _, page = self.client.request("GET", "/settings")
         self.assertIn("Voice sample", page)
         self.assertIn("No detector promise", page)

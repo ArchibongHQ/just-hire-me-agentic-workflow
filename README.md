@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.4.6](https://img.shields.io/badge/status-v0.4.7-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.4.8](https://img.shields.io/badge/status-v0.4.8-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -316,13 +316,24 @@ token, so automation without the token cannot approve anything.
 
 ![Review tab: fresh roles in rings, waiting for approval](docs/screenshots/review.png)
 
-![Pipeline tab: packets, checklist results, and proof](docs/screenshots/pipeline.png)
+![Pipeline tab: movement tiles, dispatched, running and queued agents](docs/screenshots/pipeline.png)
+
+![Providers tab: provider capabilities and budget guard](docs/screenshots/providers.png)
+
+![Referrals tab: referral lane and outreach drafts](docs/screenshots/referrals.png)
+
+![Tracker tab: movement tiles and every human tracker column](docs/screenshots/tracker.png)
+
+![Tracker evidence: CV, cover letter, screening answers and receipt under the row](docs/screenshots/tracker-evidence.png)
 
 ![Settings tab: profile, keyword lists, salary benchmark](docs/screenshots/settings.png)
 
-Screenshots use fictional demo data (`ui/seed_demo.py`). No real
-person, company, or application appears in them. The board works at
-phone width without sideways scroll:
+![Settings: automatic applications toggle off by default, voice sample](docs/screenshots/settings-auto-apply.png)
+
+Screenshots use fictional demo data (`ui/seed_demo.py`), captured
+with Playwright and Chromium by `tools/capture_screenshots.py`. No
+real person, company, or application appears in them. The board
+works at phone width without sideways scroll:
 
 <img src="docs/screenshots/review-phone.png" alt="Review tab at phone width" width="320">
 
@@ -721,7 +732,7 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.7 (612 unit tests): writing gate 6, state 36,
+Test counts at v0.4.8 (612 unit tests): writing gate 6, state 36,
 MCP server 41, UI 14, email 23, runner 15, scoring 62, writing 65,
 discovery 60, pipeline 110, jaw_platform 21, providers 159, plus the export
 round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need

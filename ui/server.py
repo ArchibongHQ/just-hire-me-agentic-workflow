@@ -174,7 +174,8 @@ border-radius:8px;max-width:100%}textarea{width:100%}
 label{display:block;font-size:13px;color:var(--muted);margin:10px 0 3px}
 table{border-collapse:collapse;width:100%;font-size:13px}
 th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;
-vertical-align:top;word-break:break-word}
+vertical-align:top;overflow-wrap:break-word}
+th{white-space:nowrap}.chip{white-space:nowrap}
 .scroll{overflow-x:auto}
 .notice{border-radius:10px;padding:10px 14px;margin:0 0 12px;font-size:14px}
 .notice.ok{background:#dcfce7}.notice.err{background:#fee2e2}
@@ -187,7 +188,9 @@ border-radius:8px;padding:10px;font-size:13px}
 h2{font-size:17px;margin:22px 0 10px}h2:first-child{margin-top:0}
 a{overflow-wrap:anywhere}
 table.stack td:first-child{font-weight:600}
-table.tracker{min-width:1900px}
+table.tracker{min-width:3400px}
+table.tracker th{white-space:nowrap}
+table.tracker td{min-width:88px}
 .pill{display:inline-block;border-radius:999px;padding:1px 9px;
 font-size:12px;background:var(--chip);white-space:nowrap}
 .pill.sent{background:#dbeafe}.pill.pending{background:#fef3c7}
