@@ -223,5 +223,70 @@ class ChecklistPrecisionTests(unittest.TestCase):
         self.assertIn(chr(0x2014), packet["cover_letter"])
 
 
+class AddOnlyHardeningTests(unittest.TestCase):
+    MASTER = ("Candidate Name\ncandidate@example.com\n\n"
+              "Professional Experience\n"
+              "- Led payments roadmap delivery across three regions "
+              "and two product teams in 2024\n"
+              "- Grew activation by 18 percent in six months\n\n"
+              "Core Competencies\nSQL, Python\n\n"
+              "Education\nBSc Statistics, Example University, 2019\n")
+
+    def test_cut_cv_fails(self):
+        cut = self.MASTER.replace(
+            "- Grew activation by 18 percent in six months\n", "")
+        self.assertEqual(cc.resume_removed(self.MASTER, cut),
+                         ["Grew activation by 18 percent in six months"])
+
+    def test_renamed_heading_fails(self):
+        renamed = self.MASTER.replace("Professional Experience",
+                                      "Work History")
+        self.assertIn("Professional Experience",
+                      cc.resume_removed(self.MASTER, renamed))
+        short = self.MASTER.replace("Education\n", "Schooling\n")
+        self.assertIn("Education", cc.resume_removed(self.MASTER, short))
+
+    def test_eighty_percent_survival_line_fails(self):
+        # 8 of 10 content tokens survive: the old 0.8 bar passed this.
+        master = ("- Led payments roadmap delivery across three "
+                  "regions and two product teams")
+        tailored = "- Led payments roadmap delivery across three regions"
+        self.assertEqual(cc.resume_removed(master, tailored),
+                         [master[2:]])
+
+    def test_metric_and_contact_tokens_must_survive_exactly(self):
+        dropped = self.MASTER.replace("18 percent", "a lot")
+        self.assertTrue(cc.resume_removed(self.MASTER, dropped))
+        changed = self.MASTER.replace("candidate@example.com",
+                                      "other@example.com")
+        self.assertIn("candidate@example.com",
+                      cc.resume_removed(self.MASTER, changed))
+
+    def test_compliant_add_only_cv_passes(self):
+        tailored = (self.MASTER
+                    + "\nRelevant skills for this role: payments.\n")
+        self.assertEqual(cc.resume_removed(self.MASTER, tailored), [])
+        reworded = self.MASTER.replace(
+            "Grew activation by 18 percent in six months",
+            "Activation grew 18 percent over six months")
+        self.assertEqual(cc.resume_removed(self.MASTER, reworded), [])
+
+    def test_format_check_over_length_warns_plain_tiny_fails(self):
+        over = cc.resume_format_check(self.MASTER, self.MASTER,
+                                      rendered_pages=3, master_pages=2)
+        self.assertTrue(over["passed"])  # flagged, never cut
+        self.assertTrue(over["over_length"])
+        self.assertTrue(any("never cut" in w for w in over["warnings"]))
+        plain = cc.resume_format_check(
+            self.MASTER, "Candidate Name\nSome plain text only.",
+            rendered_pages=3, master_pages=2,
+            rendered_bytes=9144, master_bytes=164406)
+        self.assertFalse(plain["passed"])
+        self.assertTrue(any("plain regenerated" in f
+                            for f in plain["failures"]))
+        self.assertIn("Professional Experience",
+                      plain["missing_headings"])
+
+
 if __name__ == "__main__":
     unittest.main()

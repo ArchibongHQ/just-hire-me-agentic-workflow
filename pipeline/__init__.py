@@ -38,7 +38,8 @@ from .retry import MAX_RETRIES, decide_retry
 from .checklist_checks import (
     anti_sameness, apply_route, banned_phrases_precise,
     cover_letter_structure,
-    clean_legacy_packet, contact_match, resume_removed, self_heal_plan,
+    clean_legacy_packet, contact_match, master_headings, resume_format_check,
+    resume_removed, self_heal_plan,
     writing_check,
 )
 from .throughput import (
@@ -87,6 +88,7 @@ __all__ = [
     "queue_metrics", "run_pass",
     "anti_sameness", "apply_route", "banned_phrases_precise",
     "cover_letter_structure",
-    "clean_legacy_packet", "contact_match", "resume_removed",
+    "clean_legacy_packet", "contact_match", "master_headings",
+    "resume_format_check", "resume_removed",
     "self_heal_plan", "writing_check",
 ]
