@@ -48,6 +48,10 @@ from .throughput import (
     BATCH_SIZE, CADENCE_MINUTES, MAX_WORKERS, SCHEDULER_DEFAULTS,
     ClaimRegistry, PassCursor, queue_metrics, run_pass,
 )
+from .dispatch import (
+    SITE_CAP_PER_HOUR, concurrency_cap, plan_dispatch,
+    simulate_approvals, site_of,
+)
 from .queue_triage import HOST_CAP_PER_HOUR, heal_candidates, triage_queues
 from .handoff_discard import (
     HANDOFF_OUTCOMES, DiscardedRoleError, apply_handoff_outcome,
@@ -108,6 +112,8 @@ __all__ = [
     "BATCH_SIZE", "CADENCE_MINUTES", "MAX_WORKERS",
     "SCHEDULER_DEFAULTS", "ClaimRegistry", "PassCursor",
     "queue_metrics", "run_pass",
+    "SITE_CAP_PER_HOUR", "concurrency_cap", "plan_dispatch",
+    "simulate_approvals", "site_of",
     "anti_sameness", "apply_route", "banned_phrases_precise",
     "cover_letter_structure",
     "clean_legacy_packet", "contact_match", "master_headings",

@@ -22,6 +22,7 @@ approved, applied, or resurrected by a later hunt merge.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -112,6 +113,8 @@ __all__ = [
     "RESUME_UPLOAD_VALUES",
     "RESUME_FORM_VALUES",
     "PRIORITY_VALUES",
+    "EVIDENCE_REQUIRED_FIELDS",
+    "DISPATCH_STATUSES",
 ]
 
 RINGS = ("ring1", "ring2", "ring3", "unknown", "stale")
@@ -391,8 +394,74 @@ _SCHEMA_V4 = "\n".join(
     for column in DISCARD_COLUMNS
 ) + "\n"
 
+# Submission evidence and per-application dispatch (migration v5).
+# Evidence is immutable: triggers refuse UPDATE and DELETE, one row per
+# submitted application, content hash over the canonical record.
+# Dispatch is one task record per approved application. Batch claiming
+# is retired: each application carries its own agent task, queue state,
+# wait reason and attempt chain.
+EVIDENCE_REQUIRED_FIELDS = (
+    "cv_as_sent", "cover_letter_as_sent", "screening_qa",
+    "salary_answer", "apply_route", "apply_url", "submitted_at",
+    "confirmation_receipt", "attempt_chain",
+)
+DISPATCH_STATUSES = ("queued", "dispatched", "running", "completed",
+                     "blocked", "failed", "discarded")
+_SCHEMA_V5 = """
+CREATE TABLE IF NOT EXISTS submission_evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE RESTRICT,
+    packet_id INTEGER REFERENCES packets(id) ON DELETE SET NULL,
+    dispatch_id INTEGER,
+    cv_as_sent TEXT,
+    cover_letter_as_sent TEXT,
+    cover_letter_mode TEXT,
+    screening_qa TEXT NOT NULL DEFAULT '[]',
+    salary_answer TEXT NOT NULL DEFAULT '{}',
+    apply_route TEXT,
+    apply_url TEXT,
+    submitted_at TEXT,
+    confirmation_receipt TEXT,
+    attempt_chain TEXT NOT NULL DEFAULT '[]',
+    completeness TEXT NOT NULL DEFAULT 'incomplete'
+        CHECK (completeness IN ('complete','incomplete')),
+    missing_fields TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT 'live',
+    content_hash TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS submission_evidence_no_update
+BEFORE UPDATE ON submission_evidence
+BEGIN SELECT RAISE(ABORT, 'submission evidence is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS submission_evidence_no_delete
+BEFORE DELETE ON submission_evidence
+BEGIN SELECT RAISE(ABORT, 'submission evidence is immutable'); END;
+CREATE TABLE IF NOT EXISTS dispatch_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
+    packet_id INTEGER REFERENCES packets(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL DEFAULT 'application',
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN ('queued','dispatched','running','completed',
+                          'blocked','failed','discarded')),
+    site TEXT,
+    agent_id TEXT,
+    wait_reason TEXT,
+    eta_at TEXT,
+    attempts TEXT NOT NULL DEFAULT '[]',
+    result TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    dispatched_at TEXT,
+    started_at TEXT,
+    finished_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_dispatch_status_site
+    ON dispatch_tasks(status, site);
+CREATE INDEX IF NOT EXISTS idx_evidence_job ON submission_evidence(job_id);
+"""
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
-              (4, _SCHEMA_V4)]
+              (4, _SCHEMA_V4), (5, _SCHEMA_V5)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -762,6 +831,18 @@ class Store:
 
     def set_blacklist(self, keywords: Iterable[str]) -> None:
         self.set_setting("keyword_blacklist", list(keywords))
+
+    def get_voice_sample(self) -> str:
+        """User writing sample (2 to 3 paragraphs) for voice matching."""
+        return str(self.get_setting("voice_sample", "") or "")
+
+    def set_voice_sample(self, sample: str) -> dict:
+        text = str(sample or "").strip()
+        paragraphs = [p for p in text.split("\n\n") if p.strip()]
+        self.set_setting("voice_sample", text)
+        return {"saved": bool(text), "paragraphs": len(paragraphs),
+                "words": len(text.split()),
+                "note": "Voice matching only. No detector promise."}
 
     def get_submit_mode(self) -> str:
         return self.get_setting("submit_mode", "packet_review")
@@ -1670,6 +1751,368 @@ class Store:
             for row in self._conn.execute("SELECT name, value FROM cursors")
         }
 
+    # -- submission evidence (immutable) --------------------------------
+    @staticmethod
+    def _evidence_missing(data: dict) -> list:
+        missing = []
+        for field in EVIDENCE_REQUIRED_FIELDS:
+            value = data.get(field)
+            if field == "cover_letter_as_sent":
+                # No cover letter is complete only when the mode says
+                # the form offered no option, or none was sent by rule.
+                if not value and str(data.get("cover_letter_mode")
+                                     or "") not in ("no", "no option"):
+                    missing.append(field)
+            elif field in ("screening_qa", "attempt_chain"):
+                if not isinstance(value, list) or not value:
+                    missing.append(field)
+            elif field == "salary_answer":
+                if not isinstance(value, dict) or not (
+                        value.get("value") is not None
+                        or value.get("answer")):
+                    missing.append(field)
+            elif value in (None, "", []):
+                missing.append(field)
+        return missing
+
+    def _evidence_dict(self, row) -> dict:
+        entry = dict(row)
+        for key in ("screening_qa", "attempt_chain", "missing_fields"):
+            entry[key] = _json_value(entry.get(key), [])
+        entry["salary_answer"] = _json_value(entry.get("salary_answer"), {})
+        return entry
+
+    def get_submission_evidence(self, job_id: int) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT * FROM submission_evidence WHERE job_id = ?",
+            (job_id,)).fetchone()
+        return self._evidence_dict(row) if row else None
+
+    def list_submission_evidence(self) -> list[dict]:
+        return [self._evidence_dict(row) for row in self._conn.execute(
+            "SELECT * FROM submission_evidence ORDER BY id")]
+
+    def evidence_manifest(self) -> dict:
+        rows = self.list_submission_evidence()
+        return {
+            "count": len(rows),
+            "complete": sum(1 for r in rows
+                            if r["completeness"] == "complete"),
+            "incomplete": sum(1 for r in rows
+                              if r["completeness"] != "complete"),
+            "entries": [
+                {"job_id": r["job_id"], "packet_id": r.get("packet_id"),
+                 "dispatch_id": r.get("dispatch_id"),
+                 "submitted_at": r.get("submitted_at"),
+                 "apply_route": r.get("apply_route"),
+                 "apply_url": r.get("apply_url"),
+                 "completeness": r["completeness"],
+                 "missing_fields": r["missing_fields"],
+                 "source": r.get("source"),
+                 "content_hash": r["content_hash"],
+                 "recorded_at": r["recorded_at"]}
+                for r in rows],
+        }
+
+    def record_submission_evidence(self, job_id: int, evidence: dict,
+                                   allow_incomplete: bool = False) -> dict:
+        """Record immutable evidence for one submitted application.
+
+        Missing required fields refuse the record unless the caller
+        explicitly allows an incomplete record, which is then labelled
+        incomplete with every missing field named. One row per job:
+        a second record is a duplicate and refuses.
+        """
+        job = self.get_job(job_id)
+        if job is None:
+            raise KeyError(f"no job with id {job_id}")
+        if self.get_submission_evidence(job_id) is not None:
+            raise ValueError(
+                f"job {job_id} already has submission evidence; "
+                "evidence is immutable and duplicates are refused")
+        data = dict(evidence or {})
+        # Aliases from runner and packet shapes.
+        data.setdefault("cv_as_sent", data.get("cv") or data.get(
+            "tailored_resume") or data.get("resume"))
+        data.setdefault("cover_letter_as_sent",
+                        data.get("cover_letter"))
+        data.setdefault("confirmation_receipt",
+                        data.get("confirmation")
+                        or data.get("confirmation_text"))
+        data.setdefault("apply_url", data.get("url")
+                        or job.get("apply_url") or job.get("job_url"))
+        data.setdefault("apply_route", data.get("route")
+                        or job.get("application_method"))
+        data.setdefault("submitted_at", data.get("timestamp")
+                        or job.get("applied_at"))
+        data.setdefault("cover_letter_mode",
+                        job.get("cover_letter_mode"))
+        if not isinstance(data.get("salary_answer"), dict):
+            raw = data.get("salary_answer")
+            if raw is not None:
+                data["salary_answer"] = {"value": raw}
+            elif job.get("salary_answer") is not None:
+                data["salary_answer"] = {
+                    "value": job.get("salary_answer"),
+                    "currency": job.get("salary_answer_currency"),
+                    "source": job.get("salary_answer_source")}
+        missing = self._evidence_missing(data)
+        if missing and not allow_incomplete:
+            raise ValueError(
+                "submission evidence incomplete, refused. Missing: "
+                + ", ".join(missing)
+                + ". Pass allow_incomplete=True only to label it "
+                  "incomplete on the record.")
+        canonical = {
+            "job_id": job_id,
+            "packet_id": data.get("packet_id"),
+            "dispatch_id": data.get("dispatch_id"),
+            "cv_as_sent": data.get("cv_as_sent"),
+            "cover_letter_as_sent": data.get("cover_letter_as_sent"),
+            "cover_letter_mode": data.get("cover_letter_mode"),
+            "screening_qa": data.get("screening_qa") or [],
+            "salary_answer": data.get("salary_answer") or {},
+            "apply_route": data.get("apply_route"),
+            "apply_url": data.get("apply_url"),
+            "submitted_at": data.get("submitted_at"),
+            "confirmation_receipt": data.get("confirmation_receipt"),
+            "attempt_chain": data.get("attempt_chain") or [],
+            "completeness": "incomplete" if missing else "complete",
+            "missing_fields": missing,
+            "source": str(data.get("source") or "live"),
+        }
+        digest = hashlib.sha256(json.dumps(
+            canonical, sort_keys=True, ensure_ascii=False,
+            default=str).encode("utf-8")).hexdigest()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO submission_evidence(job_id, packet_id, "
+                "dispatch_id, cv_as_sent, cover_letter_as_sent, "
+                "cover_letter_mode, screening_qa, salary_answer, "
+                "apply_route, apply_url, submitted_at, "
+                "confirmation_receipt, attempt_chain, completeness, "
+                "missing_fields, source, content_hash, recorded_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?, ?)",
+                (job_id, canonical["packet_id"],
+                 canonical["dispatch_id"], canonical["cv_as_sent"],
+                 canonical["cover_letter_as_sent"],
+                 canonical["cover_letter_mode"],
+                 json.dumps(canonical["screening_qa"]),
+                 json.dumps(canonical["salary_answer"]),
+                 canonical["apply_route"], canonical["apply_url"],
+                 canonical["submitted_at"],
+                 canonical["confirmation_receipt"],
+                 json.dumps(canonical["attempt_chain"]),
+                 canonical["completeness"], json.dumps(missing),
+                 canonical["source"], digest, _now()))
+            self._conn.commit()
+        self.add_event(
+            "submission_evidence_recorded",
+            f"Submission evidence for job {job_id}: "
+            f"{canonical['completeness']}"
+            + (f", missing {', '.join(missing)}" if missing else "")
+            + f". Hash {digest[:12]}.",
+            job_id=job_id,
+            metadata={"completeness": canonical["completeness"],
+                      "missing_fields": missing,
+                      "content_hash": digest})
+        return self.get_submission_evidence(job_id)
+
+    def record_submission(self, job_id: int, evidence: Optional[dict] = None,
+                          allow_incomplete: bool = False) -> dict:
+        """Mark applied only with evidence, or labelled incomplete.
+
+        Without evidence this refuses, so no submitted application can
+        sit on the tracker with nothing behind it. With
+        allow_incomplete=True the job is marked applied and the
+        evidence row is labelled incomplete with missing fields named.
+        """
+        record = self.record_submission_evidence(
+            job_id, evidence or {}, allow_incomplete=allow_incomplete)
+        now = record.get("submitted_at") or _now()
+        self.update_job(
+            job_id, status="applied", workflow_stage="applied",
+            applied_at=now, submission_outcome="submitted",
+            confirmation_text=record.get("confirmation_receipt"),
+            application_method=record.get("apply_route"),
+            apply_url=record.get("apply_url"))
+        if record.get("packet_id"):
+            try:
+                self.set_packet_status(record["packet_id"], "submitted")
+            except Exception:
+                pass
+        return {"job": self.get_job(job_id), "evidence": record}
+
+    def backfill_submission_evidence(self) -> dict:
+        """Build evidence from packets, answers and events where held.
+
+        Applied jobs and submitted packets only. Anything not held is
+        labelled missing, never invented. Idempotent: jobs that
+        already have evidence are skipped.
+        """
+        created, skipped, incomplete = 0, 0, 0
+        for job in self.list_jobs():
+            packets = self.list_packets(job_id=job["id"])
+            submitted = [p for p in packets
+                         if p.get("status") == "submitted"]
+            if job.get("status") != "applied" and not submitted:
+                continue
+            if self.get_submission_evidence(job["id"]) is not None:
+                skipped += 1
+                continue
+            packet = (submitted or packets or [None])[-1]
+            answers = self.list_screening_answers(job_id=job["id"])
+            events = list(reversed(self.list_events(
+                limit=1000, job_id=job["id"])))
+            chain = [{"type": e.get("type"),
+                      "message": e.get("message"),
+                      "at": e.get("created_at")} for e in events
+                     if "submission" in str(e.get("type") or "")
+                     or "attempt" in str(e.get("type") or "")]
+            evidence = {
+                "packet_id": packet.get("id") if packet else None,
+                "cv_as_sent": (packet or {}).get("tailored_resume"),
+                "cover_letter_as_sent": (packet or {}).get(
+                    "cover_letter"),
+                "cover_letter_mode": job.get("cover_letter_mode"),
+                "screening_qa": [
+                    {"question": a.get("question"),
+                     "answer": a.get("answer"),
+                     "category": a.get("category")}
+                    for a in answers],
+                "apply_route": job.get("application_method"),
+                "apply_url": job.get("apply_url") or job.get("job_url"),
+                "submitted_at": job.get("applied_at"),
+                "confirmation_receipt": job.get("confirmation_text"),
+                "attempt_chain": chain,
+                "source": "backfill",
+            }
+            record = self.record_submission_evidence(
+                job["id"], evidence, allow_incomplete=True)
+            created += 1
+            if record["completeness"] != "complete":
+                incomplete += 1
+        return {"created": created, "skipped_existing": skipped,
+                "incomplete": incomplete,
+                "complete": created - incomplete}
+
+    # -- per-application dispatch ---------------------------------------
+    def _dispatch_dict(self, row) -> dict:
+        entry = dict(row)
+        entry["attempts"] = _json_value(entry.get("attempts"), [])
+        entry["result"] = _json_value(entry.get("result"), {})
+        return entry
+
+    def create_dispatch(self, job_id: int, packet_id=None, site=None,
+                        kind: str = "application") -> dict:
+        """One dispatch task per approved application. Idempotent.
+
+        A second call for the same job returns the existing record, so
+        two agents can never own the same application.
+        """
+        job = self.get_job(job_id)
+        if job is None:
+            raise KeyError(f"no job with id {job_id}")
+        if job.get("status") == "discarded":
+            raise PermissionError(
+                "discarded needs-handoff roles are never dispatched")
+        existing = self.get_dispatch(job_id)
+        if existing is not None:
+            return existing
+        if site is None:
+            url = job.get("apply_url") or job.get("job_url") or ""
+            site = (urlsplit(str(url)).hostname or "").lower()
+            site = site.removeprefix("www.") or None
+        now = _now()
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO dispatch_tasks(job_id, packet_id, kind, "
+                "status, site, agent_id, wait_reason, attempts, "
+                "created_at, updated_at) VALUES (?, ?, ?, 'queued', "
+                "?, ?, ?, '[]', ?, ?)",
+                (job_id, packet_id, kind, site,
+                 f"agent-job-{job_id}", "queued for dispatch", now, now))
+            self._conn.commit()
+            dispatch_id = int(cur.lastrowid)
+        self.add_event(
+            "dispatch_created",
+            f"Dispatch {dispatch_id} created for job {job_id} "
+            f"(one agent per application).",
+            job_id=job_id, metadata={"dispatch_id": dispatch_id,
+                                     "site": site})
+        return self.get_dispatch(job_id)
+
+    def get_dispatch(self, job_id: int) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT * FROM dispatch_tasks WHERE job_id = ?",
+            (job_id,)).fetchone()
+        return self._dispatch_dict(row) if row else None
+
+    def list_dispatch(self, status: Optional[str] = None) -> list[dict]:
+        if status is None:
+            rows = self._conn.execute(
+                "SELECT * FROM dispatch_tasks ORDER BY id").fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM dispatch_tasks WHERE status = ? "
+                "ORDER BY id", (status,)).fetchall()
+        return [self._dispatch_dict(row) for row in rows]
+
+    def update_dispatch(self, job_id: int, status: str,
+                        wait_reason=None, eta_at=None, result=None,
+                        attempt=None) -> dict:
+        if status not in DISPATCH_STATUSES:
+            raise ValueError(f"unknown dispatch status: {status!r}")
+        current = self.get_dispatch(job_id)
+        if current is None:
+            raise KeyError(f"no dispatch for job {job_id}")
+        now = _now()
+        attempts = list(current.get("attempts") or [])
+        if attempt is not None:
+            attempts.append(attempt)
+        stamps = {"dispatched": "dispatched_at", "running": "started_at",
+                  "completed": "finished_at", "blocked": "finished_at",
+                  "failed": "finished_at", "discarded": "finished_at"}
+        assignments = ["status = ?", "updated_at = ?", "attempts = ?"]
+        values = [status, now, json.dumps(attempts)]
+        if wait_reason is not None:
+            assignments.append("wait_reason = ?")
+            values.append(wait_reason)
+        if eta_at is not None:
+            assignments.append("eta_at = ?")
+            values.append(eta_at)
+        if result is not None:
+            assignments.append("result = ?")
+            values.append(json.dumps(result))
+        stamp = stamps.get(status)
+        if stamp:
+            assignments.append(f"{stamp} = ?")
+            values.append(now)
+        with self._lock:
+            self._conn.execute(
+                f"UPDATE dispatch_tasks SET {', '.join(assignments)} "
+                "WHERE job_id = ?", values + [job_id])
+            self._conn.commit()
+        return self.get_dispatch(job_id)
+
+    def dispatch_report(self) -> dict:
+        rows = self.list_dispatch()
+        counts = {status: 0 for status in DISPATCH_STATUSES}
+        wait_reasons: dict[str, int] = {}
+        for row in rows:
+            counts[row["status"]] = counts.get(row["status"], 0) + 1
+            if row["status"] in ("queued", "dispatched") and \
+                    row.get("wait_reason"):
+                wait_reasons[row["wait_reason"]] = \
+                    wait_reasons.get(row["wait_reason"], 0) + 1
+        return {"total": len(rows), "counts": counts,
+                "dispatched": counts.get("dispatched", 0),
+                "running": counts.get("running", 0),
+                "queued": counts.get("queued", 0),
+                "wait_reasons": wait_reasons,
+                "records": rows}
+
     # -- export / import -----------------------------------------------
     def export_bundle(self) -> dict:
         """Full portable bundle as a dict. Secret-looking keys stripped."""
@@ -1687,6 +2130,9 @@ class Store:
             "screening_answers": self.list_screening_answers(),
             "salary_benchmark": self.get_salary_benchmark(),
             "cursors": self.all_cursors(),
+            "submission_evidence": self.list_submission_evidence(),
+            "evidence_manifest": self.evidence_manifest(),
+            "dispatch_tasks": self.list_dispatch(),
         }
         return strip_secrets(bundle)
 
@@ -1711,10 +2157,21 @@ class Store:
         )
         counts: dict[str, int] = {}
         with self._lock:
+            if replace and self.list_submission_evidence():
+                raise ValueError(
+                    "replace import refused: submission evidence is "
+                    "immutable and cannot be deleted. Import without "
+                    "replace to merge.")
             if replace:
                 for table in ("checklist_results", "screening_answers", "packets",
-                              "referrals", "events", "scan_runs", "jobs",
-                              "salary_benchmark", "cursors", "settings"):
+                              "referrals", "events", "scan_runs",
+                              "dispatch_tasks", "salary_benchmark",
+                              "cursors", "settings"):
+                    self._conn.execute(f"DELETE FROM {table}")
+                # Evidence is immutable, so a replace import cannot
+                # delete it. It stays, keyed to its job, and the
+                # restore below skips jobs that already hold evidence.
+                for table in ("jobs",):
                     self._conn.execute(f"DELETE FROM {table}")
                 self._conn.commit()
             for key, value in (bundle.get("settings") or {}).items():
@@ -1823,4 +2280,48 @@ class Store:
             for name, value in (bundle.get("cursors") or {}).items():
                 self.set_cursor(name, value)
             counts["cursors"] = len(bundle.get("cursors") or {})
+
+            restored = 0
+            for record in bundle.get("submission_evidence") or []:
+                job_id = job_id_map.get(record.get("job_id"),
+                                        record.get("job_id"))
+                if job_id is None or self.get_job(job_id) is None:
+                    continue
+                if self.get_submission_evidence(job_id) is not None:
+                    continue
+                payload = {k: v for k, v in record.items()
+                           if k not in ("id", "job_id", "recorded_at",
+                                        "content_hash", "completeness",
+                                        "missing_fields")}
+                if payload.get("packet_id") in packet_id_map:
+                    payload["packet_id"] = packet_id_map[
+                        payload["packet_id"]]
+                self.record_submission_evidence(
+                    job_id, payload, allow_incomplete=True)
+                restored += 1
+            counts["submission_evidence"] = restored
+
+            restored = 0
+            for task in bundle.get("dispatch_tasks") or []:
+                job_id = job_id_map.get(task.get("job_id"),
+                                        task.get("job_id"))
+                if job_id is None or self.get_job(job_id) is None:
+                    continue
+                if self.get_dispatch(job_id) is not None:
+                    continue
+                packet_id = packet_id_map.get(task.get("packet_id"),
+                                              task.get("packet_id"))
+                self.create_dispatch(
+                    job_id, packet_id=packet_id,
+                    site=task.get("site"),
+                    kind=task.get("kind") or "application")
+                status = task.get("status") or "queued"
+                if status in DISPATCH_STATUSES and status != "queued":
+                    self.update_dispatch(
+                        job_id, status,
+                        wait_reason=task.get("wait_reason"),
+                        eta_at=task.get("eta_at"),
+                        result=task.get("result") or {})
+                restored += 1
+            counts["dispatch_tasks"] = restored
         return counts

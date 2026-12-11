@@ -122,11 +122,11 @@ class ToolCase(unittest.TestCase):
 
 
 class TestToolList(ToolCase):
-    def test_46_tools_and_8_user_only(self):
+    def test_50_tools_and_8_user_only(self):
         response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
                                     "method": "tools/list"})
         tools = response["result"]["tools"]
-        self.assertEqual(len(tools), 46)
+        self.assertEqual(len(tools), 50)
         user_only = [t["name"] for t in tools
                      if t.get("annotations", {}).get("userOnly")]
         self.assertEqual(sorted(user_only),
@@ -294,14 +294,18 @@ class TestChecklistBlock(ToolCase):
 
 
 class TestBatchesAndStubs(ToolCase):
-    def test_drive_workflow_batches_at_least_15(self):
+    def test_drive_workflow_one_dispatch_per_application(self):
         for index in range(20):
-            self.save_job(company=f"BatchCo{index}")
+            self.save_job(company=f"DispatchCo{index}")
         self.ok("approve_all_roles", USER)
         result = self.ok("drive_workflow")
         made = [t for t in result["tailored"] if "packet_id" in t]
-        self.assertEqual(len(made), 15)
-        self.assertIn("tailoring still queued 5", result["summary"])
+        self.assertEqual(len(made), 20)
+        report = self.ok("dispatch_report")
+        self.assertEqual(report["total"], 20)
+        self.assertEqual(
+            len({r["job_id"] for r in report["records"]}), 20)
+        self.assertIn("dispatch records", result["summary"])
 
     def test_honest_stubs(self):
         discovery = self.ok("refresh_discovery")
@@ -429,7 +433,7 @@ class TestTransports(unittest.TestCase):
                          if line.strip()]
             self.assertEqual([r["id"] for r in responses], [1, 2, 3])
             self.assertEqual(
-                len(responses[1]["result"]["tools"]), 46)
+                len(responses[1]["result"]["tools"]), 50)
 
     def test_http_initialize_tools_list_health(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -472,7 +476,7 @@ class TestTransports(unittest.TestCase):
                 self.assertEqual(status, 202)
                 status, listed = post({"jsonrpc": "2.0", "id": 2,
                                        "method": "tools/list"})
-                self.assertEqual(len(listed["result"]["tools"]), 46)
+                self.assertEqual(len(listed["result"]["tools"]), 50)
             finally:
                 proc.terminate()
                 try:

@@ -16,6 +16,20 @@ from pathlib import Path
 
 from .tracker import TRACKER_FIELDS, expand_tracker_row
 
+def _writing_pass(text, kind="prose", master=None, voice_sample=None):
+    """Mandatory humanizer plus unslop pass. Banned dash counts zero."""
+    import sys
+    from pathlib import Path
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master,
+                                  voice_sample=voice_sample)
+
 _NOTION_TYPES = {"text": "rich_text", "number": "number", "date": "date",
                  "url": "url", "bool": "checkbox", "select": "select",
                  "list": "multi_select"}
@@ -51,8 +65,17 @@ def notion_ready_export(rows) -> dict:
     records = []
     for row in rows or []:
         expanded = expand_tracker_row(row)
-        records.append({f["name"]: _cell(expanded.get(f["name"]))
-                        for f in TRACKER_FIELDS})
+        record = {f["name"]: _cell(expanded.get(f["name"]))
+                  for f in TRACKER_FIELDS}
+        # Tracker prose in the export passes the same gate as every
+        # other writing path. Names, dates and numbers stay exact.
+        for prose_field in ("notes", "shade", "latest_word",
+                            "next_action"):
+            if isinstance(record.get(prose_field), str) and \
+                    record[prose_field]:
+                record[prose_field] = _writing_pass(
+                    record[prose_field], kind="prose")["text"]
+        records.append(record)
     buffer = io.StringIO()
     writer = csv.DictWriter(buffer,
                             fieldnames=[f["name"] for f in TRACKER_FIELDS])

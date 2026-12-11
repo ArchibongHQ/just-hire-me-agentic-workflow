@@ -134,5 +134,7 @@ Never test-submit to a real employer. Fixtures only.
 - A page can change between approval and submission. Run the checklist
   close to send time, and supervise early runs with `--headed` until
   you trust the flow on your target sites.
-- This runner sends one application per call. Batching, approval, and
-  tracking belong to the workflow around it.
+- This runner sends one application per call, for one dispatch
+  record and agent. Approval and tracking belong to the workflow
+  around it. A submitted outcome returns an evidence payload for
+  the immutable evidence store.

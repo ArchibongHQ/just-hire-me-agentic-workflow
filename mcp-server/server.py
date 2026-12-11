@@ -16,9 +16,16 @@ Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
 - Tailoring refuses roles the user has not approved and
   country-restricted roles. Tailoring is add-only.
 - Sending refuses packets that fail the 16-item checklist.
-- Batches are at least 15 tailored and 15 sends per pass, at most
-  5 workers at once, every 10 minutes in working hours. A timeout
-  leaves items queued, never failed. Per-item claims stop double work.
+- One agent per application. Every approved application creates its
+  own dispatch task and agent record. Concurrency is governed by a
+  CPU and load cap, the per-site cap is 5 starts per hour, and
+  dispatched, running and queued are reported apart with wait
+  reasons. Batch claiming is retired.
+- Every submitted application records immutable evidence: CV and
+  cover letter as sent, screening questions and answers, salary
+  answer, apply route and URL, timestamp, confirmation receipt and
+  the attempt chain. A submission with missing evidence is labelled
+  incomplete with the missing fields named, never silently complete.
 - LinkedIn is hunt-only. Nothing is ever sent inside LinkedIn.
 - Needs-handoff roles are discarded, not parked: a handoff outcome
   (CAPTCHA, login wall, needs_user) discards the role at once, out
@@ -68,7 +75,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.4.6"
+SERVER_VERSION = "0.4.7"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -708,8 +715,12 @@ def banned_phrases_in(text: str):
         text, BANNED_PHRASES)
 
 
-def _writing_pass(text, kind="prose", master=None):
-    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+def _writing_pass(text, kind="prose", master=None, voice_sample=None):
+    """Mandatory humanizer plus unslop pass. Banned dash counts zero.
+
+    voice_sample is the user writing sample (2 to 3 paragraphs) for
+    voice matching. It never overrides the banned dash rule and no
+    detector outcome is promised."""
     try:
         from writing_gate import mandatory_writing_pass
     except ImportError:  # package root not on sys.path yet
@@ -717,7 +728,8 @@ def _writing_pass(text, kind="prose", master=None):
         if root not in sys.path:
             sys.path.insert(0, root)
         from writing_gate import mandatory_writing_pass
-    return mandatory_writing_pass(text, kind=kind, master=master)
+    return mandatory_writing_pass(text, kind=kind, master=master,
+                                  voice_sample=voice_sample)
 
 
 def _pipeline_module(name):
@@ -1378,6 +1390,12 @@ class Context:
     def profile(self) -> dict:
         return as_dict(self.db.get_setting("profile", {}))
 
+    def voice_sample(self) -> str:
+        direct = self.db.get_setting("voice_sample", "")
+        if isinstance(direct, str) and direct.strip():
+            return direct
+        return str(self.profile().get("voice_sample") or "")
+
     def master_resume(self) -> str:
         direct = self.db.get_setting("master_resume", "")
         if isinstance(direct, str) and direct.strip():
@@ -1833,12 +1851,17 @@ def store_packet(ctx, job, packet_fields):
                   "cover_letter", "cover", "reviewer_notes"):
         if packet.get(field):
             packet[field] = _writing_pass(
-                str(packet[field]), kind="prose", master=master)["text"]
+                str(packet[field]), kind="prose", master=master,
+                voice_sample=ctx.voice_sample() or None)["text"]
     packet["writing_gate"] = {
         "humanizer_plus_unslop": "ran",
         "banned_dash_u2014_count": (
             packet_resume(packet) + packet_cover(packet)).count(
                 chr(0x2014)),
+        "banned_dash_u2013_count": (
+            packet_resume(packet) + packet_cover(packet)).count(
+                chr(0x2013)),
+        "voice_sample_used": bool(ctx.voice_sample()),
     }
     packet["job_id"] = job.get("id")
     packet.setdefault("created_at", iso_now())
@@ -2017,7 +2040,7 @@ def write_packet_files(ctx, job, packet):
 
 
 def call_runner(ctx, job, packet, checklist_items):
-    """Call the runner hook. Return (outcome, confirmation, reason)."""
+    """Call the runner hook. Return outcome, confirmation, reason, evidence."""
     loaded = load_runner()
     if loaded is None:
         return None
@@ -2026,6 +2049,8 @@ def call_runner(ctx, job, packet, checklist_items):
         result = fn(dict(job), dict(packet))
     else:
         profile = ctx.profile()
+        if ctx.voice_sample():
+            profile.setdefault("voice_sample", ctx.voice_sample())
         answer_bank = as_dict(profile.get("answer_bank"))
         salary = job.get("salary_answer")
         salary_answer = None
@@ -2049,35 +2074,138 @@ def call_runner(ctx, job, packet, checklist_items):
                        or result.get("confirmation_text") or "")
     reason = str(result.get("reason") or result.get("blocked_reason")
                  or "")
+    evidence = result.get("evidence") if isinstance(
+        result.get("evidence"), dict) else None
     if outcome == "submitted" and confirmation:
-        return ("submitted", confirmation, reason)
+        return ("submitted", confirmation, reason, evidence)
     if outcome in ("submitted", "submitted_unconfirmed"):
         return ("blocked", "",
                 reason or "runner reported a send with no confirmation "
-                          "wording; not counted as submitted")
+                          "wording; not counted as submitted", evidence)
     if outcome == "failed":
-        return ("failed", "", reason or "runner failed")
+        return ("failed", "", reason or "runner failed", evidence)
     discard = _pipeline_module("handoff_discard")
     if discard.is_handoff_outcome(outcome):
         # CAPTCHA, login wall, needs_user: a human would have to
         # submit by hand, so the role discards with its reason.
-        return ("needs_handoff", "", reason or outcome)
+        return ("needs_handoff", "", reason or outcome, evidence)
     # blocked_linkedin (hunt-only route), refused_checklist and the
     # rest: blocked, recorded with the exact reason, never bypassed.
-    return ("blocked", "", reason or outcome)
+    return ("blocked", "", reason or outcome, evidence)
 
 
-def record_submission_result(ctx, job, outcome, confirmation="", reason=""):
+# -- submission evidence and per-application dispatch ---------------------
+
+def _store(ctx):
+    return ctx.db.store
+
+
+def build_evidence(ctx, job, packet=None, confirmation="",
+                   supplied=None, attempt_chain=None):
+    """Evidence from what is held. Missing stays missing, labelled."""
+    supplied = dict(supplied or {})
+    if packet is None:
+        packet = latest_packet_for(ctx, job.get("id"),
+                                   ("approved", "ready", "submitted"))
+    answers = []
+    list_answers = getattr(_store(ctx), "list_screening_answers", None)
+    if callable(list_answers):
+        answers = [{"question": a.get("question"),
+                    "answer": a.get("answer"),
+                    "category": a.get("category")}
+                   for a in list_answers(job_id=job.get("id"))]
+    dispatch = None
+    get_dispatch = getattr(_store(ctx), "get_dispatch", None)
+    if callable(get_dispatch):
+        dispatch = get_dispatch(job.get("id"))
+    evidence = {
+        "packet_id": (packet or {}).get("id"),
+        "dispatch_id": (dispatch or {}).get("id"),
+        "cv_as_sent": packet_resume(packet) if packet else None,
+        "cover_letter_as_sent": packet_cover(packet) if packet else None,
+        "cover_letter_mode": job.get("cover_letter_mode"),
+        "screening_qa": answers,
+        "salary_answer": (
+            {"value": job.get("salary_answer"),
+             "currency": job.get("salary_answer_currency"),
+             "source": job.get("salary_answer_source")}
+            if job.get("salary_answer") is not None else {}),
+        "apply_route": job.get("application_method") or "external_ats",
+        "apply_url": job_url(job),
+        "submitted_at": iso_now(),
+        "confirmation_receipt": confirmation,
+        "attempt_chain": attempt_chain or (
+            (dispatch or {}).get("attempts") or []),
+        "source": "live",
+    }
+    for key, value in supplied.items():
+        if value not in (None, "", []):
+            evidence[key] = value
+    return evidence
+
+
+def record_evidence(ctx, job, packet=None, confirmation="",
+                    supplied=None, attempt_chain=None):
+    """Record immutable evidence, labelled incomplete if gaps remain.
+
+    The send already happened when this runs, so a gap must not erase
+    the record: it is stored incomplete with missing fields named.
+    Recording with no evidence at all is refused by the store unless
+    this labelled path is used, and the label travels with the row.
+    """
+    store = _store(ctx)
+    existing = store.get_submission_evidence(job.get("id"))
+    if existing is not None:
+        return existing
+    evidence = build_evidence(ctx, job, packet, confirmation,
+                              supplied, attempt_chain)
+    return store.record_submission_evidence(
+        job.get("id"), evidence, allow_incomplete=True)
+
+
+def ensure_dispatch(ctx, job, packet=None):
+    store = _store(ctx)
+    return store.create_dispatch(
+        job.get("id"),
+        packet_id=(packet or {}).get("id") if packet else None)
+
+
+def site_starts(ctx):
+    """Submission starts inside the rolling hour, by site."""
+    starts = {}
+    store = _store(ctx)
+    for task in store.list_dispatch():
+        stamp = task.get("started_at") or task.get("dispatched_at")
+        if stamp and task.get("status") in (
+                "running", "completed", "blocked", "failed"):
+            starts.setdefault(task.get("site") or "unknown site",
+                              []).append(stamp)
+    return starts
+
+
+def record_submission_result(ctx, job, outcome, confirmation="",
+                             reason="", evidence=None, packet=None,
+                             attempt_chain=None):
     outcome = str(outcome or "").lower()
     if outcome in ("submitted", "applied", "confirmed", "success"):
         if not confirmation:
             raise ToolError("a submitted outcome needs the exact "
                             "confirmation wording as proof")
+        record = record_evidence(ctx, job, packet, confirmation,
+                                 evidence, attempt_chain)
         job = set_status(ctx, job, "applied",
                          confirmation=confirmation, applied_at=iso_now(),
                          submission_outcome="submitted")
+        job["submission_evidence"] = {
+            "completeness": record["completeness"],
+            "missing_fields": record["missing_fields"],
+            "content_hash": record["content_hash"]}
         ctx.log("submission_confirmed",
-                f"job {job.get('id')}: {confirmation}", job.get("id"))
+                f"job {job.get('id')}: {confirmation} "
+                f"(evidence {record['completeness']}"
+                + (f", missing {', '.join(record['missing_fields'])}"
+                   if record["missing_fields"] else "") + ")",
+                job.get("id"))
     elif _pipeline_module("handoff_discard").is_handoff_outcome(outcome):
         discarded = ctx.db.discard_job(
             job.get("id"), reason or outcome, source="handoff")
@@ -2144,55 +2272,139 @@ def attempt_submission(ctx, job):
                 "outcome": "runner_not_installed", "checklist": items,
                 "note": "Checklist passed. No runner is available, so "
                         "nothing was sent. The role stays ready."}
+    dispatch = ensure_dispatch(ctx, job, packet)
+    _store(ctx).update_dispatch(
+        job.get("id"), "running",
+        wait_reason="running: one agent for this application",
+        attempt={"at": iso_now(), "event": "attempt_started",
+                 "site": dispatch.get("site")})
     job = set_status(ctx, job, "submitting", submitting_since=iso_now())
     ctx.log("submission_started",
             f"job {job.get('id')} via {domain_of(job_url(job))}",
             job.get("id"))
     try:
-        outcome, confirmation, reason = call_runner(ctx, job, packet, items)
+        outcome, confirmation, reason, runner_evidence = call_runner(
+            ctx, job, packet, items)
     except Exception as exc:  # runner failure is recorded, never hidden
+        _store(ctx).update_dispatch(
+            job.get("id"), "failed", wait_reason=f"runner error: {exc}",
+            attempt={"at": iso_now(), "event": "failed",
+                     "reason": str(exc)})
         record_submission_result(ctx, job, "failed",
                                  reason=f"runner error: {exc}")
         return {"job_id": job.get("id"), "outcome": "failed",
                 "reason": f"runner error: {exc}", "checklist": items}
-    record_submission_result(ctx, job, outcome, confirmation, reason)
+    dispatch_status = {"submitted": "completed",
+                       "needs_handoff": "discarded",
+                       "blocked": "blocked",
+                       "failed": "failed"}.get(outcome, "blocked")
+    task = _store(ctx).update_dispatch(
+        job.get("id"), dispatch_status,
+        wait_reason=reason or outcome,
+        result={"outcome": outcome, "confirmation": confirmation},
+        attempt={"at": iso_now(), "event": outcome,
+                 "confirmation": confirmation, "reason": reason})
+    updated = record_submission_result(
+        ctx, job, outcome, confirmation, reason, packet=packet,
+        evidence=runner_evidence,
+        attempt_chain=task.get("attempts"))
     return {"job_id": job.get("id"), "packet_id": packet.get("id"),
+            "dispatch_id": task.get("id"),
             "outcome": outcome, "confirmation": confirmation,
-            "reason": reason, "checklist": items}
+            "reason": reason, "checklist": items,
+            "submission_evidence": updated.get("submission_evidence")}
 
 
 def tool_submit_all_ready(ctx, args):
+    """One agent per application, dispatched under the caps.
+
+    Every ready role gets its own dispatch record first. The planner
+    dispatches up to the CPU and load concurrency cap and the
+    per-site cap of 5 starts per hour. The rest stay queued with a
+    wait reason and ETA. As dispatched agents finish, queued records
+    are planned again, so the cap governs simultaneity and site
+    starts, never total work. No batch is claimed.
+    """
     watchdog = tool_check_stuck_submissions(ctx, {})
     ready = [j for j in ctx.db.list_jobs()
              if job_status(j) == "ready_to_submit"]
     if ctx.submit_mode() == "auto" or \
             ctx.automatic_applications().enabled:
-        # Auto mode / automatic preset: approved roles with a ready
-        # packet count as ready. The checklist still gates each send.
         for job in ctx.db.list_jobs():
             if job_status(job) == "approved" and not is_discarded(job) \
                     and job not in ready and latest_packet_for(
                         ctx, job.get("id"), ("ready", "approved")):
                 ready.append(job)
     ready.sort(key=lambda j: (RING_ORDER.get(
-        normalise_ring(j.get("ring")), 9),
-                              str(j.get("id"))))
-    throughput = _pipeline_module("throughput")
-    outcome = throughput.run_pass(
-        ready, lambda job: attempt_submission(ctx, job),
-        batch_size=BATCH_LIMIT, max_workers=MAX_WORKERS,
-        timeout_seconds=throughput.PASS_TIMEOUT_SECONDS)
-    results = [entry["result"] for entry in outcome["processed"]]
-    results += [{"job_id": entry["item"].get("id"),
-                 "outcome": "failed", "reason": entry["error"]}
-                for entry in outcome["failed"]]
-    summary = (f"sends attempted {len(results)}, confirmed "
+        normalise_ring(j.get("ring")), 9), str(j.get("id"))))
+    records = []
+    by_id = {}
+    for job in ready:
+        packet = latest_packet_for(ctx, job.get("id"),
+                                   ("approved", "ready"))
+        task = ensure_dispatch(ctx, job, packet)
+        if task["status"] in ("completed", "discarded"):
+            continue
+        if task["status"] != "queued":
+            task = _store(ctx).update_dispatch(
+                job.get("id"), "queued",
+                wait_reason="queued for dispatch")
+        records.append(task)
+        by_id[job.get("id")] = job
+    dispatch_module = _pipeline_module("dispatch")
+    results = []
+    queued_assignments = []
+    pending = list(records)
+    while pending:
+        plan = dispatch_module.plan_dispatch(
+            pending, site_starts(ctx))
+        dispatched = [a for a in plan["assignments"]
+                      if a["status"] == "dispatched"]
+        queued_assignments = [a for a in plan["assignments"]
+                              if a["status"] == "queued"]
+        if not dispatched:
+            break
+        for assignment in dispatched:
+            job = by_id[assignment["job_id"]]
+            _store(ctx).update_dispatch(
+                job.get("id"), "dispatched",
+                wait_reason=assignment["wait_reason"])
+            try:
+                results.append(attempt_submission(ctx, job))
+            except Exception as exc:  # one agent fails, others continue
+                results.append({"job_id": job.get("id"),
+                                "outcome": "failed",
+                                "reason": str(exc)})
+        done_ids = {r["job_id"] for r in results}
+        pending = [r for r in pending
+                   if r["job_id"] not in done_ids]
+        # Refresh queued records so the next plan sees live state.
+        pending = [_store(ctx).get_dispatch(r["job_id"])
+                   for r in pending]
+        pending = [r for r in pending if r and r["status"] == "queued"]
+    for assignment in queued_assignments:
+        if assignment["job_id"] in {r["job_id"] for r in results}:
+            continue
+        _store(ctx).update_dispatch(
+            assignment["job_id"], "queued",
+            wait_reason=assignment["wait_reason"],
+            eta_at=assignment.get("eta_at"))
+    report = _store(ctx).dispatch_report()
+    summary = (f"dispatch records {len(records)}, "
+               f"sends attempted {len(results)}, confirmed "
                f"{sum(1 for r in results if r['outcome'] == 'submitted')}, "
                f"blocked {sum(1 for r in results if 'blocked' in r['outcome'])}, "
-               f"still queued {len(outcome['queued'])}")
+               f"dispatched {report['dispatched']}, "
+               f"running {report['running']}, "
+               f"queued {report['queued']}")
     summary = _writing_pass(summary, kind="ui")["text"]
-    ctx.log("submit_batch", summary)
-    return {"results": results, "watchdog": watchdog, "summary": summary}
+    ctx.log("submit_dispatch", summary)
+    return {"results": results, "watchdog": watchdog,
+            "summary": summary,
+            "dispatch": {k: report[k] for k in
+                         ("total", "counts", "dispatched", "running",
+                          "queued", "wait_reasons")},
+            "queued": queued_assignments}
 
 
 def tool_request_submission(ctx, args):
@@ -2223,11 +2435,18 @@ def tool_save_submission_result(ctx, args):
     job = ctx.db.get_job(args.get("job_id"))
     if not job:
         raise ToolError(f"job {args.get('job_id')} not found")
+    supplied = args.get("evidence") if isinstance(
+        args.get("evidence"), dict) else {
+        k: args.get(k) for k in (
+            "cv_as_sent", "cover_letter_as_sent", "screening_qa",
+            "salary_answer", "apply_route", "apply_url",
+            "submitted_at", "attempt_chain") if args.get(k)}
     job = record_submission_result(
         ctx, job, args.get("outcome"),
         confirmation=str(args.get("confirmation") or ""),
-        reason=str(args.get("reason") or ""))
+        reason=str(args.get("reason") or ""), evidence=supplied)
     return {"job_id": job.get("id"), "status": job_status(job),
+            "submission_evidence": job.get("submission_evidence"),
             "outcome": job.get("submission_outcome"),
             "discarded": is_discarded(job),
             "discard_reason": job.get("discard_reason")}
@@ -2488,36 +2707,52 @@ def auto_approve_pass(ctx):
                     "still run caps and the 16-item checklist."}
 
 
-# -- batch drivers -----------------------------------------------------------
+# -- per-application dispatch drivers -------------------------------------
 
 def tailor_batch(ctx):
+    """One dispatch record per approved application, then tailor.
+
+    The name stays for callers. The model does not: no batch is
+    claimed, each approved role creates its own dispatch task and
+    agent record, and tailoring runs one application at a time
+    inside the governed concurrency cap. The same dispatch record
+    carries the application through submission and evidence.
+    """
     approved = [j for j in ctx.db.list_jobs()
                 if job_status(j) == "approved" and not is_discarded(j)
                 and not latest_packet_for(ctx, j.get("id"),
                                           ("ready", "approved"))]
     approved.sort(key=lambda j: (RING_ORDER.get(
-        normalise_ring(j.get("ring")), 9),
-                                 str(j.get("id"))))
-    throughput = _pipeline_module("throughput")
-    cursor = throughput.PassCursor(last_item_id=ctx.db.get_cursor(
-        "drive_workflow"))
-
-    def _tailor(job):
+        normalise_ring(j.get("ring")), 9), str(j.get("id"))))
+    records = [ensure_dispatch(ctx, job) for job in approved]
+    dispatch_module = _pipeline_module("dispatch")
+    plan = dispatch_module.plan_dispatch(records, {})
+    results = []
+    for job in approved:
+        _store(ctx).update_dispatch(
+            job.get("id"), "running",
+            wait_reason="tailoring: one agent for this application",
+            attempt={"at": iso_now(), "event": "tailoring_started"})
         try:
-            return tool_prepare_packet(ctx, {"job_id": job.get("id")})
+            result = tool_prepare_packet(ctx, {"job_id": job.get("id")})
         except ToolError as exc:
-            return {"job_id": job.get("id"), "error": str(exc)}
-
-    outcome = throughput.run_pass(
-        approved, _tailor, batch_size=BATCH_LIMIT,
-        max_workers=MAX_WORKERS,
-        timeout_seconds=throughput.PASS_TIMEOUT_SECONDS, cursor=cursor)
-    results = [entry["result"] for entry in outcome["processed"]]
-    results += [{"job_id": entry["item"].get("id"),
-                 "error": entry["error"]} for entry in outcome["failed"]]
-    if cursor.last_item_id not in (None, ""):
-        ctx.db.set_cursor("drive_workflow", cursor.last_item_id)
-    return results, len(outcome["queued"])
+            result = {"job_id": job.get("id"), "error": str(exc)}
+        results.append(result)
+        if "packet_id" in result:
+            _store(ctx).update_dispatch(
+                job.get("id"), "queued",
+                wait_reason="packet ready, queued for submission "
+                            "dispatch",
+                attempt={"at": iso_now(), "event": "packet_ready",
+                         "packet_id": result["packet_id"]})
+        else:
+            _store(ctx).update_dispatch(
+                job.get("id"), "blocked",
+                wait_reason=result.get("error", "tailoring blocked"),
+                attempt={"at": iso_now(), "event": "tailoring_blocked",
+                         "reason": result.get("error", "")})
+    queued = sum(1 for r in results if "packet_id" not in r)
+    return results, queued
 
 
 def tool_drive_workflow(ctx, args):
@@ -2529,7 +2764,8 @@ def tool_drive_workflow(ctx, args):
                f"under the preset, "
                f"tailored {len([t for t in tailored if 'packet_id' in t])}, "
                f"packets made {len([t for t in tailored if 'packet_id' in t])}, "
-               f"{sends['summary']}, tailoring still queued {still_queued}")
+               f"{sends['summary']}, tailoring blocked {still_queued}, "
+               f"dispatch {sends.get('dispatch')}")
     summary = _writing_pass(summary, kind="ui")["text"]
     ctx.log("drive_workflow", summary)
     return {"automatic_applications": automatic,
@@ -2602,7 +2838,8 @@ def tool_update_profile(ctx, args):
                     "blacklist": "keyword_blacklist"}
     for key, value in fields.items():
         if key in ("whitelist", "blacklist", "submit_mode", "home_country",
-                   "master_resume", "fit_threshold", "email_lane"):
+                   "master_resume", "fit_threshold", "email_lane",
+                   "voice_sample"):
             ctx.db.set_setting(setting_keys.get(key, key), value)
         profile[key] = value
     ctx.db.set_setting("profile", profile)
@@ -2686,16 +2923,27 @@ def tool_set_application_details(ctx, args):
     job["application_method"] = method
     job["proof_link"] = proof
     if confirmation or (proof and args.get("mark_applied")):
+        job["application_method"] = method or job.get(
+            "application_method")
+        record = record_evidence(
+            ctx, job, confirmation=confirmation or proof,
+            supplied=args.get("evidence") if isinstance(
+                args.get("evidence"), dict) else None)
         job = set_status(ctx, job, "applied",
                          confirmation=confirmation or proof,
                          applied_at=iso_now())
+        job["submission_evidence"] = {
+            "completeness": record["completeness"],
+            "missing_fields": record["missing_fields"],
+            "content_hash": record["content_hash"]}
     else:
         ctx.db.update_job(job)
     ctx.log("application_details",
             f"job {job.get('id')} method {method or 'unspecified'}",
             job.get("id"))
     return {"job_id": job.get("id"), "status": job_status(job),
-            "method": method, "proof_link": proof}
+            "method": method, "proof_link": proof,
+            "submission_evidence": job.get("submission_evidence")}
 
 
 def tool_update_tracker_row(ctx, args):
@@ -2730,7 +2978,8 @@ def tool_update_tracker_row(ctx, args):
         elif key in ("knockout_questions", "knockout_answers"):
             save_answer = getattr(ctx.db.store,
                                   "save_screening_answer", None)
-            answers = {str(k): _writing_pass(str(v))["text"]
+            answers = {str(k): _writing_pass(
+                str(v), voice_sample=ctx.voice_sample() or None)["text"]
                        for k, v in (fields.get("knockout_answers")
                                     or {}).items()}
             value = answers if key == "knockout_answers" else value
@@ -2745,6 +2994,13 @@ def tool_update_tracker_row(ctx, args):
             job[key] = value
         elif key == "cover_letter":
             job["cover_letter_mode"] = value
+        elif key in ("notes", "shade", "latest_word") and \
+                isinstance(value, str) and value:
+            # Tracker prose passes the same mandatory gate.
+            job[key] = _writing_pass(
+                value, kind="prose",
+                voice_sample=ctx.voice_sample() or None)["text"]
+            applied[key] = job[key]
         else:
             job[key] = value
     try:
@@ -3113,11 +3369,13 @@ def tool_update_packet(ctx, args):
     if args.get("tailored_resume"):
         packet["tailored_resume"] = _writing_pass(
             str(args["tailored_resume"]), kind="prose",
-            master=ctx.master_resume())["text"]
+            master=ctx.master_resume(),
+            voice_sample=ctx.voice_sample() or None)["text"]
     if args.get("cover_letter"):
         packet["cover_letter"] = _writing_pass(
             str(args["cover_letter"]), kind="prose",
-            master=ctx.master_resume())["text"]
+            master=ctx.master_resume(),
+            voice_sample=ctx.voice_sample() or None)["text"]
     master = ctx.master_resume()
     removed = diff_removed(master, packet_resume(packet)) if master else []
     packet["diff_proof"] = {"additions": [], "rewordings": [],
@@ -3159,6 +3417,53 @@ _JOBS = {"jobs": {"type": "array", "items": {"type": "object"},
                   "description": "Roles with title, company, url, "
                                  "posted_at, description, source"}}
 
+
+def tool_get_submission_evidence(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    record = _store(ctx).get_submission_evidence(job.get("id"))
+    if record is None:
+        return {"job_id": job.get("id"), "evidence": None,
+                "note": "No submission evidence held for this role. "
+                        "Nothing is invented to fill it."}
+    return {"job_id": job.get("id"), "evidence": record}
+
+
+def tool_backfill_submission_evidence(ctx, args):
+    result = _store(ctx).backfill_submission_evidence()
+    return {**result,
+            "manifest": _store(ctx).evidence_manifest(),
+            "note": "Backfilled from packets, screening answers and "
+                    "events where held. Missing fields are labelled, "
+                    "never invented. Evidence is immutable."}
+
+
+def tool_dispatch_report(ctx, args):
+    report = _store(ctx).dispatch_report()
+    return {"total": report["total"], "counts": report["counts"],
+            "dispatched": report["dispatched"],
+            "running": report["running"],
+            "queued": report["queued"],
+            "wait_reasons": report["wait_reasons"],
+            "records": report["records"],
+            "note": "One dispatch record and agent per approved "
+                    "application. Dispatched, running and queued "
+                    "are reported apart."}
+
+
+def tool_set_voice_sample(ctx, args):
+    sample = str(args.get("voice_sample") or args.get("sample") or "")
+    result = _store(ctx).set_voice_sample(sample)
+    profile = ctx.profile()
+    profile["voice_sample"] = sample.strip()
+    ctx.db.set_setting("profile", profile)
+    return {**result,
+            "note": "Saved for voice matching in packets, cover "
+                    "letters, answers, outreach and follow-ups. "
+                    "Two to three paragraphs work best. The banned "
+                    "dash rule still wins. No detector promise."}
+
 TOOLS = [
     # name, description, schema, handler
     ("get_workflow_state", "Counts per stage and ring, plus ring-ordered "
@@ -3193,8 +3498,10 @@ TOOLS = [
      _schema({**_JOB_ID, "external_apply_url": {"type": "string"},
               "not_found": {"type": "boolean"}}, ["job_id"]),
      tool_save_external_apply_link),
-    ("drive_workflow", "One batched pass: watchdog, tailor at least 15 "
-     "approved roles (cursor persists), then at least 15 sends, 5 workers at most, every 10 minutes.",
+    ("drive_workflow", "One agent per application: watchdog, one dispatch "
+     "record per approved role, tailor each, then dispatch sends under "
+     "the CPU and load cap and 5 starts per hour per site. Dispatched, "
+     "running and queued reported apart.",
      _schema(), tool_drive_workflow),
     ("run_automation_cycle", "One full pass with a one-line summary. "
      "Discovery/email scan steps return agent instructions, honestly.",
@@ -3216,9 +3523,11 @@ TOOLS = [
               "keyword_coverage_percent": {"type": "number"}},
              ["job_id", "tailored_resume", "cover_letter"]),
      tool_save_packet),
-    ("submit_all_ready", "Batched submission pass: watchdog first, "
-     "16-item checklist per role, at least 15 sends per pass, 5 workers at most, via the runner hook. "
-     "Without a runner, records runner_not_installed and sends nothing.",
+    ("submit_all_ready", "Per-application dispatch: watchdog first, one "
+     "dispatch record and agent per ready role, 16-item checklist per "
+     "role, CPU and load concurrency cap, 5 starts per hour per site, "
+     "queued roles carry wait reasons and ETA. Without a runner, "
+     "records runner_not_installed and sends nothing.",
      _schema(), tool_submit_all_ready),
     ("request_submission", "Submit one role whose packet is approved and "
      "checklist-clean, via the runner hook. Checklist hard fail blocks "
@@ -3228,14 +3537,18 @@ TOOLS = [
      "fail with one queued retry (email check not wired in this server, "
      "stated plainly).", _schema(), tool_check_stuck_submissions),
     ("save_submission_result", "Record a submission outcome: submitted "
-     "with confirmation wording, blocked/failed with exact reason, "
-     "or needs_handoff/captcha/needs_user, which discards the role "
+     "with confirmation wording and immutable evidence (CV and cover "
+     "letter as sent, screening Q and A, salary answer, route, URL, "
+     "timestamp, receipt, attempt chain; missing fields labelled "
+     "incomplete), blocked/failed with exact reason, or "
+     "needs_handoff/captcha/needs_user, which discards the role "
      "with its reason (never parked, never resubmitted).",
      _schema({**_JOB_ID, "outcome": {"type": "string",
               "enum": ["submitted", "blocked", "failed",
                        "needs_handoff", "captcha", "needs_user"]},
               "confirmation": {"type": "string"},
-              "reason": {"type": "string"}}, ["job_id", "outcome"]),
+              "reason": {"type": "string"},
+              "evidence": {"type": "object"}}, ["job_id", "outcome"]),
      tool_save_submission_result),
     ("refresh_application_status", "Inbox check for confirmations/replies. "
      "Honest not-configured unless an email lane is set; this server "
@@ -3259,6 +3572,24 @@ TOOLS = [
      "tracker and history, never resubmitted, named in the digest.",
      _schema({**_JOB_ID, "reason": {"type": "string"}},
              ["job_id", "reason"]), tool_discard_handoff_role),
+    ("get_submission_evidence", "Read the immutable submission evidence "
+     "for one role: CV and cover letter as sent, screening Q and A, "
+     "salary answer, route, URL, timestamp, confirmation receipt, "
+     "attempt chain, completeness and content hash. Read-only.",
+     _schema(_JOB_ID, ["job_id"]), tool_get_submission_evidence),
+    ("backfill_submission_evidence", "Backfill evidence for applied "
+     "roles from packets, screening answers and events where held. "
+     "Missing fields labelled incomplete, never invented. Idempotent.",
+     _schema(), tool_backfill_submission_evidence),
+    ("dispatch_report", "Per-application dispatch report: total, "
+     "dispatched, running, queued, wait reasons and every record. "
+     "One agent per approved application. Read-only.",
+     _schema(), tool_dispatch_report),
+    ("set_voice_sample", "Save the user writing sample (2 to 3 "
+     "paragraphs) for humanizer voice matching in packets, cover "
+     "letters, answers, outreach and follow-ups. No detector promise.",
+     _schema({"voice_sample": {"type": "string"}}, ["voice_sample"]),
+     tool_set_voice_sample),
     ("update_profile", "Save profile fields: contact details, "
      "master_resume, submit_mode (auto|packet_review), whitelist, "
      "blacklist, home_country, target companies, answer bank, salary "

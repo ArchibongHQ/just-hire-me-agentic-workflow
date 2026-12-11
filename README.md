@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.4.6](https://img.shields.io/badge/status-v0.4.6-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.4.6](https://img.shields.io/badge/status-v0.4.7-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -105,6 +105,22 @@ the first hunt until you confirm.
 - **Watches for stuck sends.** A send stuck over 4 hours gets checked
   against your email, then retried once. Every send keeps the exact
   confirmation wording as proof.
+- **Keeps immutable submission evidence.** Every submitted
+  application stores the CV and cover letter as sent, screening
+  questions and answers, the salary answer, apply route and URL,
+  timestamp, confirmation receipt and the attempt chain, with a
+  content hash. It cannot be edited or deleted. A submission with
+  missing evidence is labelled incomplete with the fields named,
+  never silently complete. The tracker row expands to show it, with
+  a download, and exports carry an evidence manifest. Backfill
+  builds records from packets and answers where held.
+- **One agent per application.** Every approved role creates its own
+  dispatch task and agent record. Batch claiming is retired.
+  Concurrency is governed by a CPU and load cap, each site takes at
+  most 5 starts per hour, and dispatched, running and queued are
+  reported apart with wait reasons and ETA. Movement tiles show
+  applied today, in flight, oldest queued age, wait reasons,
+  submittable now and caps ETA.
 - **Prioritises Y Combinator listings and verified recently funded
   startups** inside each ring, with the funding round, date, and
   source recorded. Unverified funding gets no badge.
@@ -119,7 +135,9 @@ the first hunt until you confirm.
   promoted to verified truth.
 - **Checks the writing, not just the facts** (`writing/`): a plain-
   writing style checker, a humanizer pass that reports tells found
-  and fixed, per-application variation so letters do not converge,
+  and fixed (26-pattern coverage, voice matching from your 2 to 3
+  paragraph sample in Settings), per-application variation so
+  letters do not converge,
   a specificity gate with a swap test, a parse test on generated
   files, first-15-seconds layout check, and LaTeX/Typst/HTML
   rendering with a text fallback that never blocks on a missing
@@ -407,20 +425,21 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 46 MCP tools (stdio + Streamable HTTP), 33 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 50 MCP tools (stdio + Streamable HTTP), 37 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
 | `discovery/` | ATS/feed/community/alert adapters, source registry, health, scheduler. | Your agent |
-| `pipeline/` | Consent model, automatic-applications preset, handoff discard, queue triage, preflight, audit, follow-up drafts, funnel metrics, tracker. | Your agent |
+| `pipeline/` | Consent model, automatic-applications preset, handoff discard, per-application dispatch, queue triage, preflight, audit, follow-up drafts, funnel metrics, tracker. | Your agent |
 | `jaw_platform/` | Extra MCP tools, LLM adapters, cost cap, digest, dashboard data, evals, launcher. | Your agent |
 | `docs/playbooks/` | LinkedIn profile rebuild and credential/visa evidence playbooks. You do the profile actions. | You |
-| `state/` | Portable state store: jobs, packets, profile, referrals, events, cursors, benchmark. One SQLite file. | Everything |
-| `ui/` | The board: Review, Pipeline, Providers, Referrals, Tracker, Settings. Pipeline shows queue ages, items per hour, oldest age, and ETA to drain. Standard library only. | You |
+| `state/` | Portable state store: jobs, packets, profile, referrals, events, cursors, benchmark, immutable submission evidence, dispatch records. One SQLite file. | Everything |
+| `ui/` | The board: Review, Pipeline, Providers, Referrals, Tracker, Settings. Movement tiles, tracker human-detail columns with SHADE and connections, expandable evidence with download, automatic-applications toggle and parameters. Standard library only. | You |
 | `runner/` | Browser submission runner (Playwright/Chromium): form fill and upload on external apply pages only. | Your agent |
 | `email/` | Email lane: IMAP alert scan and confirmation checks for Outlook, Yahoo, self-hosted mail. | Your agent |
 | `conformance/` | Mock MCP client harness plus one install-test script per agent family. | Setup |
-| `export/` | Secret-free JSON bundle export/import, with a template bundle. | You / your agent |
+| `export/` | Secret-free JSON bundle export/import with evidence manifest and dispatch records, plus a template bundle. |
+| `tools/` | Humanizer skill installer: downloads blader/humanizer SKILL.md into your skills folder and verifies it, with a labelled offline fallback. | You / your agent |
 
 Rules live in [RULEBOOK.md](RULEBOOK.md). Daily practice lives in
 [AGENT-MANUAL.md](AGENT-MANUAL.md). The tool contract lives in
@@ -436,6 +455,10 @@ You do not need the agent-led setup. By hand:
 ```sh
 git clone https://github.com/ArchibongHQ/just-hire-me-agentic-workflow
 cd just-hire-me-agentic-workflow
+
+# 0. Humanizer skill (verified install, labelled offline fallback)
+python3 tools/install_humanizer.py
+python3 tools/install_humanizer.py --verify-only
 
 # 1. State + MCP server (Python 3.11+, standard library only)
 export JAW_DB_PATH="$HOME/just-hire-me.db"
@@ -624,13 +647,16 @@ Not advice. Checks:
    requires your own specifics, varies structure and openings, and
    runs the opening-copy check.
 3. **The mandatory writing pass** runs humanizer plus unslop in
-   code on every packet, outreach draft, follow-up, digest, and
-   submission text. It is wired into the paths, not left as advice
-   an agent may skip.
+   code on every packet, cover letter, screening answer, outreach
+   draft, follow-up, digest, tracker note, UI copy and submission
+   text, with your voice sample when set. Setup installs the
+   humanizer skill from blader/humanizer and verifies it; offline,
+   the labelled fallback leaves the bundled 26-pattern gate running.
+   It is wired into the paths, not left as advice an agent may skip.
 4. **The 16-item pre-submission checklist** includes writing items:
    diff proof clean, no banned phrases, specifics present, contact
-   details exact, knockout answers word for word, and U+2014 count
-   zero. That character is banned, use and mention, in this repo
+   details exact, knockout answers word for word, and U+2014 and
+   U+2013 counts zero. Those characters are banned, use and mention, in this repo
    and in anything the workflow generates. Sentences use a period,
    comma, colon, or plain hyphen instead. A gate test fails the
    suite if it appears anywhere. A hard fail blocks the send and
@@ -695,10 +721,10 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.6 (600 unit tests): writing gate 6, state 36,
-MCP server 41, UI 13, email 23, runner 15, scoring 62, writing 65,
-discovery 60, pipeline 99, jaw_platform 21, providers 159, plus the export
-round-trip checks and the conformance harness. Runner tests need
+Test counts at v0.4.7 (612 unit tests): writing gate 6, state 36,
+MCP server 41, UI 14, email 23, runner 15, scoring 62, writing 65,
+discovery 60, pipeline 110, jaw_platform 21, providers 159, plus the export
+round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
 plainly with that message instead of faking a send. Provider tests

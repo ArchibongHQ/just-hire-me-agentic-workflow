@@ -86,6 +86,7 @@ TRACKER_FIELDS = [
     "ats_score", "eligibility", "source", "follow_up_date",
     "application_method", "salary_answer", "salary_answer_currency",
     "salary_answer_source", "confirmation_text", "stage",
+    "evidence_status", "evidence_missing", "dispatch_status",
 ]
 TRACKER_LABELS = {
     "id": "ID", "title": "Position", "company": "Company",
@@ -109,6 +110,8 @@ TRACKER_LABELS = {
     "salary_answer_currency": "Salary answer currency",
     "salary_answer_source": "Salary answer source",
     "confirmation_text": "Confirmation", "stage": "Stage",
+    "evidence_status": "Evidence", "evidence_missing": "Evidence missing",
+    "dispatch_status": "Dispatch",
 }
 EDITABLE_TRACKER = ["location", "work_mode", "industry", "role_family",
                     "connections", "cover_letter_mode", "resume_variant",
@@ -201,8 +204,8 @@ font-size:12px}}
 """
 
 
-def _writing_pass(text, kind="prose", master=None):
-    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+def _writing_pass(text, kind="prose", master=None, voice_sample=None):
+    """Mandatory humanizer plus unslop pass. Banned dash counts zero."""
     try:
         from writing_gate import mandatory_writing_pass
     except ImportError:  # package root not on sys.path yet
@@ -212,7 +215,8 @@ def _writing_pass(text, kind="prose", master=None):
         if root not in sys.path:
             sys.path.insert(0, root)
         from writing_gate import mandatory_writing_pass
-    return mandatory_writing_pass(text, kind=kind, master=master)
+    return mandatory_writing_pass(text, kind=kind, master=master,
+                                  voice_sample=voice_sample)
 
 
 def esc(value):
@@ -422,6 +426,7 @@ class App:
                 'out of every active queue and never counted in '
                 'sitting totals. Their records stay below with the '
                 'reason; they are never resubmitted.</p>',
+                self.movement_tiles(),
                 self.throughput_card(buckets, packets)]
         for key, label in labels.items():
             if not buckets[key]:
@@ -457,9 +462,10 @@ class App:
             f'ETA to drain: {esc(metrics["eta"])}.</div>'
             f'<div class="meta">Queue ages, oldest first: '
             f'{esc(ages or "queue empty")}.</div>'
-            '<div class="meta">Passes run every 10 minutes, at least '
-            '15 items per pass, at most 5 workers at once. A timeout '
-            'leaves items queued, never failed.</div></div>')
+            '<div class="meta">One agent per application, under a '
+            'CPU and load concurrency cap and 5 starts per hour per '
+            'site. Queued roles carry wait reasons, never failed '
+            'for waiting.</div></div>')
 
     def pipeline_card(self, handler, job, packets):
         parts = [self.job_card(handler, job, actions=False)[:-6]]  # strip </div>
@@ -859,6 +865,170 @@ class App:
         return self.page(handler, "Referrals", "".join(body), "referrals")
 
     # -- Tracker ------------------------------------------------------
+    def movement_tiles(self):
+        """Movement tiles at Space board level.
+
+        Applied today, in flight, oldest queued age, wait reasons,
+        submittable now, and caps ETA. Counts come from jobs,
+        dispatch records and evidence, never conflated: applied is
+        confirmed, in flight is dispatched or running agents.
+        """
+        from datetime import datetime, timedelta, timezone
+        from urllib.parse import urlparse
+        now = datetime.now(timezone.utc)
+        today = now.date().isoformat()
+        jobs = self.store.list_jobs()
+        packets = {}
+        for packet in self.store.list_packets():
+            packets[packet["job_id"]] = packet
+        dispatch = []
+        report = {"dispatched": 0, "running": 0, "queued": 0,
+                  "wait_reasons": {}}
+        if hasattr(self.store, "dispatch_report"):
+            full = self.store.dispatch_report()
+            dispatch = full["records"]
+            report = {k: full[k] for k in
+                      ("dispatched", "running", "queued",
+                       "wait_reasons")}
+        applied_today = sum(
+            1 for j in jobs if j.get("status") == "applied"
+            and str(j.get("applied_at") or "")[:10] == today)
+        in_flight = report["dispatched"] + report["running"]
+        if not dispatch:
+            in_flight = sum(1 for j in jobs
+                            if stage(j) == "submitting")
+        queued = [d for d in dispatch if d["status"] == "queued"]
+        ages = []
+        for task in queued:
+            try:
+                stamp = datetime.fromisoformat(
+                    str(task.get("created_at")).replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                ages.append(max(0, int((now - stamp).total_seconds())))
+            except (TypeError, ValueError):
+                continue
+        oldest = max(ages) if ages else 0
+        oldest_label = (f"{oldest // 3600}h {(oldest % 3600) // 60}m"
+                        if oldest >= 3600 else f"{oldest // 60}m")
+        # Submittable now: ready packet, not applied or discarded,
+        # site under the 5 per hour cap.
+        starts = {}
+        for task in dispatch:
+            stamp = task.get("started_at") or task.get("dispatched_at")
+            if not stamp:
+                continue
+            try:
+                when = datetime.fromisoformat(
+                    str(stamp).replace("Z", "+00:00"))
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+            except ValueError:
+                continue
+            if now - timedelta(hours=1) < when <= now:
+                starts.setdefault(task.get("site") or "unknown",
+                                  []).append(when)
+        submittable = 0
+        caps_eta = []
+        for job in jobs:
+            if job.get("status") in ("applied", "discarded"):
+                continue
+            packet = packets.get(job["id"])
+            if stage(job) != "ready_to_submit" and not (
+                    packet and packet.get("status") == "approved"):
+                continue
+            url = job.get("apply_url") or job.get("job_url") or ""
+            site = (urlparse(str(url)).hostname or "unknown").lower()
+            site = site.removeprefix("www.")
+            recent = sorted(starts.get(site, []))
+            if len(recent) >= 5:
+                frees = recent[0] + timedelta(hours=1)
+                caps_eta.append(
+                    f"{site} frees {frees.strftime('%H:%M')} UTC")
+            else:
+                submittable += 1
+        wait = report.get("wait_reasons") or {}
+        wait_label = "; ".join(f"{k}: {v}" for k, v in
+                               sorted(wait.items())) or "none"
+        tiles = [
+            ("Applied today", applied_today),
+            ("In flight", in_flight),
+            ("Dispatched", report["dispatched"]),
+            ("Running", report["running"]),
+            ("Queued", report["queued"]),
+            ("Oldest queued age", oldest_label if queued else "0m"),
+            ("Submittable now", submittable),
+        ]
+        counts = "".join(
+            f'<div class="count"><b>{esc(value)}</b>{esc(label)}</div>'
+            for label, value in tiles)
+        return (
+            '<div class="card"><h3>Movement</h3>'
+            f'<div class="counts">{counts}</div>'
+            f'<div class="meta">Wait reasons: {esc(wait_label)}.</div>'
+            f'<div class="meta">Caps ETA (5 starts per hour per '
+            f'site): {esc("; ".join(sorted(set(caps_eta))) or "cap room on every ready site")}.</div>'
+            '<div class="meta">One agent per application. Applied '
+            'today is confirmed applications. In flight is dispatched '
+            'plus running agents. Queued roles carry their wait '
+            'reason and are never failed for waiting.</div></div>')
+
+    def evidence_html(self, job):
+        """Expandable submission evidence for one tracker row."""
+        record = None
+        if hasattr(self.store, "get_submission_evidence"):
+            record = self.store.get_submission_evidence(job["id"])
+        if record is None:
+            if job.get("status") == "applied":
+                return ('<details><summary>Submission evidence: '
+                        'none held</summary><div class="meta">This '
+                        'role is marked applied with no evidence '
+                        'record. Run backfill to build one from '
+                        'packets and answers where held. Missing '
+                        'fields will be labelled, never invented.'
+                        '</div></details>')
+            return ""
+        missing = ", ".join(record.get("missing_fields") or []) \
+            or "none"
+        qa_rows = "".join(
+            f'<tr><td>{esc(q.get("question"))}</td>'
+            f'<td>{esc(q.get("answer"))}</td></tr>'
+            for q in record.get("screening_qa") or [])
+        chain = "".join(
+            f'<li>{esc(a.get("at"))} {esc(a.get("event") or a.get("type"))} '
+            f'{esc(a.get("reason") or a.get("message") or "")}</li>'
+            for a in record.get("attempt_chain") or [])
+        salary = record.get("salary_answer") or {}
+        return (
+            f'<details><summary>Submission evidence: '
+            f'{esc(record["completeness"])}'
+            + (f' (missing: {esc(missing)})'
+               if record["completeness"] != "complete" else "")
+            + '</summary>'
+            f'<div class="meta">Submitted {esc(record.get("submitted_at"))} '
+            f'via {esc(record.get("apply_route"))} at '
+            f'{esc(record.get("apply_url"))}. Source: '
+            f'{esc(record.get("source"))}. Hash: '
+            f'{esc(str(record.get("content_hash"))[:16])}.</div>'
+            f'<div class="meta">Confirmation receipt: '
+            f'{esc(record.get("confirmation_receipt"))}</div>'
+            f'<div class="meta">Salary answer: '
+            f'{esc(salary.get("value") or salary.get("answer"))} '
+            f'{esc(salary.get("currency"))} '
+            f'({esc(salary.get("source"))})</div>'
+            + (f'<div class="scroll"><table><tr><th>Screening '
+               f'question</th><th>Answer as sent</th></tr>{qa_rows}'
+               f'</table></div>' if qa_rows else
+               '<div class="meta">Screening Q and A: none held.</div>')
+            + f'<details><summary>CV as sent</summary><pre>'
+              f'{esc(record.get("cv_as_sent"))}</pre></details>'
+              f'<details><summary>Cover letter as sent</summary><pre>'
+              f'{esc(record.get("cover_letter_as_sent"))}</pre></details>'
+            + (f'<div class="meta">Attempt chain:</div><ul>{chain}</ul>'
+               if chain else "")
+            + f'<a href="/tracker/{job["id"]}/evidence.json">'
+              'Download evidence JSON</a></details>')
+
     def tracker_rows(self):
         packets = {}
         for packet in self.store.list_packets():
@@ -891,16 +1061,34 @@ class App:
                 row["cover_letter"] = job.get("cover_letter_mode") \
                     or "unknown"
             row["stage"] = stage(job)
+            record = None
+            if hasattr(self.store, "get_submission_evidence"):
+                record = self.store.get_submission_evidence(job["id"])
+            row["evidence_status"] = (
+                record["completeness"] if record else
+                ("none held" if job.get("status") == "applied"
+                 else "not submitted"))
+            row["evidence_missing"] = (
+                ", ".join(record.get("missing_fields") or [])
+                if record else "")
+            task = None
+            if hasattr(self.store, "get_dispatch"):
+                task = self.store.get_dispatch(job["id"])
+            row["dispatch_status"] = (
+                f'{task["status"]}: {task.get("wait_reason") or ""}'
+                if task else "")
             rows.append(row)
         return rows
 
     def tracker(self, handler):
         rows = self.tracker_rows()
         jobs = {job["id"]: job for job in self.store.list_jobs()}
-        body = ["<h2>Tracker</h2>",
+        body = ["<h2>Tracker</h2>", self.movement_tiles(),
                 '<div class="card"><a href="/tracker/export.csv">'
                 'Download CSV</a> \u00b7 <a href="/tracker/export.json">'
-                'Download JSON</a>'
+                'Download JSON</a> \u00b7 '
+                '<a href="/evidence/manifest.json">'
+                'Evidence manifest</a>'
                 '<div class="meta">Every column, scroll sideways. '
                 'SHADE is the real story behind the outcome, written '
                 'by you. A contact email shows only when verified or '
@@ -963,7 +1151,8 @@ class App:
                 f'<form method="post" action="/tracker/{row["id"]}">'
                 f'<input type="hidden" name="csrf" '
                 f'value="{self.csrf(handler)}">{"".join(fields)}<br>'
-                f'<button>Save</button></form></details></div>')
+                f'<button>Save</button></form></details>'
+                + self.evidence_html(job) + '</div>')
         return self.page(handler, "Tracker", "".join(body), "tracker")
 
     # -- Settings -----------------------------------------------------
@@ -1094,6 +1283,17 @@ blocks)</label>
 <input name="daily_limit" value="{esc(preset.get('daily_limit', 20))}"
  inputmode="numeric">
 <br><button>Save automatic applications</button></form></div>
+
+<div class="card"><h3>Voice sample</h3>
+<div class="meta">Paste 2 to 3 paragraphs of your own writing. The
+humanizer matches its sentence length, word choice and openings in
+packets, cover letters, answers, outreach and follow-ups. The banned
+dash rule still wins. No detector promise is made.</div>
+<form method="post" action="/settings/voice-sample">
+<input type="hidden" name="csrf" value="{csrf}">
+<label>Your writing sample</label>
+<textarea name="voice_sample" rows="6">{esc(store.get_setting('voice_sample', ''))}</textarea>
+<br><button>Save voice sample</button></form></div>
 
 <div class="card"><h3>Screening answer bank</h3>
 <div class="meta">One answer per line, as: question topic = your true
@@ -1295,11 +1495,12 @@ you would accept.</div>
                     str(packet.get("tailored_resume") or "") + "\n"
                     + str(packet.get("cover_letter") or ""),
                     kind="prose")
-                if not gate["passed"] or chr(0x2014) in (
-                        str(packet.get("tailored_resume") or "")
-                        + str(packet.get("cover_letter") or "")):
+                packet_text = (str(packet.get("tailored_resume") or "")
+                               + str(packet.get("cover_letter") or ""))
+                if not gate["passed"] or chr(0x2014) in packet_text \
+                        or chr(0x2013) in packet_text:
                     raise ValueError(
-                        "Writing gate failed: U+2014 present in the "
+                        "Writing gate failed: banned dash present in the "
                         "packet. Rewrite it with a period, comma, "
                         "colon, or plain hyphen before approving.")
                 self.store.set_packet_status(packet["id"], "approved",
@@ -1317,8 +1518,9 @@ you would accept.</div>
                 "company": form.get("company", [""])[0],
                 "role": form.get("role", [""])[0],
                 "draft_message": _writing_pass(
-                    form.get("draft_message", [""])[0],
-                    kind="prose")["text"],
+                    form.get("draft_message", [""])[0], kind="prose",
+                    voice_sample=self.store.get_setting(
+                        "voice_sample", "") or None)["text"],
                 "status": "draft"})
             return "/referrals?ok=Referral+added."
         if len(parts) == 3 and parts[0] == "referrals" \
@@ -1335,6 +1537,12 @@ you would accept.</div>
             return "/referrals?ok=Referral+status+saved."
         if len(parts) == 2 and parts[0] == "tracker":
             fields = {f: form.get(f, [""])[0] for f in EDITABLE_TRACKER}
+            voice = self.store.get_setting("voice_sample", "") or None
+            for prose in ("notes", "shade", "latest_word"):
+                if fields.get(prose):
+                    fields[prose] = _writing_pass(
+                        fields[prose], kind="prose",
+                        voice_sample=voice)["text"]
             self.store.update_job(int(parts[1]), **fields)
             return "/tracker?ok=Tracker+row+saved."
         if path == "/settings/profile":
@@ -1364,6 +1572,16 @@ you would accept.</div>
             return "/settings?ok=Mode+and+hunt+times+saved."
         if path == "/settings/automatic-applications":
             return self.save_automatic_applications(form)
+        if path == "/settings/voice-sample":
+            sample = form.get("voice_sample", [""])[0].strip()
+            if hasattr(self.store, "set_voice_sample"):
+                self.store.set_voice_sample(sample)
+            else:
+                self.store.set_setting("voice_sample", sample)
+            profile = self.store.get_setting("profile", {}) or {}
+            profile["voice_sample"] = sample
+            self.store.set_setting("profile", profile)
+            return "/settings?ok=Voice+sample+saved."
         if path == "/settings/answers":
             bank = {}
             for line in form.get("answer_bank", [""])[0].splitlines():
@@ -1371,7 +1589,9 @@ you would accept.</div>
                     key, value = line.split("=", 1)
                     if key.strip():
                         bank[key.strip()] = _writing_pass(
-                            value.strip())["text"]
+                            value.strip(),
+                            voice_sample=self.store.get_setting(
+                                "voice_sample", "") or None)["text"]
             profile = self.store.get_setting("profile", {}) or {}
             profile["answer_bank"] = bank
             self.store.set_setting("profile", profile)
@@ -1462,6 +1682,34 @@ def make_handler(app):
                         out.getvalue(), "text/csv; charset=utf-8",
                         extra={"Content-Disposition":
                                "attachment; filename=tracker.csv"})
+                if path == "/evidence/manifest.json":
+                    manifest = app.store.evidence_manifest() \
+                        if hasattr(app.store, "evidence_manifest") \
+                        else {"count": 0, "entries": []}
+                    return self.send_body(
+                        json.dumps(manifest, indent=2),
+                        "application/json",
+                        extra={"Content-Disposition":
+                               "attachment; filename="
+                               "evidence-manifest.json"})
+                parts = [p for p in path.split("/") if p]
+                if len(parts) == 3 and parts[0] == "tracker" and \
+                        parts[2] == "evidence.json":
+                    record = app.store.get_submission_evidence(
+                        int(parts[1])) if hasattr(
+                            app.store, "get_submission_evidence") \
+                        else None
+                    if record is None:
+                        return self.send_body(
+                            json.dumps({"evidence": None,
+                                        "note": "none held"}, indent=2),
+                            "application/json", status=404)
+                    return self.send_body(
+                        json.dumps(record, indent=2),
+                        "application/json",
+                        extra={"Content-Disposition":
+                               "attachment; filename=evidence-"
+                               f"{parts[1]}.json"})
                 if path == "/tracker/export.json":
                     return self.send_body(
                         json.dumps(app.tracker_rows(), indent=2),

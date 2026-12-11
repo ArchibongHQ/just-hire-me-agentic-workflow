@@ -468,7 +468,7 @@ class TestTrackerDetailMigration(StoreTestCase):
         conn.close()
         store = Store(path)
         try:
-            self.assertEqual(store.init_db(), 4)
+            self.assertEqual(store.init_db(), 5)
             job = store.get_job(1)
             self.assertEqual(job["connections"], "Ref A")
             self.assertEqual(job["contact_name"], "Ref A")

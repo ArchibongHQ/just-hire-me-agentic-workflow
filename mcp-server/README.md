@@ -3,7 +3,7 @@
 A standalone Model Context Protocol server for Just Hire Me, the
 Agentic Workflow in this repository, the job-application
 workflow. Any MCP client can drive the whole pipeline through it:
-discovery saves, tailoring, the 16-item checklist, batched sending
+discovery saves, tailoring, the 16-item checklist, per-application dispatch sending
 through the runner hook, and the watchdog.
 
 The rules in `../RULEBOOK.md` and `../AGENT-MANUAL.md` are enforced in
@@ -124,7 +124,7 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-46 tools: one per action in `../ACTION-API.md` (33 workflow actions,
+50 tools: one per action in `../ACTION-API.md` (37 workflow actions,
 6 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).
@@ -139,7 +139,7 @@ snake_case; the server also accepts the action spellings
 | `save_scan_results` | `savescanresults` | Email-scan roles; no date means ring `unknown` |
 | `save_job_description` | `savejobdescription` | Full text + real posting date earns the ring |
 | `save_external_apply_link` | `saveexternalapplylink` | External URL validated non-LinkedIn, or not-found |
-| `drive_workflow` | `driveworkflow` | Watchdog, preset auto-approve when the toggle is ON, tailor at least 15 (cursor), send at least 15, 5 workers at most |
+| `drive_workflow` | `driveworkflow` | Watchdog, preset auto-approve when the toggle is ON, one dispatch record per approved role, tailor and send per application under the caps |
 | `get_automatic_applications` | `getautomaticaapplications` | Read the toggle and preset; ships OFF |
 | `evaluate_automatic_application` | `evaluateautomaticaapplication` | Read-only preset evaluation with parameter match proof |
 | `discard_handoff_role` | `discardhandoffrole` | Discard a needs-handoff role with its reason; never resubmitted |
@@ -147,7 +147,7 @@ snake_case; the server also accepts the action spellings
 | `run_automation_cycle` | `runautomationcycle` | Full pass, one-line summary |
 | `prepare_packet` | `preparepacket` | Deterministic add-only stub, no LLM call |
 | `save_packet` | `savepacket` | Agent-supplied packet, same reviewer fields |
-| `submit_all_ready` | `submitallready` | Checklist per role, at least 15 sends per pass via runner, 5 workers at most |
+| `submit_all_ready` | `submitallready` | One agent per ready role, checklist per role, CPU and load cap, 5 starts per hour per site, queued wait reasons and ETA |
 | `request_submission` | `requestsubmission` | One role; checklist hard fail names the items |
 | `check_stuck_submissions` | `checkstucksubmissions` | Over 4 hours: failed + one queued retry |
 | `save_submission_result` | `savesubmissionresult` | Confirmation wording, exact block reason, or a handoff outcome that discards the role |
@@ -213,8 +213,8 @@ connect link instead of faking a result.
   `save_packet`; the same checks run on those.
 - **The 16-item checklist** runs before any send. A hard fail blocks
   the send and names the exact failed items. Results are saved.
-- **Batches**: at least 15 tailored and 15 sends per pass, at most 5 workers, every 10 minutes, with a
-  persistent cursor. Rate cap: at most 5 sends per hour per site.
+- **One agent per application**: every approved role gets its own dispatch task and agent record. Concurrency is governed by a CPU and load cap; dispatched, running and queued are reported apart with wait reasons. Rate cap: at most 5 sends per hour per site.
+- **Submission evidence** is immutable: CV and cover letter as sent, screening Q and A, salary answer, route, URL, timestamp, confirmation receipt, attempt chain. Missing fields are labelled incomplete. Read it with `get_submission_evidence`, backfill with `backfill_submission_evidence`, watch dispatch with `dispatch_report`, set voice matching with `set_voice_sample`.
 - **LinkedIn is hunt-only.** External apply URLs are validated
   non-LinkedIn. An internal-only apply is recorded plainly.
 

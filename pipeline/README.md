@@ -125,3 +125,14 @@ python3 -m unittest discover pipeline/tests -v
 
 Tests use fixtures and a mock SMTP factory only. Nothing contacts a
 network, a real employer, or a real mailbox.
+
+## Evidence and dispatch (v0.4.7)
+
+`dispatch.py` plans one agent per application. Every approved role
+creates its own dispatch record in the state store. Concurrency is
+governed by a CPU and load cap, each site takes at most 5 starts per
+hour, and dispatched, running and queued are reported apart with
+wait reasons and ETA. Batch claiming in `throughput.py` is retired;
+its queue metrics remain for movement tiles. Submission evidence
+lives in the state store, immutable, and the runner returns an
+evidence payload per send.

@@ -13,8 +13,10 @@ import re
 
 from ._common import content_words, issue, normalise, numbers_in, sentences, words
 
-# U+2014 is banned in repo files and generated writing, use and mention.
+# U+2014 and U+2013 are banned in repo files and generated writing,
+# use and mention. No voice sample overrides this rule.
 BANNED_DASH_CHAR = chr(0x2014)
+BANNED_DASH_CHARS = (chr(0x2014), chr(0x2013))
 
 # --------------------------------------------------------------------------
 # STE-pragmatic checker (Simplified Technical English, pragmatic subset)
@@ -184,6 +186,50 @@ PATTERN_GROUPS = {
         (r"\bI believe that\s*", ""),
         (r"\bI feel that\s*", ""),
     ],
+    "staging_runup": [
+        (r"^(?:let'?s dive in|here is what you need to know|"
+         r"here'?s the thing|honestly|look),?\s*", ""),
+        (r"\bthe (?:real question|hard part|part that matters) is\b",
+         None),
+        (r"\bat its core,?\s*", ""),
+        (r"\bwhat really matters is\b", None),
+    ],
+    "arguing_with_no_one": [
+        (r"^(?:to be clear|do not get me wrong|don'?t get me wrong),?\s*",
+         ""),
+        (r"\bi am not saying\b", None),
+        (r"\bsome might say\b", None),
+    ],
+    "chatbot_residue": [
+        (r"^(?:great question|of course)[.!]?\s*", ""),
+        (r"\bi hope this helps\.?\s*", ""),
+        (r"\bwould you like me to\b", None),
+        (r"^here is (?:a|an|the)\b", None),
+    ],
+    "sales_language": [
+        (r"\b(?:nestled|breathtaking|stunning|renowned|"
+         r"must-visit)\s+", ""),
+        (r"\bin the heart of\b", "in"),
+    ],
+    "shallow_ing": [
+        (r",?\s*(?:highlighting|underscoring|showcasing|"
+         r"reflecting) [^,.]+", None),
+    ],
+    "vague_connection": [
+        (r"\bassociated with\b", None),
+        (r"\blinked to\b", None),
+        (r"\btied to\b", None),
+    ],
+    "knowledge_disclaimer": [
+        (r"\bas of my last (?:training )?update,?\s*", ""),
+        (r"\bup to my last training update,?\s*", ""),
+    ],
+    "bold_decoration": [
+        (r"\*\*([^*]+)\*\*:", None),
+    ],
+    "curly_quotes": [
+        ("[\u201c\u201d]", None),
+    ],
     "generic_closing": [
         (r"\bi look forward to the opportunity to discuss\b",
          "I would welcome a call to discuss"),
@@ -191,6 +237,40 @@ PATTERN_GROUPS = {
          "Thank you for reading"),
         (r"\bplease do not hesitate to contact me\b", "Please contact me"),
     ],
+}
+
+# Coverage of the 26 humanizer patterns (blader/humanizer skill) by
+# this bundled pass. The installed skill is the full discipline an
+# agent applies when drafting. This deterministic pass is the gate
+# that always runs, online or offline: safe fixes apply, judgement
+# patterns report for a human rewrite, and nothing invents a fact.
+HUMANIZER_PATTERN_COVERAGE = {
+    1: "negative_parallelism: reported, human rewrite",
+    2: "one-line closers: reported via generic_closing and review",
+    3: "staging_runup: deep-sounding sayings reported or cut",
+    4: "staging_runup: run-up cut",
+    5: "arguing_with_no_one: defence cut or reported",
+    6: "rule_of_three_lists: counted, human review",
+    7: "repeated openings: STE checker and review",
+    8: "banned dash gate: U+2014 and U+2013 rewritten, count zero",
+    9: "hedging_stack: stacked qualifiers collapsed",
+    10: "hyphenated pairs: review, dictionary forms kept",
+    11: "passive voice: STE checker reports ratio",
+    12: "formulaic_transitions and promotional_adjectives: cut",
+    13: "inflated_significance: cut to the fact",
+    14: "vague_connection: reported, name the relationship",
+    15: "shallow_ing: reported, keep the fact",
+    16: "sales_language: cut",
+    17: "vague_attribution: reported, name the source or cut",
+    18: "copula_avoidance: is, are, has restored",
+    19: "bold_decoration: reported",
+    20: "decorative headings: unslop copy pass and review",
+    21: "curly_quotes: reported",
+    22: "chatbot_residue: wrapper cut or reported",
+    23: "knowledge_disclaimer: cut, gaps labelled not guessed",
+    24: "repeated heading sentence: review",
+    25: "writing about the document: review",
+    26: "re-explaining known context: review, lead with decision",
 }
 
 _RULE_OF_THREE = re.compile(r"\b\w+(?: \w+)?, \w+(?: \w+)?, and \w+", re.I)
@@ -215,7 +295,7 @@ def voice_profile(sample):
                                      / len(sents), 1) if sents else 0),
         "uses_contractions": bool(re.search(r"\b\w+'(?:t|s|re|ve|ll|d)\b", low)),
         "uses_first_person": bool(re.search(r"\b(i|my|me)\b", low)),
-        "banned_dash_count": sample.count(BANNED_DASH_CHAR),
+        "banned_dash_count": sum(sample.count(c) for c in BANNED_DASH_CHARS),
         "allowed_pattern_groups": allowed,
         "sample_words": len(sample.split()),
     }
@@ -235,7 +315,7 @@ def humanize(text, master=None, voice_sample=None):
     found, fixed, skipped = [], [], []
     # Zero tolerance: U+2014 is rewritten before anything else, in
     # master lines too. Punctuation changes, no detail is removed.
-    dash_count = (text or "").count(BANNED_DASH_CHAR)
+    dash_count = sum((text or "").count(c) for c in BANNED_DASH_CHARS)
     if dash_count:
         found.append({"group": "banned_dash_u2014", "count": dash_count})
         fixed.append({"group": "banned_dash_u2014", "count": dash_count,
@@ -324,13 +404,16 @@ def humanize(text, master=None, voice_sample=None):
 
 
 def check_banned_dash(text):
-    """Count U+2014 occurrences. Passed only at zero."""
-    count = (text or "").count(BANNED_DASH_CHAR)
+    """Count U+2014 and U+2013 occurrences. Passed only at zero."""
+    counts = {f"U+{ord(c):04X}": (text or "").count(c)
+              for c in BANNED_DASH_CHARS}
+    count = sum(counts.values())
     return {
         "passed": count == 0,
         "count": count,
-        "rule": "U+2014 is banned in generated writing. Rewrite with a "
-                "period, comma, colon, or plain hyphen.",
+        "counts": counts,
+        "rule": "U+2014 and U+2013 are banned in generated writing. "
+                "Rewrite with a period, comma, colon, or plain hyphen.",
     }
 
 
@@ -343,8 +426,15 @@ def rewrite_banned_dash(text):
     colon. A tight dash between words becomes a plain hyphen. A lone
     dash used as a placeholder becomes a plain hyphen.
     """
+    text = text or ""
+    en_dash = chr(0x2013)
+    # Ranges read as words, tight joins become a plain hyphen, spaced
+    # use falls through to the same grammar as U+2014 below.
+    text = re.sub(r"(\d)\s*" + en_dash + r"\s*(\d)", r"\1 to \2", text)
+    text = re.sub(r"(?<=\w)" + en_dash + r"(?=\w)", "-", text)
+    text = text.replace(en_dash, BANNED_DASH_CHAR)
     out_lines = []
-    for line in (text or "").split("\n"):
+    for line in text.split("\n"):
         if BANNED_DASH_CHAR not in line:
             out_lines.append(line)
             continue
@@ -467,7 +557,7 @@ def mandatory_writing_pass(text, kind="prose", master=None,
     Order: banned-dash rewrite, humanizer pattern pass, unslop copy
     pass, banned-dash verification. ``kind`` is "ui" for interface and
     digest text, "prose" for packets, outreach, and follow-ups. The
-    result is passed only when U+2014 count is zero. Callers that send
+    result is passed only when both banned dash counts are zero. Callers that send
     or submit must refuse on a failed result.
     """
     surface = "ui" if kind in ("ui", "digest", "interface") else "prose"
@@ -486,7 +576,7 @@ def mandatory_writing_pass(text, kind="prose", master=None,
         "kind": kind,
         "rule": "Humanizer plus unslop run on every packet, outreach "
                 "draft, follow-up, digest, and submission text. "
-                "U+2014 count must be zero before anything is sent.",
+                "U+2014 and U+2013 counts must be zero before sending.",
     }
 
 

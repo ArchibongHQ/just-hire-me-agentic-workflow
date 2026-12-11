@@ -69,3 +69,17 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
 ```sh
 python3 -m unittest discover -s ui/tests -v
 ```
+
+## Board parity (v0.4.7)
+
+Tabs: Review, Pipeline, Providers, Referrals, Tracker, Settings.
+Pipeline and Tracker show movement tiles: applied today, in flight,
+dispatched, running, queued, oldest queued age, submittable now,
+wait reasons and caps ETA. The tracker keeps the human-detail
+columns (connections, cover letter, resume variant, upload and
+form, latest word and date, contact, SHADE, priority, flag) plus
+evidence and dispatch status. Each tracker row expands to its
+immutable submission evidence with a JSON download, and the
+evidence manifest downloads from the Tracker header. Settings holds
+the automatic-applications toggle and parameters and the voice
+sample for humanizer matching.

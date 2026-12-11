@@ -67,6 +67,32 @@ From a fresh clone, in the repository root:
 Check: print the Python version and each component's version or
 `--help` output. Report anything that failed to install, with the error.
 
+## Step 1b: Install the humanizer skill
+
+Humanizer plus unslop gate every writing path. Install the skill
+from https://github.com/blader/humanizer into your skills folder:
+
+- Run `python3 tools/install_humanizer.py`. The default target is
+  `~/workspace/custom-skills/humanizer/SKILL.md`. For another agent,
+  pass `--target <your skills folder>/humanizer` or set
+  `JAW_SKILLS_DIR`.
+- Verify presence: `python3 tools/install_humanizer.py --verify-only`
+  must report the skill present, or the install manifest
+  (`.installed.json` beside it) must say `installed` or
+  `already_present_offline`.
+- Offline fallback, labelled: if the download fails, the installer
+  writes `FALLBACK.md` naming the failure. That file is not the
+  skill. The bundled writing gate still runs on every path
+  (26-pattern coverage in `writing/jaw_writing/style.py`), so setup
+  continues, you tell the user the skill download is pending, and
+  you re-run the installer when online. Never present the fallback
+  as the skill.
+- The skill removes AI writing patterns and matches a user voice
+  sample. No detector outcome is promised, by the skill or by you.
+
+Check: show the manifest status and the verified skill path, or the
+labelled fallback and the retry plan.
+
 ## Step 2: Initialise the state store
 
 - Create the state database at a path the user can find and back up.
@@ -222,9 +248,12 @@ Ask exactly, one message, and wait for the answers:
 >    engineering, design, operations, product)? Which titles, at
 >    which levels?
 > 10. Which locations: your home country, regions you can work in,
->     places you would relocate to?"
+>     places you would relocate to?
+> 11. Optional: paste 2 to 3 paragraphs of your own writing. The
+>     humanizer matches your voice in packets, cover letters,
+>     answers and outreach. Skip it and plain writing rules apply."
 
-Save the answers verbatim (`update_profile`, answer bank). Read them
+Save the answers verbatim (`update_profile`, answer bank). Save a voice sample with `set_voice_sample` or Settings. Read them
 back. Anything unanswered stays empty and is listed as missing.
 Never fill a gap from the CV, a web search, or a guess without asking.
 
@@ -274,7 +303,7 @@ Ask exactly:
 > they move?"
 
 Create the schedules from AGENT-MANUAL.md in the user's timezone:
-five hunts, morning digest, tailoring batches, submission batches,
+five hunts, morning digest, tailoring dispatch, submission dispatch,
 automation cycles, heartbeats. If your platform cannot schedule, say
 so: everything runs when asked, and the freshness edge shrinks.
 
@@ -316,7 +345,7 @@ Check: the user opens the board and sees their profile in Settings.
 
 Report, in plain lines:
 
-- Components installed and versions.
+- Components installed and versions, including the humanizer skill status (installed and verified, or labelled offline fallback with the bundled gate running).
 - Conformance result: passes, fails, skips, and whether the real server
   or the stub was tested.
 - Profile, lists, benchmark, schedules, and mode as confirmed.

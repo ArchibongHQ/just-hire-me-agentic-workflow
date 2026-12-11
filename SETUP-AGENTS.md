@@ -8,7 +8,7 @@ and which parts run reduced when a capability is missing.
 
 1. **Email read**: scan job alerts, follow links, check confirmations.
 2. **Web browse and form fill**: open apply pages, fill forms, upload files.
-3. **Scheduling**: run hunts, batches, digests, and heartbeats on time.
+3. **Scheduling**: run hunts, per-application dispatch, digests, and heartbeats on time.
 4. **Model inference**: fit scoring, tailoring, cover letters, reviewer pass.
 5. **Tool calling**: drive the action contract in ACTION-API.md,
    directly or through the MCP spec.
