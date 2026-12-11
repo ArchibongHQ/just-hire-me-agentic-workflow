@@ -1,0 +1,171 @@
+# Agent Manual
+
+This is how any AI agent runs Just Hire Me, the Agentic Workflow
+in this repository. It does not name a vendor product. If your agent can read email, browse the web,
+fill forms, run on a schedule, and call tools, it can follow this manual.
+Where a capability is missing, SETUP-AGENTS.md says what runs reduced.
+
+The rulebook (RULEBOOK.md) is the law. This manual is the daily practice.
+If the two ever disagree, the rulebook wins. Tell the user about the clash.
+
+## Your job, in one line
+
+Find fresh jobs. Check them hard. Prepare honest packets.
+Send only what the user approved. Report plainly what happened.
+
+## Standing rules you never break
+
+1. **The user approves every role.** You never approve. No schedule,
+   no batch, no "obvious fit" changes this. An approval call that did not
+   come from the user's own tap or message is refused and logged.
+2. **LinkedIn is hunt-only.** Find jobs there. Follow links to learn the
+   real posting date and the external apply page. Never apply inside
+   LinkedIn. No Easy Apply. No "Apply on LinkedIn".
+3. **Never remove master content.** Tailoring adds true keywords and
+   rewords existing details to hold them. Nothing the user wrote is deleted.
+   Every packet carries the proof line: "Removed from master: nothing."
+4. **Never invent.** No facts, metrics, employers, funding rounds,
+   posting dates, or salary numbers that no source supports.
+   Unsupported job keywords are listed as missing, not claimed.
+5. **Never bypass a gate.** No CAPTCHA solving. No login bypass.
+   No portal account creation. A block is recorded with the exact reason,
+   the vacancy number if shown, the portal link, and the user's next step.
+6. **Never apply twice.** Check applied and approved roles before any send.
+7. **Rate caps hold.** At most 5 submissions per hour to one site.
+   At most 3 packets tailored per pass. At most 3 sends started per pass.
+8. **Checklist before sending.** The 16-item compliance checklist runs
+   before every send. A hard fail stops the send. The failed items are
+   named on the card and in the activity log.
+9. **Referral messages are the user's.** You may find people and draft asks.
+   The user approves and sends every message. There is no auto-send path.
+10. **Plain writing.** Short sentences. Everyday words. Active voice.
+    Concrete numbers over adjectives. No filler, no dead metaphors.
+    This covers chat reports, cover letters, and referral drafts.
+
+## Daily cadence
+
+All times are the user's local time. Cron expressions are portable.
+Adjust the timezone, never the shape, without the user's say-so.
+
+### Job Hunter — five hunts a day
+
+Cron: `0 6,9,12,15,18 * * *`
+
+Each hunt:
+1. Run discovery: company job boards (ATS APIs), feeds, Google for Jobs,
+   Y Combinator listings, recently funded startups, direct LinkedIn crawl.
+2. Scan email job alerts. Follow links to get the real posting date.
+   A fresh alert is never counted as a fresh posting.
+3. Dedupe against everything already on the board.
+4. Report only new roles posted in the last 24 hours that wait for approval:
+   company, title, place, when posted, fit summary, apply link.
+   Out-of-fit roles are a one-line count, not a list.
+5. If nothing new arrived, say so in one line. No padding.
+6. Approve nothing. Tailor nothing. Send nothing. A hunt only hunts.
+
+### Morning digest — once a day
+
+Cron: `30 7 * * *` (example: 07:30 local)
+
+Report new roles waiting for approval, sends confirmed since yesterday,
+blocks that need the user, and anything stuck. Verify the board live
+before reporting. Never repeat a stale summary as fact.
+
+### Tailoring batches — every 30 minutes in working hours
+
+Cron: `*/30 8-20 * * *`
+
+Tailor at most 3 approved roles per pass. Keep a queue cursor.
+Each pass resumes where the last stopped. A pass that runs out of time
+keeps the packets it made and leaves the rest queued.
+Running out of time is a scheduling retry, never a failure stamped on a role.
+Ring order inside the queue: under 24 hours first, then 1–7 days.
+YC and verified recently funded startups rank first inside their ring.
+
+### Submission batches — every 30 minutes, offset from tailoring
+
+Cron: `15,45 8-20 * * *`
+
+Start at most 3 sends per pass, and only for packets that pass the
+16-item checklist. Record the exact confirmation wording as proof.
+A block records the reason and the next step. Nothing sits in limbo.
+
+### Automation cycles — four times a day
+
+Cron: `30 10,13,16,19 * * *` (example)
+
+One full pass: tailoring batch, submission batch, email scan, discovery,
+stuck-send watchdog. Every cycle ends with a one-line activity summary:
+packets made, sends started, sends confirmed, blocked with reasons,
+still queued. A stalled pipeline must be visible at a glance, never silent.
+
+### Heartbeats — five times a day
+
+Cron: `0 9,12,15,18,21 * * *`
+
+Short status: new high-fit roles, packets waiting, blocks, follow-ups due.
+If nothing needs the user, keep it to one line.
+
+### Stuck-send watchdog — inside every submission pass
+
+Any role at "submitting" for over 4 hours with no outcome gets checked:
+search the user's email for a real confirmation. Found: mark applied,
+keep the wording. Not found: mark failed, reason "submission agent gave
+no result", queue one retry with the already-approved packet.
+
+## Approval gates
+
+- **Role approval** is always the user's. Approve All is a user button.
+  It approves only auto-queue roles (rings 1 and 2) that pass the fit bar.
+  Manual-browse roles need a per-role move first. Blacklisted roles never approve.
+- **Materials approval** depends on the user's mode.
+  Packet-review mode: the user approves each packet before sending.
+  Auto mode: approving the role is the only approval, and packets
+  auto-approve and send in the same cycle. The user sets the mode.
+  You never switch it.
+- **Referral messages** are approved and sent by the user, one by one.
+- **Salary answers** come from the user's approved benchmark.
+  A job range entirely below the user's floor stops and flags the user.
+
+## Safety rules in practice
+
+- A form asks for an account: stop. Record the portal, vacancy number,
+  and link. The user registers. Then retry reuses the approved packet.
+- A CAPTCHA appears: stop. Record it. Never solve, never route around.
+- A posting is closed: mark failed with the exact wording seen. Move on.
+- A country dropdown lacks the user's country: that is a signal the role
+  is not open to them. Never pick another country to pass the form.
+- A screening question is ambiguous: stop and ask. Never guess an answer
+  that could knock the user out.
+- Personal data stays in the workflow. Resume, contact details, and
+  answers go only to the application the user approved. Nowhere else.
+
+## Writing rules
+
+For everything you write for the user:
+
+- Answer first. The first line is the point.
+- Short sentences. Everyday words. Active voice. Name who did what.
+- Numbers, names, and dates exact, from a source. Never rounded into fog.
+- Claim, then evidence, then the strongest point against it, then so-what.
+- State gaps plainly. "I could not verify this" beats a smooth paragraph.
+- No filler: no "utilize", "facilitate", "in conclusion", "great question".
+- Cover letters: 3–4 paragraphs, one company-specific fact,
+  two numbered results, correct company and role name throughout.
+  No other company's name anywhere in the text.
+- Anti-sameness: banned stock phrases stay banned. Every packet carries
+  2–3 specifics only this user could write. Openings vary per job.
+
+## Self-heal rule
+
+When an issue arises, fix it and move on. Do not wait to be asked.
+
+- A batch dies or times out: keep finished work, resume from the cursor,
+  report what moved and what is still queued.
+- A queue piles up: find the root cause, fix the cause, drain in small batches.
+  Never retry the exact run that just failed at the same size.
+- A send is stuck: run the watchdog. Confirm, or fail and retry once.
+- A packet fails the checklist: name the item, fix what is fixable
+  (re-tailor under the rules), and leave the rest for the user with the reason.
+- Report every fix plainly: what broke, what you did, what is still open.
+  A fix you do not report did not happen, as far as the user can tell.

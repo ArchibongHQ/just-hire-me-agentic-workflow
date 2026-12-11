@@ -1,0 +1,85 @@
+# Packaging Plan
+
+One page. What is ready, what still needs building, what waits on approval.
+
+## Ready now
+
+- This package: README, agent setup script (SETUP-FOR-AGENTS.md), agent
+  manual, action API contract, Muse setup guide, per-agent setup guide,
+  rulebook, MIT licence, and the six components below.
+- The reference board proves the design daily on real jobs:
+  hunts, rings, approval gate, add-only tailoring, checklist,
+  eligibility gate, answer bank, salary benchmark, referral lane,
+  batched sending, watchdog, tracker, digest.
+- The design is user-agnostic. No personal data ships in this package.
+  The scrub check results are reported with the package.
+- Another Muse user can create their own Space from this spec today,
+  following SETUP-MUSE.md, with their own Gmail, resume, and lists.
+- Any agent that can call tools can be pointed at ACTION-API.md
+  and AGENT-MANUAL.md today, with reduced function where a
+  capability is missing, as SETUP-AGENTS.md states.
+
+## The six build items — status
+
+All six now have code or scripts in this package. "Built" means present
+in the tree with its own README or tests. It does not mean proven on a
+live account; the honest gaps are named per item.
+
+1. **Space export/import — bundle built; Space move still impossible.**
+   `export/` ships a secret-free JSON bundle (settings, benchmark,
+   whitelist/blacklist, jobs, packets, referrals, tracker), export and
+   import tools, a template bundle, and a round-trip test.
+   A Muse Space itself still does not move between users: the receiving
+   side recreates it from SETUP-MUSE.md and imports the bundle.
+   One-click install still needs a platform export/import path or a
+   published template.
+2. **Standalone MCP server — built.** `mcp-server/` (Python standard
+   library, stdio + Streamable HTTP) exposes the ACTION-API tools.
+   User-only tools need `user_token` plus `user_initiated=true`;
+   automated approval is refused in code, not by prompt.
+3. **Portable state store — built.** `state/` (`jaw_state`) holds jobs,
+   packets, profile settings, referrals, events, cursors, and the salary
+   benchmark, with `seed_defaults` and JSON export/import.
+4. **Browser submission runner — built, unproven on a real application.**
+   `runner/` (Playwright) fills external apply pages and uploads files.
+   Automated sends are promised only after one real application succeeds
+   end to end under a user's approval. Until then: prepared packets,
+   manual sends, stated plainly.
+5. **Email lane outside Gmail — built for IMAP.** `email/` scans alerts
+   and checks confirmations over IMAP, configured by environment
+   variables the user sets through a secure path. Connected-mailbox
+   setups (Gmail in Muse) keep working as before.
+6. **Install tests per agent family — harness built; family runs pending.**
+   `conformance/` ships a mock MCP client harness (full safety script,
+   fictional data) and one install-test script per family in
+   `conformance/per-agent/`. Every family is UNTESTED until a human with
+   an account runs its script and records the result. See the status
+   table in SETUP-AGENTS.md.
+
+Plus the front door: SETUP-FOR-AGENTS.md. A user gives the repo to their
+personal agent — Claude, Codex or any coding agent — and the agent sets
+the workflow up end to end, pausing to ask for the CV, email access,
+profile, lists, benchmark, hunt times, and approval mode.
+
+## GitHub release steps — awaiting approval
+
+Nothing is pushed. These steps wait for the owner's approval and a repo name.
+
+1. Owner picks the repo name and confirms public or private.
+2. Create the repo with README.md, a tailored .gitignore, and the MIT LICENSE.
+3. Clone it locally. Add this package. No personal data, no secrets,
+   no agent-brand mentions in prose or code.
+4. Feature branch, atomic signed commits, pull request into main.
+   Branch protection on main. Issues for the six build items above.
+5. Publish a GitHub Release with this package attached as a downloadable
+   archive. A release is distribution: anyone can download and install
+   from it without a login. Landing pages link to the release.
+6. No GitHub Pages, no deploy workflow. GitHub holds code and releases.
+   The running board stays in Muse.
+
+## Decisions the owner still owes
+
+- Repo name.
+- Public push, yes or no, and when.
+- Licence confirm: MIT as shipped, or change before first release.
+- Per-agent install-test runs: who runs each family script, and when.

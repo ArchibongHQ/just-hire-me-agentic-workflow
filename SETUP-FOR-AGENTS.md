@@ -1,0 +1,262 @@
+# Setup for Agents — read this first
+
+You are a personal AI agent. Your user gave you this repository and asked
+you to set up Just Hire Me (the Agentic Workflow in this
+repository) for them.
+
+Set it up end to end. Pause and ask for what you need.
+Never invent, guess, or assume any personal detail.
+Nothing hunts, tailors, or sends until your user confirms the setup.
+
+This file is the setup script. README.md says what the workflow is.
+RULEBOOK.md is the law. AGENT-MANUAL.md is the daily practice.
+ACTION-API.md is the tool contract. If any step here clashes with
+RULEBOOK.md, the rulebook wins. Tell your user about the clash.
+
+## Rules for the whole setup
+
+1. **Verify each step before moving on.** Run the check. Show the result.
+   A step you did not check is not done.
+2. **Report plainly.** Short sentences. What you did, what passed,
+   what is blocked, what you need next. No filler.
+3. **Never ask for a password, token, or secret in chat.**
+   Secrets go in through the secure path your platform provides:
+   a connect flow, a vault, an environment variable the user sets,
+   or a config file the user edits themselves. You may name the variable.
+   You never receive, print, store, or commit its value.
+4. **Never invent personal data.** Not a name, email, phone, salary floor,
+   keyword list, timezone, or hunt time. If the user has not said it,
+   you do not have it. Ask.
+5. **Approval stays with the user.** You never approve a role or a packet.
+   Not during setup, not to "test the flow", not ever. The conformance
+   harness tests the refusal with fictional data. That is the only test.
+6. **Reduced function is stated, never hidden.** If your platform lacks
+   email read, form fill, scheduling, tool calling, or persistent state,
+   say which part runs reduced and what that means, before you finish.
+
+## Step 0 — Read before you touch anything
+
+Read these files in full, in this order:
+
+1. `README.md`
+2. `RULEBOOK.md`
+3. `AGENT-MANUAL.md`
+4. `ACTION-API.md`
+5. `SETUP-AGENTS.md` — find your own family; note its test status.
+6. `conformance/per-agent/<your-family>.md` if it exists.
+
+Check: tell your user, in five lines or fewer, what the workflow does,
+what it never does, and which capabilities your platform has or lacks
+(email read, browse and form fill with upload, scheduling, inference,
+tool calling, persistent state). Wait for them to say continue.
+
+## Step 1 — Install dependencies
+
+From a fresh clone, in the repository root:
+
+- Python 3.11 or newer for `state/`, `mcp-server/`, `email/`,
+  `conformance/`, and `export/`. These use the standard library only,
+  unless a component README in this repo says otherwise. Read it first.
+- The browser runner in `runner/` needs its documented runtime
+  (Playwright and a browser build). Follow `runner/`'s own README.
+  If you cannot install a browser, say so now: packets will be prepared
+  and the user will send by hand until a runner exists.
+
+Check: print the Python version and each component's version or
+`--help` output. Report anything that failed to install, with the error.
+
+## Step 2 — Initialise the state store
+
+- Create the state database at a path the user can find and back up.
+  Default: `state/jaw.db` in the clone, or the path the state README names.
+- Seed the defaults (`seed_defaults`): whitelist seeded with
+  "Associate Product Manager", blacklist empty, packet-review mode,
+  salary benchmark defaults.
+- Confirm the database file is git-ignored. State holds personal data.
+  It is never committed.
+
+Check: the store opens, defaults are present, and a board read returns
+zero jobs. Show the counts.
+
+## Step 3 — Start the MCP server
+
+- Start `mcp-server/` over stdio for a local agent, or Streamable HTTP
+  for a hosted one. Environment: `JAW_DB_PATH` (the Step 2 database),
+  `JAW_USER_TOKEN` (set by the user through the secure path — see rule 3;
+  if it is unset, user-only tools must refuse everything), and
+  `JAW_HTTP_PORT` if HTTP is used.
+- Connect yourself as an MCP client and list the tools.
+
+Check: `tools/list` returns the ACTION-API tools. Name any missing tool.
+Do not work around a missing user-only guard in prompts. The guard lives
+in the server, or setup stops here.
+
+## Step 4 — Run the conformance harness
+
+```bash
+python3 conformance/run_conformance.py --http-port <port-if-http>
+```
+
+The harness uses fictional data only. It proves: initialize, tools/list,
+profile seeding, saving whitelisted / blacklisted / country-restricted
+roles, automated approval refused, user approval with token accepted,
+packet preparation, checklist presence, submission gate shut before
+packet approval, heartbeat and state counts.
+
+Check: every step prints PASS, exit code 0. Paste the summary line to
+your user. If the harness says it ran against the stub server, setup is
+not proven — say so plainly and stop until the real server runs.
+Any FAIL: fix the cause, re-run, report what broke and what changed.
+Do not proceed to personal data on a failing harness.
+
+## Step 5 — Pause. Ask for the master CV
+
+Ask exactly:
+
+> "Please share your master CV file (PDF, Word, or plain text), or paste
+> its full text. This is the original every tailored resume is built
+> from. Nothing is ever removed from it, so it must be complete and true."
+
+- Import it (`import_resume_file` / `update_profile`). Read back what was
+  extracted: name, email, phone, LinkedIn, location, and the full text.
+- Ask the user to confirm or correct every field. Fix extraction errors
+  with the user's words, never your guess.
+- If a field is missing, leave it empty and list it as missing.
+
+Check: "has master resume" is true, and the user has confirmed the text.
+
+## Step 6 — Pause. Ask how email access works
+
+Ask exactly:
+
+> "Job alerts and confirmations arrive by email. How should I read that
+> mailbox: a connected Gmail account, another connected mailbox, or IMAP
+> with an app password? Do not paste any password here — I will tell you
+> where to enter it securely."
+
+- Connected mailbox: have the user complete the platform connect flow.
+  Confirm job alerts actually land in that mailbox.
+- IMAP: give the user the environment variable names from `email/`'s
+  README (host, port, username, app-password variable). The user sets
+  them in the secure store or their own shell. You verify by running one
+  scan, never by seeing the password.
+- No email access: say plainly that the alert lane and confirmation
+  checks will not run. Discovery still runs. Record the choice.
+
+Check: one email scan runs and either saves roles or honestly reports
+none found. Rings come from real posting dates, never alert dates.
+
+## Step 7 — Pause. Ask for profile details
+
+Ask exactly, one message, and wait for the answers:
+
+> "Please confirm your profile details, exactly as they should appear on
+> applications:
+> 1. Full name
+> 2. Email address for applications
+> 3. Phone number, with country code
+> 4. LinkedIn profile URL
+> 5. Current city and country
+> 6. Relocation stance: remote only, open to relocation, or both?
+>    Any limits?
+> 7. Work authorisation: where are you authorised to work now?
+>    Where would you need sponsorship?
+> 8. Are you open to remote contractor or employer-of-record roles?"
+
+Save the answers verbatim (`update_profile`, answer bank). Read them
+back. Anything unanswered stays empty and is listed as missing.
+Never fill a gap from the CV, a web search, or a guess without asking.
+
+Check: the user confirms the read-back, field by field.
+
+## Step 8 — Pause. Ask for whitelist and blacklist
+
+Ask exactly:
+
+> "The whitelist ships with 'Associate Product Manager'. A whitelisted
+> title always reaches your review queue. The blacklist ships empty;
+> a blacklisted title is filtered out, and blacklist beats whitelist.
+> Which titles or terms do you always want to see, and which do you
+> never want to see?"
+
+Save both lists. Saving re-checks the whole board; report any moves.
+
+Check: read both lists back to the user. They confirm, or edit.
+
+## Step 9 — Pause. Confirm the salary benchmark
+
+Show the full benchmark table (defaults are in SETUP-MUSE.md, Step 7,
+with their evidence note). Then ask exactly:
+
+> "These are the default salary floors, targets, and stretch figures by
+> region and level. An employer may treat the low end as the number you
+> would accept, so every floor must be a number you would truly accept.
+> Which cells should change? Say 'all confirmed' only if every floor is
+> true for you."
+
+- Apply the user's edits cell by cell. Never round, convert, or "improve"
+  a floor the user set.
+- If the user does not confirm, salary questions stop and flag the user
+  at send time. Say so.
+
+Check: read back every changed cell and the confirmation, in the user's
+own words.
+
+## Step 10 — Pause. Ask for hunt times and timezone
+
+Ask exactly:
+
+> "Hunts run five times a day by default: 06:00, 09:00, 12:00, 15:00,
+> and 18:00, with a morning digest at 07:30 and heartbeats through the
+> day. What timezone are you in, and do those times suit you, or should
+> they move?"
+
+Create the schedules from AGENT-MANUAL.md in the user's timezone:
+five hunts, morning digest, tailoring batches, submission batches,
+automation cycles, heartbeats. If your platform cannot schedule, say
+so: everything runs when asked, and the freshness edge shrinks.
+
+Check: list every schedule with its next run in the user's timezone.
+
+## Step 11 — Pause. Ask for the approval mode
+
+Ask exactly:
+
+> "Two approval modes. Packet-review: you approve every role, then
+> approve each tailored packet before it sends. Auto: you approve every
+> role, and packets then send without a second approval. Role approval
+> is always yours in both modes; automation never approves a role.
+> Which mode do you want? Packet-review is the safe start."
+
+Save the choice. Never switch it yourself, later or ever.
+
+Check: read the mode back. The user confirms.
+
+## Step 12 — Final report. First hunt only on confirmation
+
+Report, in plain lines:
+
+- Components installed and versions.
+- Conformance result: passes, fails, skips, and whether the real server
+  or the stub was tested.
+- Profile, lists, benchmark, schedules, and mode as confirmed.
+- Anything missing, reduced, or unverified, named plainly.
+- Where state lives, and how the user exports it (`export/`).
+
+Then ask exactly:
+
+> "Setup is complete. Shall I run the first hunt now? It only finds and
+> reports fresh roles for your approval. It approves, tailors, and sends
+> nothing."
+
+Run the first hunt only after the user says yes. Report new roles posted
+in the last 24 hours that wait for approval: company, title, place, when
+posted, fit summary, apply link. If nothing new arrived, say so in one
+line.
+
+## If something breaks during setup
+
+Fix it and move on; do not wait to be asked. Report every fix: what
+broke, what you did, what is still open. Two exceptions stop setup cold:
+a missing or bypassable user-only approval guard, and any step that
+would need a secret in chat. Both go to the user at once, with options.

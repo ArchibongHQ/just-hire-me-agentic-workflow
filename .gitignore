@@ -1,0 +1,17 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local state and secrets — never commit
+.env
+.env.*
+*.local
+data/
+*.db
+*.sqlite
+
+# Sync metadata
+*.muse-github-snapshot-sync.json
+*.muse-github-snapshot-sync.json.tmp-*
