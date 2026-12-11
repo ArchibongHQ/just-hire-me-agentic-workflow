@@ -27,6 +27,22 @@ Only the user's own tap or message may invoke them.
 | `getworkflowstate` | Counts per stage and ring, plus the exact ring-ordered lists an agent needs: awaiting tailoring, packets ready, ready to submit, blocked, stuck, eligibility counts, referral status, checklist blocks. | none |
 | `listjobs` | The full board: every role with stage, packets, profile and master resume, recent events, scan history. The main read for chat-driven work. | none |
 
+## Extra read actions
+
+Read-only. None approves, sends, or mutates state, so none is
+user-only. They are served by `jaw_platform/mcp_extras.py` through
+the MCP server; if that package is missing they return
+`status: "unavailable"` plainly instead of inventing a result.
+
+| Action | Purpose | Inputs |
+|---|---|---|
+| `scorejobfit` | Explainable 0–100 fit score and band (strong/stretch/manual-review/skip) with per-factor breakdown and caps. Advisory only. | role id, or a job dict; optional profile |
+| `evaluateleadquality` | Deterministic lead-quality / ghost-risk screen; every deduction listed with its reason. | role id, or a job dict |
+| `extractleadintel` | Structured facts from one posting: pay, work mode, deadline, requirements, sponsorship wording. Missing facts stay null. | role id, or a job dict |
+| `getpendingapprovals` | Roles awaiting the user's approval and packets awaiting materials review, with counts. | optional limit |
+| `gettrackersummary` | Funnel counts by stage, ring, and source; response rate; fit summary. | none |
+| `atsfetch` | Parse one employer's public ATS board (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Personio, Breezy) from a supplied payload. No network call unless the server runs with `JAW_ATS_ALLOW_NETWORK=1`; otherwise returns `status: "unavailable"` with the endpoint it would use. Saves nothing. | provider, board token, optional payload |
+
 ## Discovery actions
 
 | Action | Purpose | Inputs |
@@ -74,17 +90,22 @@ Only the user's own tap or message may invoke them.
 
 ## MCP server spec
 
-For agents that speak MCP (Model Context Protocol), expose the same
-contract as MCP tools over Streamable HTTP. This is a spec to implement,
-not a shipped server. See PACKAGING-PLAN.md.
+For agents that speak MCP (Model Context Protocol), the shipped
+server in `mcp-server/` exposes this contract as MCP tools over
+stdio and Streamable HTTP: 35 tools — the 29 workflow actions above
+plus the 6 extra read actions. See PACKAGING-PLAN.md.
 
-- One tool per action above, same name, same purpose.
+- One tool per action above, same purpose. Tool names are the
+  snake_case form (`score_job_fit`); the action spellings
+  (`scorejobfit`) are also accepted.
 - Tool input schemas mirror the plain-terms inputs in the tables.
   IDs are integers. Decisions are enums. Text fields are strings.
 - User-only tools carry an annotation: `userOnly: true`.
   The server refuses calls without a user-action token.
   The token comes from the user's own UI action, never from the agent.
-- Read tools (`getworkflowstate`, `listjobs`) are safe to poll.
+- Read tools (`getworkflowstate`, `listjobs`, and the six extra
+  read tools) are safe to poll. The extras never approve, send, or
+  mutate state.
   Suggested poll: once per hunt, once per heartbeat. Not in a tight loop.
 - Long actions (`refreshdiscovery`, `refreshdigest`, `preparepacket`,
   `requestsubmission`) return a task id at once and finish in the background.

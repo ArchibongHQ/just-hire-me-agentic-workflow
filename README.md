@@ -6,7 +6,7 @@ and sends applications — only after you approve them. You hold the one
 gate that matters. The agent does the legwork.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.2.0](https://img.shields.io/badge/status-v0.2.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.3.0](https://img.shields.io/badge/status-v0.3.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -92,6 +92,43 @@ the first hunt until you confirm.
 - **Prioritises Y Combinator listings and verified recently funded
   startups** inside each ring, with the funding round, date, and
   source recorded. Unverified funding gets no badge.
+- **Screens every lead before it costs you time** (`scoring/`): a
+  deterministic quality gate (dead URL, age, thin content, red flags,
+  seniority mismatch, missing company), a ghost-job risk score with
+  its signals named, true-age freshness with date confidence,
+  channel and route-realism weighting, proof-fit against your master
+  evidence, pay-range parsing and an early pay screen, and an
+  explainable fit breakdown that ends in strong / stretch /
+  manual-review / skip. Ambiguous data stays reviewable; it is never
+  promoted to verified truth.
+- **Checks the writing, not just the facts** (`writing/`): a plain-
+  writing style checker, a humanizer pass that reports tells found
+  and fixed, per-application variation so letters do not converge,
+  a specificity gate with a swap test, a parse test on generated
+  files, first-15-seconds layout check, and LaTeX/Typst/HTML
+  rendering with a text fallback that never blocks on a missing
+  renderer. No detector or ATS-score promise, anywhere.
+- **Finds roles from official boards and feeds** (`discovery/`):
+  public ATS adapters (Greenhouse, Lever, Ashby, Workday,
+  SmartRecruiters, Workable, Recruitee, Personio, Breezy), RSS/Atom,
+  community threads, email alerts, regional boards and talent
+  platforms, an Easy Apply mirror hunt with a blocked list, source
+  health logging, and a per-source scheduler. Hunt-only sources stay
+  hunt-only.
+- **Guards the send and follows up** (`pipeline/`): form preflight
+  blocks, attempt audit trail, tiered submission with handoff
+  packets, email applications only with your approval, follow-up
+  drafts on day 7 and 14 (close day 21), funnel metrics with a
+  weekly review, interview packs, and a fuller tracker. Guarded
+  auto-apply exists only as your explicit opt-in with a consent
+  timestamp, minimum fit, and daily limit; approve-each is the
+  default and automation never approves silently.
+- **Runs on your terms** (`jaw_platform/`): six extra read-only MCP
+  tools, LLM provider adapters with no bundled keys and no hardcoded
+  model IDs, a hard cost cap (default zero paid calls), digests
+  configurable 1–5 a day, dashboard data, dark mode snippets, an
+  eval harness, campaign presets, and playbooks for your LinkedIn
+  profile and credential/visa evidence (`docs/playbooks/`).
 
 ## The board
 
@@ -177,7 +214,13 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 29 actions as MCP tools (stdio + Streamable HTTP). User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 35 MCP tools (stdio + Streamable HTTP) — 29 workflow actions plus 6 read-only extras. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
+| `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
+| `discovery/` | ATS/feed/community/alert adapters, source registry, health, scheduler. | Your agent |
+| `pipeline/` | Consent model, preflight, audit, follow-up drafts, funnel metrics, tracker. | Your agent |
+| `jaw_platform/` | Extra MCP tools, LLM adapters, cost cap, digest, dashboard data, evals, launcher. | Your agent |
+| `docs/playbooks/` | LinkedIn profile rebuild and credential/visa evidence playbooks. You do the profile actions. | You |
 | `state/` | Portable state store: jobs, packets, profile, referrals, events, cursors, benchmark. One SQLite file. | Everything |
 | `ui/` | The board: Review, Pipeline, Referrals, Tracker, Settings. Standard library only. | You |
 | `runner/` | Browser submission runner (Playwright/Chromium): form fill and upload on external apply pages only. | Your agent |
@@ -309,8 +352,11 @@ do not adjust.
 
 ### Cover letters
 
-- Three to four short paragraphs. Long enough to prove fit, short
-  enough to be read. One page, always.
+- Three to four short **body** paragraphs. The greeting, sign-off,
+  and signature lines are not body paragraphs and do not count —
+  one rule in the rulebook, the checklist, and the writing checks.
+  A short mode (200–250 words) exists only if you opt in. One page,
+  always.
 - Specific to the company and role: the opening names their problem
   or product, not your life story. Openings and structure vary per
   letter, and an opening-copy check stops two letters starting the
@@ -394,6 +440,11 @@ python3 -m unittest discover -s mcp-server/tests -v   # MCP server
 python3 -m unittest discover -s ui/tests -v           # local UI
 python3 -m unittest discover -s email/tests -v        # email lane
 python3 -m unittest discover -s runner/tests -v       # browser runner (needs Playwright)
+python3 -m unittest discover -s scoring/tests -v      # quality gate, ghost risk, fit
+python3 -m unittest discover -s writing/tests -v      # style, packet, rendering
+python3 -m unittest discover -s discovery/tests -v    # source adapters (offline fixtures)
+python3 -m unittest discover -s pipeline/tests -v     # consent, preflight, follow-up
+python3 -m unittest discover -s jaw_platform/tests -v # extra tools, digest, evals
 python3 export/test_roundtrip.py                      # export/import
 python3 conformance/run_conformance.py --http-port 8765
 ```
@@ -459,6 +510,10 @@ requests against `main`.
 - `RULEBOOK.md` — every standing rule, generic, no personal data.
 - `PACKAGING-PLAN.md` — what is ready now, what still needs building.
 - `state/`, `mcp-server/`, `ui/`, `runner/`, `email/` — the portable components.
+- `scoring/`, `writing/`, `discovery/`, `pipeline/`, `jaw_platform/` — the
+  feature packages: screening, writing checks, sources, guarded
+  submission and follow-up, platform extras.
+- `docs/playbooks/` — LinkedIn profile and credential/visa evidence playbooks.
 - `conformance/` — install-test harness and per-agent scripts.
 - `export/` — bundle export/import and template.
 - `docs/screenshots/` — board screenshots on fictional demo data.

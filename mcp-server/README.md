@@ -53,6 +53,8 @@ JAW_DB_PATH=/path/to/jaw.db JAW_USER_TOKEN='choose-a-long-secret' \
 | `JAW_RUNNER` | Set to `off` to disable the submission runner. Sends then record `runner_not_installed` plainly and roles stay ready. |
 | `JAW_RUNNER_PATH` | Folder containing a custom `jaw_runner.py` with `submit(job, packet)`. |
 | `JAW_PACKET_DIR` | Where resume/cover text files are written for the runner. Default: `packet-files/` beside `server.py`. |
+| `JAW_PLATFORM_PATH` | Folder containing the `jaw_platform` package, if not the package root beside `mcp-server/`. |
+| `JAW_ATS_ALLOW_NETWORK` | Set to `1` to let `ats_fetch` fetch a public ATS board over the network. Default off: it parses a supplied payload or returns `status: "unavailable"`. |
 
 ## User-only tools and the token
 
@@ -118,8 +120,9 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-One tool per action in `../ACTION-API.md`. Names are snake_case; the
-server also accepts the action spellings (`approveallroles`, etc.).
+35 tools: one per action in `../ACTION-API.md` (29 workflow actions
+plus 6 read-only extras). Names are snake_case; the server also
+accepts the action spellings (`approveallroles`, etc.).
 
 | Tool | Action | Notes |
 |---|---|---|
@@ -152,6 +155,16 @@ server also accepts the action spellings (`approveallroles`, etc.).
 | `override_fit` | `overridefit` | **User-only**; moves to approval, does not approve |
 | `promote_from_manual_browse` | `promotefrommanualbrowse` | **User-only**; does not approve |
 | `update_packet` | `updatepacket` | **User-only**; edits return packet to ready |
+| `score_job_fit` | `scorejobfit` | Read-only explainable fit score + band; never approves |
+| `evaluate_lead_quality` | `evaluateleadquality` | Read-only lead-quality / ghost-risk screen, deductions listed |
+| `extract_lead_intel` | `extractleadintel` | Read-only structured facts from a posting; missing stays null |
+| `get_pending_approvals` | `getpendingapprovals` | Read-only roles/packets awaiting the user |
+| `get_tracker_summary` | `gettrackersummary` | Read-only funnel counts and response rate |
+| `ats_fetch` | `atsfetch` | Read-only public ATS board parse; no network unless `JAW_ATS_ALLOW_NETWORK=1`, else honest `unavailable` |
+
+The six extra tools delegate to `../jaw_platform/mcp_extras.py`. If
+that package is missing they return `status: "unavailable"` plainly;
+the other 29 tools keep working.
 
 ## How the rules show up in code
 
