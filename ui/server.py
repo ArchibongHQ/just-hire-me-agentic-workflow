@@ -19,7 +19,7 @@ Safety model, same as the MCP layer:
   awaiting approval, never blacklisted). Manual browse is never
   bulk-approved; each such role moves one at a time.
 - The Providers page is read-only and spends nothing: capability
-  probe, Top-10 Strong Fits and Best-Paying tables from stored jobs,
+  probe, Top 10 strong fits and best paying tables from stored jobs,
   the corpus salary benchmark card, exec cards, and outreach drafts.
   Provider fetches happen through the MCP provider tools, where a
   paid/quota-exhausted/unconnected tier pivots to the next
@@ -49,11 +49,11 @@ except Exception:  # providers package missing: page says so plainly
     provider_service = None
 
 RING_LABELS = {
-    "ring1": "Ring 1 — posted in the last 24 hours",
-    "ring2": "Ring 2 — posted 1 to 7 days ago",
-    "ring3": "Manual browse — posted 8 to 30 days ago",
-    "unknown": "Manual browse — posting date unknown",
-    "stale": "Stale — over 30 days old",
+    "ring1": "Ring 1: posted in the last 24 hours",
+    "ring2": "Ring 2: posted 1 to 7 days ago",
+    "ring3": "Manual browse: posted 8 to 30 days ago",
+    "unknown": "Manual browse: posting date unknown",
+    "stale": "Stale: over 30 days old",
 }
 ELIGIBILITY_LABELS = {
     "home_country": "Home country",
@@ -124,11 +124,26 @@ table.stack thead{display:none}
 table.stack tr{border-bottom:2px solid var(--line);padding:6px 0}
 table.stack td{border-bottom:0;padding:3px 8px}
 table.stack td::before{content:attr(data-label);display:block;color:var(--muted);
-font-size:11px;text-transform:uppercase;letter-spacing:.04em}}
+font-size:12px}}
 """
 
 
+def _writing_pass(text, kind="prose", master=None):
+    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:  # package root not on sys.path yet
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master)
+
+
 def esc(value):
+
     return html.escape("" if value is None else str(value), quote=True)
 
 
@@ -205,10 +220,10 @@ class App:
         return ("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
                 "<meta name=\"viewport\" content=\"width=device-width, "
                 "initial-scale=1\">"
-                f"<title>{esc(title)} — Just Hire Me</title>"
+                f"<title>{esc(title)}: Just Hire Me</title>"
                 f"<style>{CSS}</style></head><body>"
                 f"<header><h1>Just Hire Me</h1>"
-                f"<span class=\"sub\">Agentic Workflow — your board</span>"
+                f"<span class=\"sub\">Review and approve applications</span>"
                 f"{auth}<nav>{nav}</nav></header>"
                 f"<main>{notice}{body}</main></body></html>")
 
@@ -269,7 +284,7 @@ class App:
         jobs = [j for j in self.store.list_jobs()
                 if stage(j) in ("awaiting_approval", "manual_browse")]
         queue = [j for j in jobs if stage(j) == "awaiting_approval"]
-        body = ["<h2>Review — roles waiting for your decision</h2>"]
+        body = ['<h2>Review</h2><p class="meta">Roles waiting for your decision</p>']
         if queue:
             body.append(
                 '<div class="card"><h3>Approve all</h3>'
@@ -322,7 +337,7 @@ class App:
                 buckets["awaiting_tailoring"].append(job)
         labels = {"awaiting_tailoring": "Awaiting tailoring",
                   "ready": "Ready", "checklist_blocked": "Checklist blocked",
-                  "needs_handoff": "Needs your hand", "applied": "Applied"}
+                  "needs_handoff": "Blocked", "applied": "Applied"}
         counts = "".join(
             f'<div class="count"><b>{len(buckets[k])}</b>{labels[k]}</div>'
             for k in labels)
@@ -348,7 +363,7 @@ class App:
             parts.append(
                 f'<div class="meta">Salary answer: '
                 f'{esc(job["salary_answer"])} '
-                f'{esc(job.get("salary_answer_currency"))} — '
+                f'{esc(job.get("salary_answer_currency"))}, '
                 f'{esc(job.get("salary_answer_source"))}</div>')
         for packet in packets:
             parts.append(self.packet_card(handler, packet))
@@ -359,7 +374,7 @@ class App:
         removed = packet.get("diff_removed") or []
         proof = ("Removed from master: nothing" if not removed
                  else f"Removed from master: {', '.join(map(str, removed))} "
-                      f"— this breaks the add-only rule")
+                      f", this breaks the add-only rule")
         evidence = packet.get("requirement_evidence_map") or {}
         rows = ""
         if isinstance(evidence, dict):
@@ -386,7 +401,7 @@ class App:
                                    f"/packets/{packet['id']}/reject",
                                    "Reject packet", "ghost"))
         return (
-            f'<details><summary>Packet #{packet["id"]} — '
+            f'<details><summary>Packet #{packet["id"]}, '
             f'{esc(packet.get("status"))}, ATS {esc(packet.get("ats_score"))}'
             f'</summary>'
             f'<div class="meta">{esc(proof)}</div>'
@@ -454,7 +469,7 @@ class App:
         rows = []
         for row in result["rows"]:
             link = (f'<a href="{esc(row["link"])}" rel="noopener">'
-                    f'Apply page</a>' if row.get("link") else "—")
+                    f'Apply page</a>' if row.get("link") else "-")
             rows.append([
                 esc(row.get("company")), esc(row.get("role")),
                 esc(row.get("location")), esc(row.get("salary")),
@@ -485,7 +500,7 @@ class App:
         if bench:
             def money(value):
                 return (f'{esc(result.get("currency"))} {value:,.0f}'
-                        if isinstance(value, (int, float)) else "—")
+                        if isinstance(value, (int, float)) else "-")
             rows = [["Median", money(bench.get("median"))],
                     ["p25", money(bench.get("p25"))],
                     ["p75", money(bench.get("p75"))],
@@ -497,7 +512,7 @@ class App:
             comparison = result.get("comparison") or {}
             if comparison.get("verdict"):
                 rows.append(["Vs floor-target-stretch",
-                             f'{esc(comparison["verdict"])} — '
+                             f'{esc(comparison["verdict"])}, '
                              f'{esc(comparison.get("detail"))}'])
             body = self._stack_table(["Market benchmark", "Value"], rows)
             note = esc(result.get("label"))
@@ -552,7 +567,7 @@ class App:
         blocked = bool(card.get("do_not_contact")) or \
             card.get("outreach_allowed") is False
         if blocked:
-            chips.append('<span class="chip bad">Do-not-contact — '
+            chips.append('<span class="chip bad">Do-not-contact, '
                          'outreach hard-blocked</span>')
         else:
             chips.append('<span class="chip good">Do-not-contact: '
@@ -658,17 +673,17 @@ class App:
         body.append('<div class="card"><h3>Capability table</h3>'
                     + self._stack_table(
                         ["Provider", "Status", "Capabilities",
-                         "Free allowance", "Unlocks", "Connect"], rows)
+                         "Free allowance", "What it adds", "Connect"], rows)
                     + "</div>")
         top = provider_service.job_table(
             "top10", context, {"fetch": False})
         best = provider_service.job_table(
             "best", context, {"fetch": False})
-        body.append(self._job_table_html("Top-10 Strong Fits", top))
+        body.append(self._job_table_html("Top 10 strong fits", top))
         body.append(self._job_table_html("Best-Paying", best))
         body.append("<h2>Salary benchmark</h2>")
         body.append(self.salary_card_html(context))
-        body.append("<h2>Exec cards</h2>")
+        body.append("<h2>Hiring managers</h2>")
         cards = self.exec_cards(context)
         if not cards:
             body.append('<div class="card">No exec cards yet. The '
@@ -690,11 +705,11 @@ class App:
         context = self.provider_context()
         cards = self.exec_cards(context)
         if cards:
-            body.append("<h2>Exec cards</h2>")
+            body.append("<h2>Hiring managers</h2>")
             body += [self.exec_card_html(c) for c in cards]
         body.append(self.outreach_drafts_html(context))
         if not rows:
-            body.append('<div class="card">No referrals yet.</div>')
+            body.append('<div class="card">No referrals yet</div>')
         for ref in rows:
             meta = " · ".join(str(x) for x in (
                 ref.get("company"), ref.get("role"), ref.get("status"),
@@ -805,7 +820,7 @@ Review. Blacklist wins over whitelist. Saving re-checks the board;
 roles you skipped stay skipped.</div>
 <form method="post" action="/settings/lists">
 <input type="hidden" name="csrf" value="{csrf}">
-<label>Whitelist (seeded with one example title — replace with
+<label>Whitelist (seeded with one example title, replace with
 your role family)</label>
 <textarea name="whitelist" rows="4">{esc(chr(10).join(store.get_whitelist()))}</textarea>
 <label>Blacklist</label>
@@ -820,7 +835,7 @@ your role family)</label>
 <option value="packet_review" {"selected" if mode != "auto" else ""}>
 I approve each packet</option>
 <option value="auto" {"selected" if mode == "auto" else ""}>
-Auto — packets approve themselves after I approve the role</option>
+Auto, packets approve themselves after I approve the role</option>
 </select>
 <label>Hunt times (comma separated, 24h)</label>
 <input name="hunt_times" value="{esc(store.get_setting('hunt_times', '06:00, 09:00, 12:00, 15:00, 18:00'))}">
@@ -938,6 +953,17 @@ you would accept.</div>
             if not packet:
                 raise ValueError("Packet not found.")
             if parts[2] == "approve":
+                gate = _writing_pass(
+                    str(packet.get("tailored_resume") or "") + "\n"
+                    + str(packet.get("cover_letter") or ""),
+                    kind="prose")
+                if not gate["passed"] or chr(0x2014) in (
+                        str(packet.get("tailored_resume") or "")
+                        + str(packet.get("cover_letter") or "")):
+                    raise ValueError(
+                        "Writing gate failed: U+2014 present in the "
+                        "packet. Rewrite it with a period, comma, "
+                        "colon, or plain hyphen before approving.")
                 self.store.set_packet_status(packet["id"], "approved",
                                              decided_by="user")
                 self.store.update_job(packet["job_id"],
@@ -952,7 +978,9 @@ you would accept.</div>
                 "person_name": form.get("person_name", [""])[0],
                 "company": form.get("company", [""])[0],
                 "role": form.get("role", [""])[0],
-                "draft_message": form.get("draft_message", [""])[0],
+                "draft_message": _writing_pass(
+                    form.get("draft_message", [""])[0],
+                    kind="prose")["text"],
                 "status": "draft"})
             return "/referrals?ok=Referral+added."
         if len(parts) == 3 and parts[0] == "referrals" \
@@ -1002,7 +1030,8 @@ you would accept.</div>
                 if "=" in line:
                     key, value = line.split("=", 1)
                     if key.strip():
-                        bank[key.strip()] = value.strip()
+                        bank[key.strip()] = _writing_pass(
+                            value.strip())["text"]
             profile = self.store.get_setting("profile", {}) or {}
             profile["answer_bank"] = bank
             self.store.set_setting("profile", profile)

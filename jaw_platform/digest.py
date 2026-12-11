@@ -11,6 +11,20 @@ from string import Template
 
 from .mcp_extras import get_pending_approvals, get_tracker_summary, stage_of
 
+def _writing_pass(text, kind="prose", master=None):
+    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:  # package root not on sys.path yet
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master)
+
+
 DEFAULT_TEMPLATE = Template(
     "$headline\n\n"
     "Awaiting your approval: $pending_roles role(s); "
@@ -98,8 +112,12 @@ def build_digest(jobs, packets=None, config=None, since=None, now=None,
     template = Template(config.template) if config.template \
         else DEFAULT_TEMPLATE
     text = template.safe_substitute(values)
-    return {"subject": f"{headline}: {values['pending_roles']} awaiting "
-                       "approval",
+    # Mandatory writing pass on every digest, custom templates included.
+    text = _writing_pass(text, kind="digest")["text"]
+    subject = _writing_pass(
+        f"{headline}: {values['pending_roles']} awaiting approval",
+        kind="ui")["text"]
+    return {"subject": subject,
             "text": text, "values": values,
             "schedule": config.schedule(),
             "per_day": int(config.per_day)}

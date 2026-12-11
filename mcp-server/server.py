@@ -612,7 +612,7 @@ RESTRICTED_PATTERNS = [
     r"\bnot\s+open\s+to\s+(international|overseas|non[- ])\b",
 ]
 WORLDWIDE_PATTERNS = [
-    r"\bworldwide\b", r"\bremote\s*[-–—]?\s*global\b", r"\bglobally\s+remote\b",
+    r"\bworldwide\b", r"\bremote\s*[-\u2013\u2014]?\s*global\b", r"\bglobally\s+remote\b",
     r"\banywhere\s+in\s+the\s+world\b", r"\bwork\s+from\s+anywhere\b",
 ]
 # Broad region words. The user's own home country is matched first,
@@ -659,6 +659,18 @@ def match_keyword_list(job: dict, keywords) -> str:
 def banned_phrases_in(text: str):
     low = (text or "").lower()
     return sorted({p for p in BANNED_PHRASES if p in low})
+
+
+def _writing_pass(text, kind="prose", master=None):
+    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:  # package root not on sys.path yet
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master)
 
 
 # --------------------------------------------------------------------------
@@ -912,10 +924,16 @@ def run_checklist(ctx, job: dict, packet: dict):
 
     long_sentences = [s for s in re.split(r"[.!?]+", cover)
                       if len(s.split()) > 35]
-    add(4, bool(cover) and not banned and not long_sentences,
+    banned_dash_count = (resume + "\n" + cover).count(chr(0x2014))
+    add(4, bool(cover) and not banned and not long_sentences
+        and banned_dash_count == 0,
+        (f"U+2014 count {banned_dash_count}: banned, rewrite with a "
+         "period, comma, colon, or plain hyphen")
+        if banned_dash_count else
         ("banned phrases: " + ", ".join(banned)) if banned else
         ("over-long sentences in cover letter" if long_sentences
-         else "plain words, short sentences"))
+         else "plain words, short sentences, humanizer plus unslop "
+              "ran, U+2014 count zero"))
 
     # One rule everywhere: 3-4 BODY paragraphs. A greeting line, a
     # sign-off line, and a signature name line are not body paragraphs
@@ -1479,6 +1497,20 @@ def tool_refresh_digest(ctx, args):
 
 def store_packet(ctx, job, packet_fields):
     packet = dict(packet_fields)
+    # Mandatory writing pass on every packet, whoever drafted it:
+    # humanizer plus unslop, U+2014 count zero before it is stored.
+    master = ctx.master_resume()
+    for field in ("tailored_resume", "resume", "resume_text",
+                  "cover_letter", "cover", "reviewer_notes"):
+        if packet.get(field):
+            packet[field] = _writing_pass(
+                str(packet[field]), kind="prose", master=master)["text"]
+    packet["writing_gate"] = {
+        "humanizer_plus_unslop": "ran",
+        "banned_dash_u2014_count": (
+            packet_resume(packet) + packet_cover(packet)).count(
+                chr(0x2014)),
+    }
     packet["job_id"] = job.get("id")
     packet.setdefault("created_at", iso_now())
     packet["updated_at"] = iso_now()
@@ -1593,9 +1625,9 @@ def load_runner():
 
     Kinds:
     - "submit_module": ../runner/submit.py submit_application(job,
-      packet_files, profile, checklist, ...) — the shipped runner.
+      packet_files, profile, checklist, ...), the shipped runner.
     - "simple": jaw_runner.submit(job, packet) or runner.submit(job,
-      packet) — a minimal custom hook (JAW_RUNNER_PATH can point at a
+      packet), a minimal custom hook (JAW_RUNNER_PATH can point at a
       folder containing jaw_runner.py).
     JAW_RUNNER=off disables the runner entirely (recorded plainly as
     runner_not_installed). Import failure also means not installed.
@@ -1778,6 +1810,7 @@ def tool_submit_all_ready(ctx, args):
                f"{sum(1 for r in results if r['outcome'] == 'submitted')}, "
                f"blocked {sum(1 for r in results if 'blocked' in r['outcome'])}, "
                f"still queued {max(0, len(ready) - len(results))}")
+    summary = _writing_pass(summary, kind="ui")["text"]
     ctx.log("submit_batch", summary)
     return {"results": results, "watchdog": watchdog, "summary": summary}
 
@@ -1872,7 +1905,7 @@ def tool_send_heartbeat(ctx, args):
         f"Blocked: {len(state['blocked'])}; stuck: {len(state['stuck'])}",
         f"Counts by status: {state['counts_by_status']}",
     ]
-    digest = "\n".join(lines)
+    digest = _writing_pass("\n".join(lines), kind="digest")["text"]
     ctx.log("heartbeat", digest.replace("\n", " | "))
     return {"digest": digest, "sent_externally": False,
             "note": "Digest built and logged. This server sends no "
@@ -1911,6 +1944,7 @@ def tool_drive_workflow(ctx, args):
     summary = (f"tailored {len([t for t in tailored if 'packet_id' in t])}, "
                f"packets made {len([t for t in tailored if 'packet_id' in t])}, "
                f"{sends['summary']}, tailoring still queued {still_queued}")
+    summary = _writing_pass(summary, kind="ui")["text"]
     ctx.log("drive_workflow", summary)
     return {"tailored": tailored, "sends": sends["results"],
             "watchdog": watchdog, "summary": summary}
@@ -1923,6 +1957,7 @@ def tool_run_automation_cycle(ctx, args):
     summary = (f"automation cycle: {drive['summary']}; discovery and "
                "email scan are agent-driven (instructions returned, "
                "nothing invented)")
+    summary = _writing_pass(summary, kind="ui")["text"]
     ctx.log("automation_cycle", summary)
     return {"summary": summary, "drive_workflow": drive,
             "discovery": discovery, "digest_scan": digest}
@@ -2093,7 +2128,11 @@ def tool_update_tracker_row(ctx, args):
         elif key in ("knockout_questions", "knockout_answers"):
             save_answer = getattr(ctx.db.store,
                                   "save_screening_answer", None)
-            answers = fields.get("knockout_answers") or {}
+            answers = {str(k): _writing_pass(str(v))["text"]
+                       for k, v in (fields.get("knockout_answers")
+                                    or {}).items()}
+            value = answers if key == "knockout_answers" else value
+            applied[key] = value
             if callable(save_answer):
                 for question in as_list(fields.get("knockout_questions")):
                     save_answer({"job_id": job.get("id"),
@@ -2454,9 +2493,13 @@ def tool_update_packet(ctx, args):
         raise ToolError(f"packet {args.get('packet_id')} not found")
     was_approved = packet_status(packet) == "approved"
     if args.get("tailored_resume"):
-        packet["tailored_resume"] = str(args["tailored_resume"])
+        packet["tailored_resume"] = _writing_pass(
+            str(args["tailored_resume"]), kind="prose",
+            master=ctx.master_resume())["text"]
     if args.get("cover_letter"):
-        packet["cover_letter"] = str(args["cover_letter"])
+        packet["cover_letter"] = _writing_pass(
+            str(args["cover_letter"]), kind="prose",
+            master=ctx.master_resume())["text"]
     master = ctx.master_resume()
     removed = diff_removed(master, packet_resume(packet)) if master else []
     packet["diff_proof"] = {"additions": [], "rewordings": [],
@@ -2647,7 +2690,7 @@ TOOLS = [
                              "enum": ["jobs", "salary", "people",
                                       "posts"]}}),
      tool_provider_capabilities),
-    ("top10_strong_fits", "Top-10 Strong Fits table (company, role, "
+    ("top10_strong_fits", "Top 10 strong fits table (company, role, "
      "location, salary, date, link, why it fits) from stored jobs, "
      "merged with provider rows when the board cannot fill it: "
      "keyless free feeds, Hirebase direct free tier, then Firecrawl "

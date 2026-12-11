@@ -25,6 +25,20 @@ from .consent import verify_token
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _ALLOWED_ATTACHMENT_SUFFIXES = {".pdf", ".docx", ".doc", ".txt", ".md"}
 
+def _writing_pass(text, kind="prose", master=None):
+    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:  # package root not on sys.path yet
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master)
+
+
 
 class EmailSendRefused(RuntimeError):
     pass
@@ -97,10 +111,11 @@ def build_email_draft(job: dict, profile: dict, packet_files=None,
             lines.append(str(profile["phone"]))
         body = "\n".join(lines)
 
+    subject = f"Application for {title}" + (f": {name}" if name else "")
     return EmailDraft(
         to=str(to),
-        subject=f"Application for {title}" + (f" - {name}" if name else ""),
-        body=body, sender_name=name,
+        subject=_writing_pass(subject, kind="ui")["text"],
+        body=_writing_pass(body, kind="prose")["text"], sender_name=name,
         sender_email=str(profile.get("email") or ""),
         attachments=attachments, job_id=job.get("id", job.get("job_id")),
     )
@@ -139,6 +154,12 @@ def send_email_draft(draft: EmailDraft, config: SmtpConfig, *,
         raise EmailSendRefused("user token missing or invalid")
     if not _EMAIL_RE.match(draft.to or ""):
         raise EmailSendRefused(f"invalid recipient: {draft.to!r}")
+    # Submission gate: humanizer plus unslop evidence, U+2014 zero.
+    gate = _writing_pass(draft.subject + "\n" + draft.body, kind="prose")
+    if not gate["passed"] or chr(0x2014) in draft.subject + draft.body:
+        raise EmailSendRefused(
+            "writing gate failed: U+2014 present in subject or body; "
+            "rewrite with a period, comma, colon, or plain hyphen")
     for path in draft.attachments:
         if not Path(path).is_file():
             raise EmailSendRefused(f"attachment not found: {path!r}")

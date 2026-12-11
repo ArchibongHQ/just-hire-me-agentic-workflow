@@ -94,7 +94,22 @@ LOGIN_PATTERNS = [
 # Small helpers
 # --------------------------------------------------------------------------
 
+def _writing_pass(text, kind="prose", master=None):
+    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:  # package root not on sys.path yet
+        import sys
+        from pathlib import Path
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master)
+
+
 def _now(now=None):
+
     if now is None:
         return datetime.now(timezone.utc)
     if isinstance(now, str):
@@ -200,7 +215,7 @@ class SubmittedLog:
 
 
 # --------------------------------------------------------------------------
-# Optional state store (../state, package jaw_state) — used when available
+# Optional state store (../state, package jaw_state): used when available
 # --------------------------------------------------------------------------
 
 def _discover_store(job):
@@ -528,6 +543,26 @@ def submit_application(job, packet_files, profile, checklist=None, *,
         return _outcome("refused_checklist", job, url,
                         blocked_reason=reason,
                         failed_checklist_items=failed_items)
+
+    # 2b. Writing gate: humanizer plus unslop evidence, U+2014 zero
+    # in profile text, answers, and readable packet text files.
+    gate_texts = [str(v) for v in profile.values()
+                  if isinstance(v, str)]
+    gate_texts += list(answer_bank.values())
+    for _key in ("cv", "resume", "cover_letter"):
+        _path = packet_files.get(_key)
+        if _path and Path(_path).suffix.lower() in (".txt", ".md", ".text") \
+                and Path(_path).exists():
+            gate_texts.append(Path(_path).read_text(
+                encoding="utf-8", errors="ignore"))
+    gate = _writing_pass("\n".join(gate_texts), kind="prose")
+    if not gate["passed"] or chr(0x2014) in "\n".join(gate_texts):
+        return _outcome(
+            "refused_writing_gate", job, url,
+            blocked_reason="Writing gate failed: U+2014 present in "
+                           "packet or profile text. Rewrite with a "
+                           "period, comma, colon, or plain hyphen, "
+                           "then run the checklist again.")
 
     # 3. Duplicate guard: state store when available, submitted log always.
     if store is None:

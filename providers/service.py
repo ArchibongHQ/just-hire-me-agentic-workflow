@@ -4,7 +4,7 @@ One place implements the provider-backed read tools so the MCP server
 and the local UI cannot drift apart:
 
 - ``provider_capabilities`` -- probe + connect links + free allowances
-- ``job_table`` -- Top-10 Strong Fits / Best-Paying from stored jobs
+- ``job_table`` -- Top 10 strong fits / Best-Paying from stored jobs
   merged with provider rows (``providers.aggregate``)
 - ``salary_benchmark`` -- Hirebase -> own-corpus waterfall
   (``providers.salary_service``), compared with floor-target-stretch
@@ -271,7 +271,7 @@ def provider_capabilities(env: Optional[dict] = None,
 
 
 # --------------------------------------------------------------------------
-# Job tables (Top-10 Strong Fits / Best-Paying)
+# Job tables (Top 10 strong fits / Best-Paying)
 # --------------------------------------------------------------------------
 
 def stored_job_row(job: dict) -> dict:
@@ -361,7 +361,7 @@ def _job_query(context: dict, args: dict, titles: list,
 def job_table(kind: str, context: dict, args: Optional[dict] = None,
               env: Optional[dict] = None,
               adapters: Optional[dict] = None) -> dict:
-    """Top-10 Strong Fits (``kind="top10"``) or Best-Paying table.
+    """Top 10 strong fits (``kind="top10"``) or Best-Paying table.
 
     Stored/supplied rows are the default lane. When they cannot fill
     the table and ``fetch`` is not false, provider tiers are tried
@@ -1221,6 +1221,10 @@ def draft_outreach(context: dict, args: Optional[dict] = None,
             "connect": _connect_info(env, "posts"),
             **_pivot_fields(attempts, tiers_used),
         }
+    checklist = checklist + [{
+        "item": "writing_pass", "passed": True,
+        "detail": "humanizer plus unslop ran in code on subject and "
+                  "body; U+2014 count zero"}]
     return {
         "status": "draft", "draft": draft.to_dict(), "sent": False,
         "drafts_only": True,
