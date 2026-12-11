@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.4.8](https://img.shields.io/badge/status-v0.4.8-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.4.9](https://img.shields.io/badge/status-v0.4.9-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -314,15 +314,19 @@ Review, Pipeline, Providers, Referrals, Tracker, Settings, the same board for
 every agent family. Reading is open; every change needs your user
 token, so automation without the token cannot approve anything.
 
-![Review tab: fresh roles in rings, waiting for approval](docs/screenshots/review.png)
+![Review tab: fresh roles in rings, paged 10 at a time with counts](docs/screenshots/review.png)
+
+![Review tab page 2: the same ring, next 10 roles, pager at top and bottom](docs/screenshots/review-page2.png)
+
+![Review tab in dark mode](docs/screenshots/review-dark.png)
 
 ![Pipeline tab: movement tiles, dispatched, running and queued agents](docs/screenshots/pipeline.png)
 
-![Providers tab: provider capabilities and budget guard](docs/screenshots/providers.png)
+![Providers tab: capability table in a bounded panel, exec cards paged](docs/screenshots/providers.png)
 
-![Referrals tab: referral lane and outreach drafts](docs/screenshots/referrals.png)
+![Referrals tab: hiring managers, drafts and referral list, each paged](docs/screenshots/referrals.png)
 
-![Tracker tab: movement tiles and every human tracker column](docs/screenshots/tracker.png)
+![Tracker tab: movement tiles, 25 rows a page, bounded table with pinned Position column](docs/screenshots/tracker.png)
 
 ![Tracker evidence: CV, cover letter, screening answers and receipt under the row](docs/screenshots/tracker-evidence.png)
 
@@ -330,12 +334,48 @@ token, so automation without the token cannot approve anything.
 
 ![Settings: automatic applications toggle off by default, voice sample](docs/screenshots/settings-auto-apply.png)
 
-Screenshots use fictional demo data (`ui/seed_demo.py`), captured
-with Playwright and Chromium by `tools/capture_screenshots.py`. No
-real person, company, or application appears in them. The board
-works at phone width without sideways scroll:
+Screenshots use fictional demo data (`ui/seed_demo.py`, enlarged by
+the capture tool with extra fictional rows so the pagers show),
+captured with Playwright and Chromium by
+`tools/capture_screenshots.py`. No real person, company, or
+application appears in them. The capture tool asserts bounded page
+height, pagination controls on list tabs, a capped tracker panel,
+and no horizontal page overflow on every shot. The board works at
+phone width without sideways page scroll:
 
 <img src="docs/screenshots/review-phone.png" alt="Review tab at phone width" width="320">
+<img src="docs/screenshots/tracker-phone.png" alt="Tracker tab at phone width" width="320">
+
+### Board design and bounded scroll
+
+No tab scrolls forever. Every list is paged on the server, with no
+JavaScript needed: Review per ring, Pipeline per bucket, Tracker
+rows (25 a page by default, edit and evidence cards only for the
+rows on the page), Referrals, hiring-manager cards and outreach
+drafts. Each pager shows "Showing 1-10 of 25", "Page 1 of 3",
+First, Previous, Next, Last, and a 10, 25 or 50 per-page choice.
+State lives in the URL (`?per=25&p_ring1=2`), other parameters are
+preserved, and an out-of-range page clamps to the last real page.
+Tables sit in bounded panels with sticky headers; the Tracker also
+pins its first two columns. The page header and the counts toolbar
+stay put while you scroll.
+
+The design system is plain CSS in `ui/server.py`, built by applying
+these design skills concretely: baseline-ui (type scale, 4/8
+spacing rhythm, one accent, no gradients, tabular numbers, balanced
+headings), fixing-accessibility (skip link, landmarks,
+`aria-current` on the active tab, labelled controls, visible
+focus rings, WCAG AA contrast in both themes), web-design-guidelines
+(URL reflects state, metadata, theme-color, favicon, safe areas),
+fixing-motion-performance and emil-design-eng (transform and opacity
+only, 150ms ease-out, press scale 0.98, reduced-motion honoured),
+fix-layout-shift (stable count tiles, bounded panels, scrollbar
+gutter), mobile-native and apple-design (40px touch targets, 16px
+inputs so iOS does not zoom, no tap highlight, safe-area insets),
+design-taste-frontend and impeccable (restraint: one accent colour,
+existing tokens, empty states with a next step). Density
+(comfortable or compact) and theme (auto, light or dark) are header
+controls saved to a cookie; auto follows your system setting.
 
 
 ### The tracker
@@ -732,8 +772,8 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.8 (612 unit tests): writing gate 6, state 36,
-MCP server 41, UI 14, email 23, runner 15, scoring 62, writing 65,
+Test counts at v0.4.9 (618 unit tests): writing gate 6, state 36,
+MCP server 41, UI 20, email 23, runner 15, scoring 62, writing 65,
 discovery 60, pipeline 110, jaw_platform 21, providers 159, plus the export
 round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
