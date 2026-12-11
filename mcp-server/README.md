@@ -139,11 +139,11 @@ snake_case; the server also accepts the action spellings
 | `save_scan_results` | `savescanresults` | Email-scan roles; no date means ring `unknown` |
 | `save_job_description` | `savejobdescription` | Full text + real posting date earns the ring |
 | `save_external_apply_link` | `saveexternalapplylink` | External URL validated non-LinkedIn, or not-found |
-| `drive_workflow` | `driveworkflow` | Watchdog, tailor at most 3 (cursor), send at most 3 |
+| `drive_workflow` | `driveworkflow` | Watchdog, tailor at least 15 (cursor), send at least 15, 5 workers at most |
 | `run_automation_cycle` | `runautomationcycle` | Full pass, one-line summary |
 | `prepare_packet` | `preparepacket` | Deterministic add-only stub, no LLM call |
 | `save_packet` | `savepacket` | Agent-supplied packet, same reviewer fields |
-| `submit_all_ready` | `submitallready` | Checklist per role, at most 3 sends via runner |
+| `submit_all_ready` | `submitallready` | Checklist per role, at least 15 sends per pass via runner, 5 workers at most |
 | `request_submission` | `requestsubmission` | One role; checklist hard fail names the items |
 | `check_stuck_submissions` | `checkstucksubmissions` | Over 4 hours: failed + one queued retry |
 | `save_submission_result` | `savesubmissionresult` | Confirmation wording, or exact block reason |
@@ -209,7 +209,7 @@ connect link instead of faking a result.
   `save_packet`; the same checks run on those.
 - **The 16-item checklist** runs before any send. A hard fail blocks
   the send and names the exact failed items. Results are saved.
-- **Batches**: at most 3 tailored and 3 sends per pass, with a
+- **Batches**: at least 15 tailored and 15 sends per pass, at most 5 workers, every 10 minutes, with a
   persistent cursor. Rate cap: at most 5 sends per hour per site.
 - **LinkedIn is hunt-only.** External apply URLs are validated
   non-LinkedIn. An internal-only apply is recorded plainly.

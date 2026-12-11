@@ -238,6 +238,9 @@ on the card and in the activity log, counted separately in summaries.
 2. Packet approved, or Auto mode on.
 3. Resume proof: nothing removed, only supported keywords added,
    no invented facts, unsupported keywords listed as missing.
+   Comparison is normalised: case, accents, dash variants, bullets,
+   punctuation, and line reflow are not removal. A reworded line that
+   keeps its substance is a rewording, not a removal.
 4. Writing: plain words, short sentences, active voice, claim first,
    concrete numbers, no dead metaphors, no filler. Humanizer plus
    unslop pass ran on the packet. U+2014 count is zero: that
@@ -247,8 +250,13 @@ on the card and in the activity log, counted separately in summaries.
 5. Cover letter: 3-4 body paragraphs (greeting, sign-off, and
    signature lines do not count), correct company and role name,
    no other company's name anywhere.
-6. Contact details match the profile exactly.
-7. External apply page only. Never inside LinkedIn.
+6. Contact details match the profile after normalisation: email
+   case and plus-tags, phone country and trunk prefixes and spacing,
+   LinkedIn slug. A different LinkedIn slug in the packet fails.
+7. External apply page only. Never inside LinkedIn. A LinkedIn URL
+   routes the role to an external-link hunt and a fresh checklist
+   run. It is not a permanent packet fail, and nothing is sent
+   inside LinkedIn.
 8. No duplicate application for this role.
 9. Posting still open where checkable. Ring from real posting date.
 10. Rate caps respected. At most 5 sends per hour per site.
@@ -257,13 +265,18 @@ on the card and in the activity log, counted separately in summaries.
 12. Eligibility tag present. Not country-restricted, or user overruled.
 13. Knockout questions checked. Exact answers shown. None guessed.
 14. Salary answer from the picking rule. Number, source, currency shown.
-15. Anti-sameness: no banned phrases, 2-3 user specifics present,
-    opening not copied from a recent letter.
+15. Anti-sameness: no banned phrases in the cover letter (word
+    boundaries, so a substring inside another word passes), 2-3 user
+    specifics present, first body sentence not copied from a recent
+    letter. A shared greeting is not copying. Banned phrases that
+    exist only in master resume lines are noted, not failed, because
+    add-only forbids removing them. A real fail routes to re-tailor
+    or reword, then a fresh checklist run. Nothing is waived.
 16. Requirement-evidence map present. Missing requirements marked, not hidden.
 
 ## Batching, watchdog, summaries
 
-- Tailor at most 3 roles per pass. Start at most 3 sends per pass.
+- Tailor at least 15 roles per pass. Start at least 15 sends per pass. At most 5 workers at once, every 10 minutes in working hours. A per-item claim stops double processing. A timeout leaves items queued, never failed. Safety caps do not move: at most 5 applications per hour per site, no duplicate apply, CAPTCHA stop, LinkedIn hunt-only, approval by the user only.
   A persistent cursor resumes each pass where the last stopped.
 - Deadline/timeout errors are scheduling retries. The role stays queued.
   They are never stamped as tailoring failures needing a human.

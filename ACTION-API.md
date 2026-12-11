@@ -82,11 +82,11 @@ environment only and default to zero paid spend.
 
 | Action | Purpose | Inputs |
 |---|---|---|
-| `driveworkflow` | One batched pass for user-approved roles: tailor at most 3, cursor persists, then batched sending with watchdog first. Never the whole queue in one action. | none |
+| `driveworkflow` | One batched pass for user-approved roles: tailor at least 15 with at most 5 workers, cursor persists, then batched sending with watchdog first. Timeout leaves items queued. | none |
 | `runautomationcycle` | One full self-driving pass: tailoring batch, submission batch, email scan, discovery, watchdog, one-line summary. | none |
 | `preparepacket` | Tailor one approved role: add-only resume edit, cover letter, reviewer pass, requirement-evidence map, anti-sameness pass, diff proof. Refuses non-approved and country-restricted roles. | role id |
 | `savepacket` | Save a packet produced outside the board (for example by an agent in chat) with the same reviewer fields. Lands at "ready"; still needs materials approval unless Auto mode is on. | role id, tailored resume, cover letter, scores, notes |
-| `submitallready` | One batched submission pass: watchdog first, checklist per role, at most 3 browser agents started. Auto mode auto-approves materials; packet-review mode sends only approved packets. | none |
+| `submitallready` | One batched submission pass: watchdog first, checklist per role, at least 15 sends per pass, at most 5 workers at once. Auto mode auto-approves materials; packet-review mode sends only approved packets. | none |
 | `requestsubmission` | Start the browser agent for one role whose packet is approved and checklist-clean. Records confirmation wording as proof. Blocks are recorded, never bypassed. | role id |
 | `checkstucksubmissions` | Watchdog: roles submitting over 4 hours get an email confirmation check; none found means failed plus one queued retry. | none |
 | `savesubmissionresult` | Record a submission outcome: submitted with confirmation wording, or blocked/failed with the exact reason. Blocked roles keep their approved packet. | role id, outcome, confirmation or reason |
@@ -112,7 +112,7 @@ environment only and default to zero paid spend.
   digests run the mandatory humanizer plus unslop pass
   (mandatory_writing_pass) in code. U+2014 is banned, use and
   mention: checklist item 4 fails unless the count is zero.
-- Batch limits are part of the contract: 3 tailored, 3 sends, per pass.
+- Batch shape is part of the contract: at least 15 tailored and 15 sends per pass, at most 5 workers, every 10 minutes. Per-item claims stop double processing. A timeout leaves items queued, never failed.
 - Every outcome is recorded: confirmation wording, block reason,
   checklist failures, one-line run summary. Silence is a bug.
 

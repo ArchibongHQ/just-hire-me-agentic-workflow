@@ -139,8 +139,8 @@ Create these in Muse. Times are your local time.
 |---|---|---|
 | Job Hunter ×5 | 06:00, 09:00, 12:00, 15:00, 18:00 daily | Hunt, report new under-24-hour roles in chat |
 | Morning digest | 07:30 daily | New roles, confirmations, blocks, stuck items |
-| Tailoring batch | every 30 min, working hours | Tailor at most 3 approved roles, cursor resumes |
-| Submission batch | every 30 min, offset 15 min | Checklist, then at most 3 sends |
+| Tailoring batch | every 10 min, working hours | Tailor at least 15 approved roles, 5 workers at most, cursor resumes |
+| Submission batch | every 10 min, offset 5 min | Checklist, then at least 15 sends, 5 workers at most |
 | Automation cycles | 10:30, 13:30, 16:30, 19:30 daily | Full pass plus one-line summary |
 | Heartbeats | 09:00, 12:00, 15:00, 18:00, 21:00 daily | Short status |
 
