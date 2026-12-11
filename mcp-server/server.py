@@ -19,6 +19,12 @@ Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
 - Batches are at most 3 tailored and 3 sends per pass.
 - LinkedIn is hunt-only. Nothing is ever sent inside LinkedIn.
 - Nothing is invented. Missing data is reported plainly.
+- Six read-only extra tools (score_job_fit, evaluate_lead_quality,
+  extract_lead_intel, get_pending_approvals, get_tracker_summary,
+  ats_fetch) delegate to ../jaw_platform/mcp_extras.py. They never
+  approve, send, or mutate state. If that package is missing they
+  return status "unavailable" plainly instead of faking a result.
+  ats_fetch makes no network call unless JAW_ATS_ALLOW_NETWORK=1.
 """
 from __future__ import annotations
 
@@ -38,7 +44,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.1.0"
+SERVER_VERSION = "0.3.0"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 3
 RATE_LIMIT_PER_SITE_PER_HOUR = 5
@@ -128,6 +134,12 @@ ACTION_NAME_MAP = {
     "importresumefile": "import_resume_file",
     "setapplicationdetails": "set_application_details",
     "updatetrackerrow": "update_tracker_row",
+    "scorejobfit": "score_job_fit",
+    "evaluateleadquality": "evaluate_lead_quality",
+    "extractleadintel": "extract_lead_intel",
+    "getpendingapprovals": "get_pending_approvals",
+    "gettrackersummary": "get_tracker_summary",
+    "atsfetch": "ats_fetch",
 }
 
 
@@ -797,6 +809,30 @@ CHECKLIST_NAMES = [
 ]
 
 
+_GREETING = re.compile(r"^(dear|hello|hi)\b", re.I)
+_SIGNOFF = re.compile(
+    r"^(kind regards|best regards|regards|sincerely|thank you|thanks|"
+    r"yours)\b", re.I)
+
+
+def body_paragraphs(letter: str):
+    """Cover-letter body paragraphs: greeting, sign-off, and a short
+    signature line are excluded. The rule is 3-4 of these."""
+    paras = [p for p in (letter or "").split("\n\n") if p.strip()]
+    body = []
+    for i, para in enumerate(paras):
+        first_line = para.splitlines()[0].strip()
+        if i == 0 and _GREETING.match(first_line) \
+                and len(para.split()) <= 8:
+            continue
+        if _SIGNOFF.match(first_line) and len(para.split()) <= 10:
+            continue
+        if len(para.split()) <= 4 and i == len(paras) - 1:
+            continue  # signature name line
+        body.append(para)
+    return body
+
+
 def run_checklist(ctx, job: dict, packet: dict):
     """Return list of 16 dicts: item, name, passed, detail."""
     profile = ctx.profile()
@@ -845,16 +881,20 @@ def run_checklist(ctx, job: dict, packet: dict):
         ("over-long sentences in cover letter" if long_sentences
          else "plain words, short sentences"))
 
-    paragraphs = [p for p in cover.split("\n\n") if p.strip()]
+    # One rule everywhere: 3-4 BODY paragraphs. A greeting line, a
+    # sign-off line, and a signature name line are not body paragraphs
+    # and do not count (same rule as writing/jaw_writing/packet.py).
+    paragraphs = body_paragraphs(cover)
     other_companies = [job_company(j) for j in ctx.db.list_jobs()
                        if job_company(j) and job_company(j) != company
                        and job_company(j).lower() in cover.lower()]
-    cover_ok = (3 <= len(paragraphs) <= 5 and company
+    cover_ok = (3 <= len(paragraphs) <= 4 and company
                 and company.lower() in cover.lower()
                 and (not title or title.lower() in cover.lower())
                 and not other_companies)
     add(5, cover_ok,
-        f"{len(paragraphs)} paragraphs; company named: "
+        f"{len(paragraphs)} body paragraphs (rule: 3-4 body, "
+        f"greeting/sign-off not counted); company named: "
         f"{bool(company and company.lower() in cover.lower())}; "
         f"other companies named: {other_companies or 'none'}")
 
@@ -2032,6 +2072,114 @@ def tool_update_tracker_row(ctx, args):
     return {"job_id": job.get("id"), "updated": applied}
 
 
+
+# -- read-only extra tools (jaw_platform.mcp_extras) --------------------------
+#
+# These six tools are pure reads over the current board. They never
+# approve, send, or mutate state, so none is user-only. The handlers
+# live in ../jaw_platform/mcp_extras.py; if that package is absent the
+# tool returns an honest "unavailable" result instead of failing the
+# whole server or inventing output.
+
+_MCP_EXTRAS = None
+_MCP_EXTRAS_TRIED = False
+
+
+def load_mcp_extras():
+    """Import jaw_platform.mcp_extras, or return None if unavailable.
+
+    The package root is appended (never prepended) to sys.path so
+    stdlib modules always win over same-named package folders.
+    JAW_PLATFORM_PATH may point at the folder containing jaw_platform/.
+    """
+    global _MCP_EXTRAS, _MCP_EXTRAS_TRIED
+    if _MCP_EXTRAS_TRIED:
+        return _MCP_EXTRAS
+    _MCP_EXTRAS_TRIED = True
+    here = Path(__file__).resolve().parent
+    candidates = []
+    if os.environ.get("JAW_PLATFORM_PATH"):
+        candidates.append(Path(os.environ["JAW_PLATFORM_PATH"]))
+    candidates += [here.parent, here]
+    for cand in candidates:
+        if (cand / "jaw_platform" / "mcp_extras.py").exists():
+            if str(cand) not in sys.path:
+                sys.path.append(str(cand))
+            break
+    try:
+        from jaw_platform import mcp_extras  # type: ignore
+        _MCP_EXTRAS = mcp_extras
+    except Exception:
+        _MCP_EXTRAS = None
+    return _MCP_EXTRAS
+
+
+def _extras_job(job):
+    """Normalise a stored job dict to the fields mcp_extras reads."""
+    row = dict(job)
+    row.setdefault("description",
+                   first(job, "job_description", "description", "jd",
+                         default="") or "")
+    row.setdefault("url", job_url(job))
+    row.setdefault("posted_at",
+                   first(job, "date_posted", "posted_at", default=None))
+    row["workflow_stage"] = job_status(job)
+    return row
+
+
+def _extras_packet(packet):
+    row = dict(packet)
+    # A packet at "ready" is awaiting the user's materials review.
+    if packet_status(packet) == "ready":
+        row["status"] = "awaiting_review"
+    return row
+
+
+def _extras_context(ctx):
+    profile = dict(ctx.profile())
+    profile.setdefault("whitelist", ctx.whitelist())
+    profile.setdefault("blacklist", ctx.blacklist())
+    profile.setdefault("home_country", ctx.home_country())
+    profile.setdefault("master_resume", ctx.master_resume())
+    profile.setdefault("min_fit", ctx.fit_threshold())
+    return {
+        "jobs": [_extras_job(j) for j in ctx.db.list_jobs()],
+        "packets": [_extras_packet(p) for p in ctx.db.list_packets()],
+        "profile": profile,
+        # Network fetch for ats_fetch is opt-in by the user who runs
+        # the server; the default is an honest "unavailable".
+        "allow_network": os.environ.get(
+            "JAW_ATS_ALLOW_NETWORK", "").strip().lower()
+            in ("1", "true", "yes"),
+    }
+
+
+def _extra_tool(name):
+    def handler(ctx, args):
+        extras = load_mcp_extras()
+        if extras is None:
+            return {"status": "unavailable", "tool": name,
+                    "reason": "jaw_platform/mcp_extras.py not found "
+                              "next to this server; the extra read "
+                              "tools are unavailable, nothing was "
+                              "computed"}
+        try:
+            return extras.dispatch(name, args or {},
+                                   _extras_context(ctx))
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+    handler.__name__ = f"tool_{name}"
+    return handler
+
+
+tool_score_job_fit = _extra_tool("score_job_fit")
+tool_evaluate_lead_quality = _extra_tool("evaluate_lead_quality")
+tool_extract_lead_intel = _extra_tool("extract_lead_intel")
+tool_get_pending_approvals = _extra_tool("get_pending_approvals")
+tool_get_tracker_summary = _extra_tool("get_tracker_summary")
+tool_ats_fetch = _extra_tool("ats_fetch")
+
+
 # -- user-only tools -----------------------------------------------------------
 
 def tool_approve_all_roles(ctx, args):
@@ -2318,6 +2466,39 @@ TOOLS = [
      "salary_answer, knockout questions/answers.",
      _schema({**_JOB_ID, "fields": {"type": "object"}}, ["job_id"]),
      tool_update_tracker_row),
+    # Read-only extra tools (jaw_platform.mcp_extras). No token needed;
+    # they never approve, send, or mutate state.
+    ("score_job_fit", "Explainable 0-100 fit score and band for one "
+     "job (job_id on the board, or a job dict) against the profile. "
+     "Read-only; never approves.",
+     _schema({**_JOB_ID, "job": {"type": "object"},
+              "profile": {"type": "object"}}), tool_score_job_fit),
+    ("evaluate_lead_quality", "Deterministic lead-quality / ghost-risk "
+     "screen for one job, every deduction listed. Read-only.",
+     _schema({**_JOB_ID, "job": {"type": "object"}}),
+     tool_evaluate_lead_quality),
+    ("extract_lead_intel", "Structured facts (pay, work mode, "
+     "deadline, requirements, sponsorship) from one posting. Missing "
+     "facts stay null. Read-only.",
+     _schema({**_JOB_ID, "job": {"type": "object"}}),
+     tool_extract_lead_intel),
+    ("get_pending_approvals", "Roles awaiting user approval and "
+     "packets awaiting materials review. Read-only; only the user "
+     "approves.",
+     _schema({"limit": {"type": "integer"}}),
+     tool_get_pending_approvals),
+    ("get_tracker_summary", "Funnel counts by stage/ring/source, "
+     "response rate and fit summary. Read-only.",
+     _schema(), tool_get_tracker_summary),
+    ("ats_fetch", "Parse one employer's public ATS board "
+     "(greenhouse/lever/ashby/smartrecruiters/workable/recruitee/"
+     "personio/breezy) from a supplied payload. No network call "
+     "unless the server runs with JAW_ATS_ALLOW_NETWORK=1; otherwise "
+     "returns status unavailable with the endpoint it would use. "
+     "Read-only; saves nothing.",
+     _schema({"provider": {"type": "string"},
+              "board": {"type": "string"}, "payload": {}},
+             ["provider"]), tool_ats_fetch),
     # User-only tools. Token + user_initiated required; see Context.
     ("approve_all_roles", "USER-ONLY. Approve every pending auto-queue "
      "role (rings 1-2 or user-promoted) that passes the fit bar, in ring "

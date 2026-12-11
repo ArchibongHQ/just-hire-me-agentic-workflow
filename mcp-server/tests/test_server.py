@@ -122,11 +122,11 @@ class ToolCase(unittest.TestCase):
 
 
 class TestToolList(ToolCase):
-    def test_29_tools_and_7_user_only(self):
+    def test_35_tools_and_7_user_only(self):
         response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
                                     "method": "tools/list"})
         tools = response["result"]["tools"]
-        self.assertEqual(len(tools), 29)
+        self.assertEqual(len(tools), 35)
         user_only = [t["name"] for t in tools
                      if t.get("annotations", {}).get("userOnly")]
         self.assertEqual(sorted(user_only),
@@ -429,7 +429,7 @@ class TestTransports(unittest.TestCase):
                          if line.strip()]
             self.assertEqual([r["id"] for r in responses], [1, 2, 3])
             self.assertEqual(
-                len(responses[1]["result"]["tools"]), 29)
+                len(responses[1]["result"]["tools"]), 35)
 
     def test_http_initialize_tools_list_health(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -472,13 +472,87 @@ class TestTransports(unittest.TestCase):
                 self.assertEqual(status, 202)
                 status, listed = post({"jsonrpc": "2.0", "id": 2,
                                        "method": "tools/list"})
-                self.assertEqual(len(listed["result"]["tools"]), 29)
+                self.assertEqual(len(listed["result"]["tools"]), 35)
             finally:
                 proc.terminate()
                 try:
                     proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
                     proc.kill()
+
+
+class TestExtraReadTools(ToolCase):
+    """The six jaw_platform read-only tools, wired into dispatch."""
+
+    def test_extra_tools_listed_and_not_user_only(self):
+        response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
+                                    "method": "tools/list"})
+        names = [t["name"] for t in response["result"]["tools"]]
+        for name in ("score_job_fit", "evaluate_lead_quality",
+                     "extract_lead_intel", "get_pending_approvals",
+                     "get_tracker_summary", "ats_fetch"):
+            self.assertIn(name, names)
+            self.assertNotIn(name, server.USER_ONLY_TOOLS)
+
+    def test_score_quality_intel_by_job_id(self):
+        saved = self.save_job()
+        job_id = saved["saved"][0]["id"]
+        fit = self.ok("score_job_fit", {"job_id": job_id})
+        self.assertIn(fit["band"],
+                      ("strong", "stretch", "manual_review", "skip"))
+        self.assertTrue(fit["factors"])
+        quality = self.ok("evaluate_lead_quality", {"job_id": job_id})
+        self.assertIn(quality["verdict"], ("good", "review", "poor"))
+        intel = self.ok("extract_lead_intel", {"job_id": job_id})
+        self.assertEqual(intel["company"], "Acme")
+
+    def test_pending_and_tracker_are_read_only(self):
+        saved = self.save_job()
+        job_id = saved["saved"][0]["id"]
+        pending = self.ok("get_pending_approvals")
+        self.assertIn(job_id, [r["job_id"] for r in
+                               pending["roles_awaiting_approval"]])
+        summary = self.ok("get_tracker_summary")
+        self.assertGreaterEqual(summary["total"], 1)
+        # Read tools changed nothing: the role still awaits approval.
+        state = self.ok("get_workflow_state")
+        self.assertIn(job_id, [j["id"] for j in
+                               state["awaiting_approval"]])
+
+    def test_ats_fetch_unavailable_without_network_or_payload(self):
+        old = os.environ.pop("JAW_ATS_ALLOW_NETWORK", None)
+        try:
+            out = self.ok("ats_fetch", {"provider": "greenhouse",
+                                        "board": "example"})
+        finally:
+            if old is not None:
+                os.environ["JAW_ATS_ALLOW_NETWORK"] = old
+        self.assertEqual(out["status"], "unavailable")
+        self.assertEqual(out["jobs"], [])
+        self.assertIn("greenhouse", out["endpoint"])
+
+    def test_ats_fetch_parses_supplied_payload(self):
+        payload = {"jobs": [{"id": 7, "title": "Analyst",
+                             "absolute_url": "https://example.com/j/7",
+                             "location": {"name": "Remote"},
+                             "updated_at": "2026-01-14T00:00:00Z",
+                             "content": "Analyse things."}]}
+        out = self.ok("ats_fetch", {"provider": "greenhouse",
+                                    "board": "example",
+                                    "payload": payload})
+        self.assertEqual(out["status"], "ok")
+        self.assertEqual(out["count"], 1)
+        self.assertEqual(out["jobs"][0]["title"], "Analyst")
+
+    def test_cover_letter_body_paragraph_rule(self):
+        letter = ("Dear Hiring Team,\n\nOne body paragraph here.\n\n"
+                  "Second body paragraph here.\n\n"
+                  "Third body paragraph here.\n\n"
+                  "Kind regards,\n\nAlex Example")
+        self.assertEqual(len(server.body_paragraphs(letter)), 3)
+
+    def test_extra_tool_unknown_job_is_plain_error(self):
+        self.err("score_job_fit", {"job_id": 999999})
 
 
 if __name__ == "__main__":

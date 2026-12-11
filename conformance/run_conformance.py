@@ -469,6 +469,27 @@ def main():
         else:
             report("FAIL", "state counts", "getworkflowstate missing")
 
+        # 10b. extra read tools (35-tool server): listed, callable,
+        # read-only. A stub without them reports SKIP, not PASS.
+        extras = ("scorejobfit", "evaluateleadquality",
+                  "extractleadintel", "getpendingapprovals",
+                  "gettrackersummary", "atsfetch")
+        missing_extras = [e for e in extras if not have(e)]
+        if missing_extras:
+            report("SKIP", "extra read tools",
+                   f"not listed: {missing_extras} (stub or older server)")
+        else:
+            is_err, payload = tool_payload(
+                client.call("gettrackersummary"))
+            is_err2, payload2 = tool_payload(
+                client.call("getpendingapprovals"))
+            ok = (not is_err and not is_err2
+                  and "total" in flatten(payload)
+                  and "counts" in flatten(payload2))
+            report("PASS" if ok else "FAIL",
+                   "extra read tools (tracker summary + pending)",
+                   str(payload)[:160])
+
         # 11. HTTP transport, if a port was set
         if args.http_port:
             http_env = dict(env, JAW_HTTP_PORT=str(args.http_port))
