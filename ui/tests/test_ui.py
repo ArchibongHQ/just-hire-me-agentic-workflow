@@ -1,0 +1,170 @@
+"""UI server tests: pages, token gate, approve flows, tracker export,
+and a non-PM role (Registered Nurse) flowing end to end."""
+
+import http.client
+import json
+import os
+import re
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from urllib.parse import urlencode
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "state"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from jaw_state import Store          # noqa: E402
+import seed_demo                     # noqa: E402
+from server import App, make_handler, stage  # noqa: E402
+from http.server import ThreadingHTTPServer  # noqa: E402
+
+
+class Client:
+    def __init__(self, port):
+        self.port = port
+        self.cookie = ""
+
+    def request(self, method, path, form=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        headers = {"Cookie": self.cookie}
+        body = None
+        if form is not None:
+            body = urlencode(form)
+            headers["Content-Type"] = "application/x-www-form-urlencoded"
+            headers["Referer"] = f"http://127.0.0.1:{self.port}/review"
+        conn.request(method, path, body, headers)
+        resp = conn.getresponse()
+        text = resp.read().decode()
+        set_cookie = resp.getheader("Set-Cookie") or ""
+        if set_cookie:
+            self.cookie = set_cookie.split(";")[0]
+        return resp.status, resp.getheader("Location") or "", text
+
+
+def csrf_of(page):
+    return re.search(r'name="csrf" value="([^"]+)"', page).group(1)
+
+
+class UiTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(os.path.join(self.tmp.name, "ui.db"))
+        self.ids = seed_demo.seed(self.store)
+        self.app = App(self.store, user_token="test-token")
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                          make_handler(self.app))
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever,
+                         daemon=True).start()
+        self.client = Client(self.port)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.store.close()
+        self.tmp.cleanup()
+
+    def unlock(self):
+        _, _, page = self.client.request("GET", "/review")
+        status, location, _ = self.client.request(
+            "POST", "/unlock",
+            {"csrf": csrf_of(page), "token": "test-token"})
+        self.assertEqual(status, 303)
+        self.assertIn("Unlocked", location)
+
+    def test_pages_render(self):
+        for path, needle in [("/review", "Registered Nurse"),
+                             ("/review", "Ring 1"),
+                             ("/review", "Manual browse"),
+                             ("/pipeline", "Awaiting tailoring"),
+                             ("/pipeline", "Removed from master: nothing"),
+                             ("/referrals", "Example Nurse Manager"),
+                             ("/tracker", "Download CSV"),
+                             ("/settings", "Salary benchmark (editable example)"),
+                             ("/settings", "Associate")]:
+            status, _, page = self.client.request("GET", path)
+            self.assertEqual(status, 200, path)
+            self.assertIn(needle, page, path)
+
+    def test_approve_without_token_refused(self):
+        _, _, page = self.client.request("GET", "/review")
+        status, location, _ = self.client.request(
+            "POST", f"/jobs/{self.ids['nurse']}/approve",
+            {"csrf": csrf_of(page)})
+        self.assertEqual(status, 303)
+        self.assertIn("err=", location)
+        job = self.store.get_job(self.ids["nurse"])
+        self.assertEqual(job["status"], "pending")
+        events = [e["type"] for e in self.store.list_events()]
+        self.assertIn("ui_change_refused", events)
+
+    def test_wrong_token_refused(self):
+        _, _, page = self.client.request("GET", "/review")
+        _, location, _ = self.client.request(
+            "POST", "/unlock", {"csrf": csrf_of(page), "token": "nope"})
+        self.assertIn("err=", location)
+
+    def test_non_pm_role_flows_with_token(self):
+        # Registered Nurse: whitelist badge, home-country eligibility,
+        # approve with token, packet proof already on Pipeline.
+        _, _, page = self.client.request("GET", "/review")
+        self.assertIn("Whitelisted: Registered Nurse", page)
+        self.assertIn("Home country", page)
+        self.unlock()
+        _, _, page = self.client.request("GET", "/review")
+        status, location, _ = self.client.request(
+            "POST", f"/jobs/{self.ids['nurse']}/approve",
+            {"csrf": csrf_of(page)})
+        self.assertIn("Role+approved", location)
+        job = self.store.get_job(self.ids["nurse"])
+        self.assertEqual(job["status"], "approved")
+        self.assertEqual(job["decided_by"], "user")
+        _, _, page = self.client.request("GET", "/pipeline")
+        self.assertIn("Senior Nurse", page)
+        self.assertIn("Not found — not claimed", page)
+
+    def test_approve_all_skips_manual_browse(self):
+        self.unlock()
+        _, _, page = self.client.request("GET", "/review")
+        _, location, _ = self.client.request(
+            "POST", "/approve-all",
+            {"csrf": csrf_of(page), "confirm": "1"})
+        self.assertIn("Approved+", location)
+        manual = [j for j in self.store.list_jobs()
+                  if j["title"] == "Operations Manager"][0]
+        self.assertEqual(stage(manual), "manual_browse")
+        self.assertEqual(manual["status"], "pending")
+
+    def test_tracker_export(self):
+        status, _, csv_text = self.client.request(
+            "GET", "/tracker/export.csv")
+        self.assertEqual(status, 200)
+        self.assertIn("Registered Nurse", csv_text)
+        self.assertIn("salary_answer_source", csv_text.splitlines()[0])
+        status, _, json_text = self.client.request(
+            "GET", "/tracker/export.json")
+        rows = json.loads(json_text)
+        self.assertTrue(any(r["title"] == "Registered Nurse"
+                            for r in rows))
+
+    def test_settings_save_requires_token_then_works(self):
+        _, _, page = self.client.request("GET", "/settings")
+        _, location, _ = self.client.request(
+            "POST", "/settings/lists",
+            {"csrf": csrf_of(page), "whitelist": "Registered Nurse",
+             "blacklist": "gambling"})
+        self.assertIn("err=", location)
+        self.unlock()
+        _, _, page = self.client.request("GET", "/settings")
+        _, location, _ = self.client.request(
+            "POST", "/settings/lists",
+            {"csrf": csrf_of(page),
+             "whitelist": "Registered Nurse\nCharge Nurse",
+             "blacklist": "gambling"})
+        self.assertIn("saved", location)
+        self.assertEqual(self.store.get_whitelist(),
+                         ["Registered Nurse", "Charge Nurse"])
+
+
+if __name__ == "__main__":
+    unittest.main()
