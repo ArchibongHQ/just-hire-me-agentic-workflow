@@ -1,0 +1,18 @@
+From: Glassdoor Job Alerts <alerts@glassdoor.com>
+To: user@example.com
+Subject: New jobs matching Product Manager
+Date: Thu, 10 Dec 2026 07:15:00 +0000
+Message-ID: <glassdoor-alert-001@example.invalid>
+MIME-Version: 1.0
+Content-Type: text/html; charset="utf-8"
+
+<html><body>
+<p>New jobs for you</p>
+<div>
+  <p>Senior Product Manager</p>
+  <p>Placeholder Cloud Ltd | Remote, Worldwide</p>
+  <p>Posted 2 weeks ago</p>
+  <p><a href="https://www.glassdoor.com/job-listing/senior-product-manager?jobListingId=9000001&utm_source=email">View job</a></p>
+</div>
+<p><a href="https://www.glassdoor.com/notifications/unsubscribe">Unsubscribe</a></p>
+</body></html>
