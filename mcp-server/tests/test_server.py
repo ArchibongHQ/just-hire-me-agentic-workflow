@@ -519,6 +519,36 @@ class TestExtraReadTools(ToolCase):
         self.assertIn(job_id, [j["id"] for j in
                                state["awaiting_approval"]])
 
+    def test_update_tracker_row_human_detail_fields(self):
+        saved = self.save_job()
+        job_id = saved["saved"][0]["id"]
+        out = self.ok("update_tracker_row", {
+            "job_id": job_id,
+            "fields": {
+                "connections": ["Ref A", "Exec B"],
+                "cover_letter_mode": "website",
+                "resume_variant": "extended",
+                "resume_upload": "yes",
+                "resume_form_filled": "Indeed",
+                "latest_word": "Phone screen booked",
+                "latest_word_date": "2026-12-10",
+                "contact_name": "Ref A",
+                "contact_email": "ref@example.com",
+                "shade": "Hiring froze, then reopened.",
+                "priority": "high", "flag": "referral pending"}})
+        self.assertEqual(out["updated"]["shade"],
+                         "Hiring froze, then reopened.")
+        stored = self.srv.ctx.db.get_job(job_id)
+        self.assertEqual(stored["resume_form_filled"], "Indeed")
+        self.assertEqual(stored["connections"], "Ref A; Exec B")
+        self.assertEqual(stored["contact_email"], "ref@example.com")
+        summary = self.ok("get_tracker_summary")
+        self.assertIn("by_display_status", summary)
+        self.assertGreaterEqual(summary["with_shade"], 1)
+        # A bad select value is a plain error, nothing half-saved.
+        self.err("update_tracker_row", {
+            "job_id": job_id, "fields": {"priority": "urgent"}})
+
     def test_ats_fetch_unavailable_without_network_or_payload(self):
         old = os.environ.pop("JAW_ATS_ALLOW_NETWORK", None)
         try:
@@ -545,10 +575,12 @@ class TestExtraReadTools(ToolCase):
         self.assertEqual(out["jobs"][0]["title"], "Analyst")
 
     def test_cover_letter_body_paragraph_rule(self):
-        letter = ("Dear Hiring Team,\n\nOne body paragraph here.\n\n"
+        letter = ("Alex Example\nalex@example.com\n11 December 2026\n"
+                  "Company: Acme\nPosition: Product Manager\n\n"
+                  "Dear Hiring Manager,\n\nOne body paragraph here.\n\n"
                   "Second body paragraph here.\n\n"
                   "Third body paragraph here.\n\n"
-                  "Kind regards,\n\nAlex Example")
+                  "Sincerely,\nAlex Example\n\nResume Encl.")
         self.assertEqual(len(server.body_paragraphs(letter)), 3)
 
     def test_extra_tool_unknown_job_is_plain_error(self):

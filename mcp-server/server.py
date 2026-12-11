@@ -57,7 +57,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.4.2"
+SERVER_VERSION = "0.4.3"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -754,40 +754,224 @@ def requirement_evidence_map(description: str, master: str):
 
 
 def master_specifics(master: str, limit=3):
-    lines = [ln.strip(" -*•\t") for ln in (master or "").splitlines() if ln.strip()]
+    lines = [ln.strip(" -*•▪·\t") for ln in (master or "").splitlines() if ln.strip()]
     numbered = [ln for ln in lines if re.search(r"\d", ln) and len(ln) > 20]
     return numbered[:limit]
 
 
+def _cover_letter_module():
+    """Canonical cover-letter builder/checker from the writing package.
+
+    Same loader pattern as pipeline/email_apply.py and
+    pipeline/checklist_checks.py. Returns None when the writing
+    package cannot be loaded; callers fail closed, never fall back
+    to a pitch fragment.
+    """
+    try:
+        from jaw_writing import cover_letter
+        return cover_letter
+    except ImportError:
+        writing_dir = str(Path(__file__).resolve().parents[1] / "writing")
+        if writing_dir not in sys.path:
+            sys.path.insert(0, writing_dir)
+        try:
+            from jaw_writing import cover_letter
+            return cover_letter
+        except ImportError:
+            return None
+
+
+def _today_wat():
+    """Today in Nigerian time (WAT, Africa/Lagos), for the letter date."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Africa/Lagos")).date()
+    except Exception:  # no tzdata: WAT is UTC+1 year round
+        return datetime.now(timezone(timedelta(hours=1))).date()
+
+
+def _jd_matched_specifics(master: str, job: dict, added_keywords,
+                          limit=2):
+    """Master specifics as wins, best JD match first, at most `limit`.
+
+    Candidates are the numbered master lines (same pool as
+    master_specifics). Ranking is word overlap with the job title and
+    description, with a bonus for supported JD keywords the line
+    carries. Original master order breaks ties, so the pick is
+    deterministic. Contact/header lines never become wins.
+    """
+    # Rejoin wrapped master lines first: a line ending in a hyphen or
+    # a comma, or followed by a lowercase continuation, is one fact
+    # split by PDF/text extraction, not two.
+    lines = []
+    prev_hyphen = False
+    for raw in (master or "").splitlines():
+        line = re.sub(r"\s+", " ", raw.strip(" -*•▪·\t")).strip()
+        if not line:
+            continue
+        if lines and (prev_hyphen or lines[-1].endswith(",")
+                      or (line[:1].islower()
+                          and not lines[-1].endswith((".", "!", "?", ":", ";")))):
+            # Hyphen wrap: the stripped line lost the trailing
+            # hyphen; put it back between the halves, no space.
+            lines[-1] += ("-" if prev_hyphen else " ") + line
+        else:
+            lines.append(line)
+        prev_hyphen = raw.rstrip().endswith("-")
+    candidates = []
+    for line in lines:
+        # A win needs a number that is a result, not only a date:
+        # strip years and month names, then require a digit left.
+        undated = re.sub(
+            r"\b(?:19|20)\d{2}\b|\b(?:January|February|March|April|May|"
+            r"June|July|August|September|October|November|December)\b",
+            " ", line, flags=re.I)
+        if not (re.search(r"\d", undated) and len(line) > 20):
+            continue
+        if "@" in line or "linkedin.com" in line.lower():
+            continue
+        if line.count("|") >= 2:  # skills/contact separator rows
+            continue
+        if "years of experience" in line.lower():
+            continue  # profile summary, not a win
+        if line not in candidates:
+            candidates.append(line)
+    description = str(first(job, "description", "job_description",
+                            default="") or "")
+    jd_words = {w for w in re.findall(
+        r"[a-z0-9]+", f"{job_title(job)} {description}".lower())
+        if w not in STOPWORDS and len(w) > 2}
+    keyword_words = {w for kw in (added_keywords or [])
+                     for w in re.findall(r"[a-z0-9]+", str(kw).lower())
+                     if w not in STOPWORDS and len(w) > 2}
+
+    def score(indexed):
+        index, line = indexed
+        words = set(re.findall(r"[a-z0-9]+", line.lower()))
+        # JD overlap first; a long line is a weaker win paragraph.
+        length_penalty = max(0, len(line.split()) - 40) // 10
+        return (-(len(words & jd_words)
+                  + 2 * len(words & keyword_words)) + length_penalty,
+                index)
+
+    ranked = [line for _, line in sorted(enumerate(candidates), key=score)]
+    return ranked[:limit]
+
+
+def _win_paragraph(specific: str, frame: str) -> str:
+    """One master specific as a win paragraph.
+
+    The fact is kept as written in the master; a plain frame puts it
+    in the letter's own words, so the win is never a verbatim resume
+    line. Banned dashes become plain hyphens. A specific longer than
+    the writing item's sentence limit is split at a clause boundary
+    into shorter sentences, words unchanged.
+    """
+    text = re.sub(r"\s+", " ", str(specific or "")).strip()
+    for dash in (chr(0x2014), chr(0x2013)):
+        text = text.replace(dash, "-")
+    text = text.rstrip(".")
+    sentences = [f"{frame}: {text}."]
+    split = []
+    for sentence in sentences:
+        while len(sentence.split()) > 34:  # writing item limit is 35
+            words = sentence.split()
+            # Prefer a semicolon clause, then ", and", then any comma,
+            # nearest the middle, so both halves stay whole clauses.
+            cut = None
+            for marks in ((";",), (",",)):
+                options = [i for i in range(8, len(words) - 4)
+                           if words[i].endswith(marks)
+                           and (marks == (";",)
+                                or words[i + 1].lower() == "and"
+                                or cut is None)]
+                if marks == (",",):
+                    and_options = [i for i in options
+                                   if words[i + 1].lower() == "and"]
+                    options = and_options or options
+                if options:
+                    cut = min(options,
+                              key=lambda i: abs(i - len(words) // 2))
+                    break
+            if cut is None:
+                break
+            head = " ".join(words[:cut + 1]).rstrip(";,") + "."
+            tail = " ".join(words[cut + 1:])
+            tail = tail[0].upper() + tail[1:] if tail else tail
+            split.append(head)
+            sentence = tail
+        split.append(sentence)
+    return " ".join(split)
+
+
 def build_cover_letter(job: dict, profile: dict, master: str,
                        added_keywords) -> str:
+    """Full cover letter from the writing package builder.
+
+    Header with profile name and contact details, date today in WAT,
+    company and position lines, greeting naming the hiring contact
+    when the job records one (else Dear Hiring Manager), opening
+    naming role and company, at most two JD-matched master specifics
+    as wins, closing with thanks, reiterated interest and an
+    interview invite, Sincerely sign-off and Resume Encl. There is
+    no pitch-fragment form; a missing writing package fails closed.
+    """
+    module = _cover_letter_module()
+    if module is None:
+        raise ToolError(
+            "cover letter builder unavailable (writing package not "
+            "found); refusing to draft a pitch fragment")
+    job = job or {}
+    profile = profile or {}
     company = job_company(job) or "your company"
     title = job_title(job) or "this role"
-    name = str(profile.get("name") or "").strip()
-    specifics = master_specifics(master, 2)
-    openings = [
-        f"I am applying for the {title} role at {company}.",
-        f"The {title} opening at {company} matches the work I do best.",
-        f"Your {title} role at {company} is the kind of problem I solve.",
-        f"I want the {title} job at {company}, and here is the proof.",
-    ]
-    pick = int(hashlib.sha256(f"{company}|{title}".encode()).hexdigest(), 16)
-    opening = openings[pick % len(openings)]
-    proof_bits = []
-    for spec in specifics:
-        proof_bits.append(spec.rstrip(".") + ".")
-    if not proof_bits:
-        proof_bits.append(
-            "My resume lists the systems I built and the results they gave.")
-    skills = ", ".join(added_keywords[:6])
-    middle = " ".join(proof_bits)
+    name = str(first(profile, "full_name", "name", default="") or "").strip()
+    if not name:
+        name = " ".join(str(profile.get(k) or "").strip()
+                        for k in ("first_name", "last_name")).strip()
+    letter_profile = {
+        "full_name": name,
+        "email": first(profile, "email", "contact_email", default=""),
+        "phone": profile.get("phone") or "",
+        "location": profile.get("location") or "",
+        "linkedin": first(profile, "linkedin", "linkedin_url",
+                          default=""),
+        "website": first(profile, "website", "portfolio_url",
+                         default=""),
+    }
+    manager = str(first(job, "hiring_manager", "recipient_name",
+                        "contact_name", default="") or "").strip()
+    letter_job = {
+        "company": company,
+        "title": title,
+        "hiring_manager": manager,
+        "salary_asked": bool(job.get("salary_asked")),
+    }
+    for key in ("jd_subject", "subject_line", "email_subject",
+                "dictated_subject", "referral", "referred_by"):
+        if job.get(key):
+            letter_job[key] = job[key]
+    frames = ["One result that fits this role",
+              "A second result that fits this role"]
+    specifics = _jd_matched_specifics(master, job, added_keywords, 2)
+    wins = [_win_paragraph(spec, frames[i])
+            for i, spec in enumerate(specifics)]
+    skills = [str(k) for k in (added_keywords or [])[:6] if str(k).strip()]
+    if wins and skills:
+        wins[-1] += (" The parts of my background closest to this "
+                     f"role: {', '.join(skills)}.")
+    opening_reason = None
     if skills:
-        middle += f" The parts of my background closest to this role: {skills}."
-    closing = (f"I would welcome a short call about how this fits {company}. "
-               "Thank you for reading.")
-    if name:
-        closing += f"\n\n{name}"
-    return f"{opening}\n\n{middle}\n\n{closing}"
+        opening_reason = (f"the role calls for {', '.join(skills[:3])}, "
+                          "and my work has centred on exactly that")
+    letter = module.build_cover_letter(
+        {}, letter_profile, letter_job,
+        date_value=_today_wat(), wins=wins or None,
+        opening_reason=opening_reason,
+        salary_asked=bool(job.get("salary_asked")),
+        salary_line=job.get("salary_line"),
+        resume_text=master)
+    return letter["text"].strip()
 
 
 def tailor_packet(job: dict, profile: dict, master: str) -> dict:
@@ -875,8 +1059,18 @@ _SIGNOFF = re.compile(
 
 
 def body_paragraphs(letter: str):
-    """Cover-letter body paragraphs: greeting, sign-off, and a short
-    signature line are excluded. The rule is 3-4 of these."""
+    """Cover-letter body paragraphs, from the writing package.
+
+    Delegates to cover_letter_body_paragraphs: header contact and
+    date lines, company and position lines, greeting, Sincerely
+    sign-off, signature, and Resume Encl. never count. The rule is
+    3-4 of these. The local count below is only a fallback for a
+    missing writing package, where the structure gate in the
+    writing item already fails closed.
+    """
+    module = _cover_letter_module()
+    if module is not None:
+        return module.cover_letter_body_paragraphs(letter)
     paras = [p for p in (letter or "").split("\n\n") if p.strip()]
     body = []
     for i, para in enumerate(paras):
@@ -934,12 +1128,14 @@ def run_checklist(ctx, job: dict, packet: dict):
         "Removed from master: nothing" if not removed
         else f"removed from master: {removed[:5]}")
 
-    writing = checks.writing_check(cover, resume, BANNED_PHRASES)
+    writing = checks.writing_check(
+        cover, resume, BANNED_PHRASES, company=company, title=title,
+        salary_asked=bool(job.get("salary_asked")))
     add(4, writing["passed"], writing["detail"])
 
-    # One rule everywhere: 3-4 BODY paragraphs. A greeting line, a
-    # sign-off line, and a signature name line are not body paragraphs
-    # and do not count (same rule as writing/jaw_writing/packet.py).
+    # One rule everywhere: 3-4 BODY paragraphs. Header, greeting,
+    # Sincerely sign-off, signature, and Resume Encl. are not body
+    # paragraphs and do not count (cover_letter_body_paragraphs).
     paragraphs = body_paragraphs(cover)
     other_companies = [job_company(j) for j in ctx.db.list_jobs()
                        if job_company(j) and job_company(j) != company
@@ -2132,10 +2328,19 @@ def tool_update_tracker_row(ctx, args):
     fields = args.get("fields") if isinstance(args.get("fields"), dict) \
         else {k: v for k, v in args.items()
               if k not in ("job_id", "user_token", "user_initiated")}
+    # Tracker human-detail fields included: connections, cover
+    # letter mode, resume variant, upload and form, latest word and
+    # date, contact 1, SHADE, priority, flag. A contact email is
+    # stored only as given here (verified or user-entered); callers
+    # must never pass a guessed address.
     allowed = {"notes", "follow_up_date", "salary", "industry",
                "role_family", "work_mode", "location", "salary_answer",
                "knockout_questions", "knockout_answers", "salary_asked",
-               "eligibility_overruled"}
+               "eligibility_overruled", "connections",
+               "cover_letter_mode", "cover_letter", "resume_variant",
+               "resume_upload", "resume_form_filled", "latest_word",
+               "latest_word_date", "contact_name", "contact_email",
+               "shade", "priority", "flag", "date_posted"}
     applied = {}
     for key, value in fields.items():
         if key not in allowed:
@@ -2161,9 +2366,14 @@ def tool_update_tracker_row(ctx, args):
                                                            "") or ""),
                                  "is_knockout": True})
             job[key] = value
+        elif key == "cover_letter":
+            job["cover_letter_mode"] = value
         else:
             job[key] = value
-    ctx.db.update_job(job)
+    try:
+        ctx.db.update_job(job)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
     return {"job_id": job.get("id"), "updated": applied}
 
 
@@ -2663,7 +2873,12 @@ TOOLS = [
      tool_set_application_details),
     ("update_tracker_row", "Edit tracker fields: notes, follow_up_date, "
      "salary, industry, role_family, work_mode, location, "
-     "salary_answer, knockout questions/answers.",
+     "salary_answer, knockout questions/answers, connections, "
+     "cover_letter_mode (yes/no/website/no option/unknown), "
+     "resume_variant, resume_upload, resume_form_filled "
+     "(yes/no/Indeed/unknown), latest_word, latest_word_date, "
+     "contact_name, contact_email (verified or user-entered only, "
+     "never guessed), shade, priority, flag.",
      _schema({**_JOB_ID, "fields": {"type": "object"}}, ["job_id"]),
      tool_update_tracker_row),
     # Read-only extra tools (jaw_platform.mcp_extras). No token needed;

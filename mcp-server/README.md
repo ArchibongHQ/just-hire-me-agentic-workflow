@@ -152,7 +152,7 @@ snake_case; the server also accepts the action spellings
 | `update_profile` | `updateprofile` | Contact, master resume, mode, keyword lists, answers |
 | `import_resume_file` | `importresumefile` | Text, `.txt`/`.md`/`.docx`; PDF gets an honest error |
 | `set_application_details` | `setapplicationdetails` | Method + proof link; applied only with proof |
-| `update_tracker_row` | `updatetrackerrow` | Notes, follow-up, salary answer, knockout Q&A |
+| `update_tracker_row` | `updatetrackerrow` | Notes, follow-up, salary answer, knockout Q&A, connections, cover letter mode, resume variant/upload/form, latest word, contact, SHADE, priority, flag |
 | `approve_all_roles` | `approveallroles` | **User-only** |
 | `approve_all_packets` | `approveallpackets` | **User-only**; sends nothing itself |
 | `set_job_status` | `setjobstatus` | **User-only**: approve, skip, pending |
@@ -164,7 +164,7 @@ snake_case; the server also accepts the action spellings
 | `evaluate_lead_quality` | `evaluateleadquality` | Read-only lead-quality / ghost-risk screen, deductions listed |
 | `extract_lead_intel` | `extractleadintel` | Read-only structured facts from a posting; missing stays null |
 | `get_pending_approvals` | `getpendingapprovals` | Read-only roles/packets awaiting the user |
-| `get_tracker_summary` | `gettrackersummary` | Read-only funnel counts and response rate |
+| `get_tracker_summary` | `gettrackersummary` | Read-only funnel counts, response rate, status-pill counts |
 | `ats_fetch` | `atsfetch` | Read-only public ATS board parse; no network unless `JAW_ATS_ALLOW_NETWORK=1`, else honest `unavailable` |
 | `provider_capabilities` | `providercapabilities` | Read-only probe: connected/missing, connect links, free allowances, budget caps. Calls no provider |
 | `top10_strong_fits` | `top10strongfits` | Read-only Top 10 strong fits table; stored jobs first, provider tiers fill gaps, tier named |

@@ -386,10 +386,28 @@ _RESPONSE_STAGES = ("responded", "interview", "offer", "rejected",
                     "assessment")
 
 
+_DISPLAY_STATUS = {
+    "applied": "sent", "awaiting_response": "sent",
+    "responded": "sent", "screening": "phone call",
+    "interview": "interview", "take_home": "interview",
+    "assessment": "interview", "final_interview": "interview",
+    "final": "interview", "offer": "offer", "accepted": "offer",
+    "rejected": "rejection", "withdrawn": "withdrawn",
+    "skipped": "skipped", "filtered": "filtered",
+    "ghosted_presumed_closed": "presumed closed",
+}
+
+
 def get_tracker_summary(jobs, now=None):
-    """Funnel counts and response rate over tracker rows (job dicts)."""
+    """Funnel counts and response rate over tracker rows (job dicts).
+
+    Also counts the tracker status pills (rejection, sent, phone
+    call, pending, interview, offer) and how many rows carry a latest
+    word or a SHADE note. Read-only.
+    """
     jobs = jobs or []
-    by_stage, by_ring, by_source = {}, {}, {}
+    by_stage, by_ring, by_source, by_display_status = {}, {}, {}, {}
+    with_latest_word = with_shade = 0
     applied = responses = 0
     fits = []
     for job in jobs:
@@ -403,10 +421,18 @@ def get_tracker_summary(jobs, now=None):
             applied += 1
         if stage in _RESPONSE_STAGES or job.get("responded_at"):
             responses += 1
+        pill = _DISPLAY_STATUS.get(stage, "pending")
+        by_display_status[pill] = by_display_status.get(pill, 0) + 1
+        if job.get("latest_word"):
+            with_latest_word += 1
+        if job.get("shade"):
+            with_shade += 1
         if isinstance(job.get("fit_score"), (int, float)):
             fits.append(float(job["fit_score"]))
     return {
         "total": len(jobs), "by_stage": by_stage, "by_ring": by_ring,
+        "by_display_status": by_display_status,
+        "with_latest_word": with_latest_word, "with_shade": with_shade,
         "by_source": by_source, "applied": applied, "responses": responses,
         "response_rate": (round(responses / applied, 3) if applied else None),
         "fit": {"count": len(fits),
