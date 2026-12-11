@@ -341,7 +341,8 @@ class App:
         counts = "".join(
             f'<div class="count"><b>{len(buckets[k])}</b>{labels[k]}</div>'
             for k in labels)
-        body = [f"<h2>Pipeline</h2><div class=\"counts\">{counts}</div>"]
+        body = [f"<h2>Pipeline</h2><div class=\"counts\">{counts}</div>",
+                self.throughput_card(buckets, packets)]
         for key, label in labels.items():
             if not buckets[key]:
                 continue
@@ -350,6 +351,35 @@ class App:
                 body.append(self.pipeline_card(handler, job,
                                                by_job.get(job["id"], [])))
         return self.page(handler, "Pipeline", "".join(body), "pipeline")
+
+    def throughput_card(self, buckets, packets):
+        """Queue ages, items per hour, oldest age, ETA to drain."""
+        import importlib.util
+        path = (Path(__file__).resolve().parent.parent
+                / "pipeline" / "throughput.py")
+        spec = importlib.util.spec_from_file_location(
+            "jaw_throughput", path)
+        throughput = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = throughput
+        spec.loader.exec_module(throughput)
+        queued = (buckets["awaiting_tailoring"] + buckets["ready"]
+                  + buckets["checklist_blocked"])
+        completed = [p.get("created_at") for p in packets]
+        completed += [j.get("applied_at") for j in buckets["applied"]]
+        metrics = throughput.queue_metrics(queued, completed)
+        ages = ", ".join(throughput.format_age(a)
+                         for a in metrics["ages_seconds"][:10])
+        return (
+            '<div class="card"><h3>Throughput</h3>'
+            f'<div class="meta">Queued: {metrics["queued_count"]}. '
+            f'Oldest in queue: {esc(metrics["oldest_age"])}. '
+            f'Items per hour: {metrics["items_per_hour"]:g}. '
+            f'ETA to drain: {esc(metrics["eta"])}.</div>'
+            f'<div class="meta">Queue ages, oldest first: '
+            f'{esc(ages or "queue empty")}.</div>'
+            '<div class="meta">Passes run every 10 minutes, at least '
+            '15 items per pass, at most 5 workers at once. A timeout '
+            'leaves items queued, never failed.</div></div>')
 
     def pipeline_card(self, handler, job, packets):
         parts = [self.job_card(handler, job, actions=False)[:-6]]  # strip </div>
