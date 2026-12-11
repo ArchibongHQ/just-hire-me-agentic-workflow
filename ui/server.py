@@ -24,6 +24,11 @@ Safety model, same as the MCP layer:
 - Needs-handoff roles are discarded, not parked: Pipeline shows
   them in their own Discarded section with the reason, out of
   every active count, and they offer no approve action.
+- Every list is paged server-side (?per=10/25/50, ?p_<section>=N)
+  and every table sits in a bounded panel with a sticky header,
+  so no tab grows into endless scroll. Density and theme are
+  query params saved to a cookie; dark follows the system by
+  default. No JavaScript is needed for any of it.
 - The Providers page is read-only and spends nothing: capability
   probe, Top 10 strong fits and best paying tables from stored jobs,
   the corpus salary benchmark card, exec cards, and outreach drafts.
@@ -43,7 +48,7 @@ import sys
 from http import cookies
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlencode, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "state"))
 sys.path.append(str(Path(__file__).resolve().parent.parent))
@@ -146,65 +151,179 @@ def _load_tracker_helper():
 _TRACKER = _load_tracker_helper()
 
 CSS = """
-:root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5b6b7a;--line:#dde3e8;
---accent:#14532d;--accent2:#166534;--warn:#92400e;--bad:#991b1b;--chip:#eef2f5}
-*{box-sizing:border-box}body{margin:0;font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;
-background:var(--bg);color:var(--ink)}
-header{background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;
-display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+/* Design system. Skills applied: baseline-ui, fixing-accessibility,
+   web-design-guidelines, fixing-motion-performance, fix-layout-shift,
+   mobile-native, emil-design-eng, apple-design, design-taste-frontend,
+   impeccable. Type scale 12/13/15/17/20, spacing on a 4/8 rhythm,
+   one accent, no gradients, transform/opacity motion only. */
+:root{color-scheme:light;
+--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#4b5b6a;--line:#cbd5dd;
+--accent:#14532d;--accent2:#166534;--on-accent:#fff;--warn:#92400e;
+--bad:#991b1b;--chip:#eef2f5;--focus:#1d4ed8;
+--good-bg:#dcfce7;--good-ink:#14532d;--warn-bg:#fef3c7;--warn-ink:#713f12;
+--bad-bg:#fee2e2;--bad-ink:#7f1d1d;--sent-bg:#dbeafe;--sent-ink:#1e3a5f;
+--interview-bg:#e0e7ff;--interview-ink:#312e81;--phone-bg:#fae8ff;
+--phone-ink:#581c87;--shadow:0 1px 2px rgb(23 32 42/.06);
+--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;
+--pad-card:16px;--pad-cell:6px 8px;--header-h:64px}
+html[data-theme="dark"]{color-scheme:dark;
+--bg:#0f141a;--card:#171e27;--ink:#e8eef4;--muted:#a9bccb;--line:#33465a;
+--accent:#4ade80;--accent2:#15803d;--on-accent:#fff;--warn:#fbbf24;
+--bad:#b91c1c;--chip:#243140;--focus:#7dd3fc;
+--good-bg:#14532d;--good-ink:#dcfce7;--warn-bg:#713f12;--warn-ink:#fef3c7;
+--bad-bg:#7f1d1d;--bad-ink:#fee2e2;--sent-bg:#1e3a5f;--sent-ink:#dbeafe;
+--interview-bg:#312e81;--interview-ink:#e0e7ff;--phone-bg:#581c87;
+--phone-ink:#fae8ff;--shadow:0 1px 2px rgb(0 0 0/.4)}
+@media(prefers-color-scheme:dark){html[data-theme="auto"]{color-scheme:dark;
+--bg:#0f141a;--card:#171e27;--ink:#e8eef4;--muted:#a9bccb;--line:#33465a;
+--accent:#4ade80;--accent2:#15803d;--on-accent:#fff;--warn:#fbbf24;
+--bad:#b91c1c;--chip:#243140;--focus:#7dd3fc;
+--good-bg:#14532d;--good-ink:#dcfce7;--warn-bg:#713f12;--warn-ink:#fef3c7;
+--bad-bg:#7f1d1d;--bad-ink:#fee2e2;--sent-bg:#1e3a5f;--sent-ink:#dbeafe;
+--interview-bg:#312e81;--interview-ink:#e0e7ff;--phone-bg:#581c87;
+--phone-ink:#fae8ff;--shadow:0 1px 2px rgb(0 0 0/.4)}}
+html[data-theme="light"]{color-scheme:light}
+html[data-density="compact"]{--pad-card:10px;--pad-cell:3px 8px;--s4:10px}
+*{box-sizing:border-box}
+html{overflow-x:hidden;scroll-padding-top:calc(var(--header-h) + 56px)}
+body{margin:0;font:15px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",
+Roboto,"Helvetica Neue",Arial,sans-serif;background:var(--bg);
+color:var(--ink);overflow-x:hidden;-webkit-tap-highlight-color:transparent;
+touch-action:manipulation}
+h1,h2,h3{text-wrap:balance;line-height:1.25}
+p,.meta{text-wrap:pretty}
+.skip{position:absolute;left:var(--s2);top:-64px;z-index:60;
+background:var(--card);color:var(--ink);border:2px solid var(--focus);
+border-radius:8px;padding:10px 14px;min-height:40px}
+.skip:focus{top:var(--s2)}
+:focus-visible{outline:3px solid var(--focus);outline-offset:2px;
+border-radius:4px}
+header{position:sticky;top:0;z-index:40;background:var(--card);
+border-bottom:1px solid var(--line);
+padding:10px max(16px,env(safe-area-inset-right)) 10px
+max(16px,env(safe-area-inset-left));
+display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;
+min-height:var(--header-h)}
 header h1{font-size:18px;margin:0}header .sub{color:var(--muted);font-size:13px}
-nav{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto}
-nav a{padding:6px 12px;border-radius:999px;text-decoration:none;color:var(--ink);
-border:1px solid var(--line);background:var(--card);font-size:14px}
-nav a.on{background:var(--accent);color:#fff;border-color:var(--accent)}
-main{max-width:1080px;margin:0 auto;padding:16px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;
-padding:14px 16px;margin:0 0 12px}
+nav{display:flex;flex-wrap:wrap;gap:6px;margin-left:auto;min-width:0}
+nav a,.pager a,.pager span.off,.prefs a{display:inline-flex;align-items:center;
+min-height:40px;padding:6px 12px;border-radius:999px;text-decoration:none;
+color:var(--ink);border:1px solid var(--line);background:var(--card);
+font-size:14px;transition:transform 150ms ease-out,opacity 150ms ease-out}
+nav a:hover,.pager a:hover,.prefs a:hover{opacity:.82}
+nav a:active,.pager a:active,.prefs a:active,button:active{transform:scale(.98)}
+nav a.on{background:var(--accent2);color:var(--on-accent);
+border-color:var(--accent2);font-weight:600}
+.prefs{display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+font-size:13px;color:var(--muted)}
+.prefs a[aria-current="true"]{background:var(--chip);font-weight:700;
+border-color:var(--muted)}
+main{max-width:1080px;margin:0 auto;
+padding:16px max(16px,env(safe-area-inset-right))
+calc(24px + env(safe-area-inset-bottom))
+max(16px,env(safe-area-inset-left));min-width:0}
+footer{max-width:1080px;margin:0 auto;padding:0 16px 32px;
+color:var(--muted);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;
+padding:var(--pad-card);margin:0 0 12px;box-shadow:var(--shadow);
+min-width:0;overflow-wrap:break-word}
 .card h3{margin:0 0 4px;font-size:16px}.meta{color:var(--muted);font-size:13px}
-.chip{display:inline-block;background:var(--chip);border-radius:999px;
-padding:1px 9px;font-size:12px;margin:2px 4px 2px 0}
-.chip.good{background:#dcfce7}.chip.warn{background:#fef3c7}.chip.bad{background:#fee2e2}
-button{background:var(--accent2);color:#fff;border:0;border-radius:8px;
-padding:7px 14px;font-size:14px;cursor:pointer}
-button.ghost{background:var(--card);color:var(--ink);border:1px solid var(--line)}
-button.danger{background:var(--bad)}
+.chip{display:inline-block;background:var(--chip);color:var(--ink);
+border-radius:999px;padding:2px 9px;font-size:12px;margin:2px 4px 2px 0;
+white-space:nowrap;font-variant-numeric:tabular-nums}
+.chip.good{background:var(--good-bg);color:var(--good-ink)}
+.chip.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.chip.bad{background:var(--bad-bg);color:var(--bad-ink)}
+button{background:var(--accent2);color:var(--on-accent);border:0;
+border-radius:8px;padding:8px 14px;min-height:40px;font-size:14px;
+cursor:pointer;transition:transform 150ms ease-out,opacity 150ms ease-out}
+button:hover{opacity:.9}
+button.ghost{background:var(--card);color:var(--ink);
+border:1px solid var(--line)}
+button.danger{background:var(--bad);color:#fff}
 form.inline{display:inline-block;margin:4px 6px 0 0}
-input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);
-border-radius:8px;max-width:100%}textarea{width:100%}
+input,select,textarea{font:inherit;font-size:16px;min-height:40px;
+padding:7px 9px;border:1px solid var(--line);border-radius:8px;
+max-width:100%;background:var(--card);color:var(--ink)}
+textarea{width:100%}
 label{display:block;font-size:13px;color:var(--muted);margin:10px 0 3px}
-table{border-collapse:collapse;width:100%;font-size:13px}
-th,td{border-bottom:1px solid var(--line);padding:6px 8px;text-align:left;
-vertical-align:top;overflow-wrap:break-word}
-th{white-space:nowrap}.chip{white-space:nowrap}
-.scroll{overflow-x:auto}
+label:has(>input[type=checkbox]){display:flex;gap:8px;align-items:center;
+min-height:40px;color:var(--ink);font-size:14px;cursor:pointer}
+input[type=checkbox]{width:20px;height:20px;min-height:20px;
+accent-color:var(--accent2);flex:none}
+table{border-collapse:collapse;width:100%;font-size:13px;
+font-variant-numeric:tabular-nums}
+th,td{border-bottom:1px solid var(--line);padding:var(--pad-cell);
+text-align:left;vertical-align:top;overflow-wrap:break-word}
+th{white-space:nowrap;background:var(--card)}
+thead th{position:sticky;top:0;z-index:3}
+/* Bounded panels: no list or table grows the page without limit. */
+.scroll{overflow:auto;max-height:min(70dvh,640px);
+overscroll-behavior:contain;scrollbar-gutter:stable;border-radius:8px}
+.scroll:focus-visible{outline-offset:-3px}
 .notice{border-radius:10px;padding:10px 14px;margin:0 0 12px;font-size:14px}
-.notice.ok{background:#dcfce7}.notice.err{background:#fee2e2}
-.counts{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
-.count{background:var(--card);border:1px solid var(--line);border-radius:10px;
-padding:8px 14px}.count b{font-size:20px;display:block}
-details{margin-top:8px}summary{cursor:pointer;color:var(--accent2);font-size:14px}
+.notice.ok{background:var(--good-bg);color:var(--good-ink)}
+.notice.err{background:var(--bad-bg);color:var(--bad-ink)}
+.counts{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px;
+font-variant-numeric:tabular-nums}
+.counts.toolbar{position:sticky;top:var(--header-h);z-index:30;
+background:var(--bg);padding:8px 0}
+.count{background:var(--card);border:1px solid var(--line);
+border-radius:10px;padding:8px 14px;min-height:64px}
+.count b{font-size:20px;display:block;line-height:1.2}
+.pager{display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+margin:8px 0 16px;font-size:13px;color:var(--muted);
+font-variant-numeric:tabular-nums}
+.pager .showing{font-weight:600;color:var(--ink);margin-right:4px}
+.pager span.off{opacity:.45}
+.pager a[aria-current="true"]{background:var(--chip);font-weight:700;
+border-color:var(--muted)}
+details{margin-top:8px}
+summary{cursor:pointer;color:var(--accent);font-size:14px;
+min-height:40px;display:flex;align-items:center}
 pre{white-space:pre-wrap;word-break:break-word;background:var(--chip);
-border-radius:8px;padding:10px;font-size:13px}
-h2{font-size:17px;margin:22px 0 10px}h2:first-child{margin-top:0}
-a{overflow-wrap:anywhere}
+color:var(--ink);border-radius:8px;padding:10px;font-size:13px;
+max-height:min(60dvh,480px);overflow:auto;overscroll-behavior:contain}
+h2{font-size:17px;margin:24px 0 10px;scroll-margin-top:calc(var(--header-h) + 8px)}
+h2:first-child{margin-top:0}
+a{overflow-wrap:anywhere;color:var(--accent)}
 table.stack td:first-child{font-weight:600}
 table.tracker{min-width:3400px}
 table.tracker th{white-space:nowrap}
-table.tracker td{min-width:88px}
-.pill{display:inline-block;border-radius:999px;padding:1px 9px;
-font-size:12px;background:var(--chip);white-space:nowrap}
-.pill.sent{background:#dbeafe}.pill.pending{background:#fef3c7}
-.pill.rejection{background:#fee2e2}.pill.offer{background:#dcfce7}
-.pill.interview{background:#e0e7ff}.pill.phone{background:#fae8ff}
-@media(max-width:640px){main{padding:10px}nav{margin-left:0}button{padding:8px 12px}
+table.tracker td{min-width:88px;background:var(--card)}
+table.tracker th:nth-child(1),table.tracker td:nth-child(1){
+position:sticky;left:0;z-index:2;min-width:56px;width:56px}
+table.tracker th:nth-child(2),table.tracker td:nth-child(2){
+position:sticky;left:56px;z-index:2;min-width:180px;width:180px;
+box-shadow:1px 0 0 var(--line)}
+table.tracker thead th:nth-child(1),table.tracker thead th:nth-child(2){z-index:5}
+.pill{display:inline-block;border-radius:999px;padding:2px 9px;
+font-size:12px;background:var(--chip);color:var(--ink);white-space:nowrap}
+.pill.sent{background:var(--sent-bg);color:var(--sent-ink)}
+.pill.pending{background:var(--warn-bg);color:var(--warn-ink)}
+.pill.rejection{background:var(--bad-bg);color:var(--bad-ink)}
+.pill.offer{background:var(--good-bg);color:var(--good-ink)}
+.pill.interview{background:var(--interview-bg);color:var(--interview-ink)}
+.pill.phone{background:var(--phone-bg);color:var(--phone-ink)}
+.skeleton{min-height:96px;border-radius:12px;background:var(--chip);
+opacity:.6}
+@media(max-width:640px){main{padding:10px}nav{margin-left:0}
+:root{--header-h:118px}
+.counts.toolbar{position:static}
+button{padding:8px 12px}
 .scroll{overflow-x:visible}
+.scroll.tracker-panel{overflow:auto}
 table.stack,table.stack tbody,table.stack tr,table.stack td{display:block;width:100%}
 table.stack thead{display:none}
 table.stack tr{border-bottom:2px solid var(--line);padding:6px 0}
 table.stack td{border-bottom:0;padding:3px 8px}
 table.stack td::before{content:attr(data-label);display:block;color:var(--muted);
 font-size:12px}}
+@media(prefers-reduced-motion:reduce){
+*,*::before,*::after{transition:none!important;animation:none!important;
+scroll-behavior:auto!important}}
 """
+
 
 
 def _writing_pass(text, kind="prose", master=None, voice_sample=None):
@@ -271,15 +390,108 @@ class App:
                     "to make changes. Nothing was changed.")
         return None
 
+
+    # -- pagination and display prefs --------------------------------
+    # Server-side only, no JavaScript: state lives in query params
+    # (web-design-guidelines: URL reflects state), so every page of
+    # every list is linkable and the page height stays bounded no
+    # matter how many roles the hunt finds.
+    def _query(self, handler):
+        return parse_qs(urlparse(handler.path).query)
+
+    def _prefs(self, handler):
+        """Density and theme: query param wins, then cookie, then
+        comfortable and auto (system). A param choice is saved to a
+        cookie so it survives navigation and form redirects."""
+        query = self._query(handler)
+        jar = cookies.SimpleCookie(handler.headers.get("Cookie", ""))
+        saved = jar["jaw_prefs"].value if "jaw_prefs" in jar else ""
+        parts = (saved.split(":") + ["", ""])[:2]
+        density = query.get("density", [parts[0]])[0]
+        theme = query.get("theme", [parts[1]])[0]
+        density = density if density in ("comfortable", "compact") \
+            else "comfortable"
+        theme = theme if theme in ("auto", "light", "dark") else "auto"
+        if "density" in query or "theme" in query:
+            handler.pref_cookie = (
+                f"jaw_prefs={density}:{theme}; SameSite=Strict; "
+                "Path=/; Max-Age=31536000")
+        return density, theme
+
+    def _link(self, handler, updates, anchor=""):
+        """Current path with query params updated, others preserved."""
+        query = {k: v[0] for k, v in self._query(handler).items()
+                 if k not in ("ok", "err")}
+        for key, value in updates.items():
+            if value is None:
+                query.pop(key, None)
+            else:
+                query[key] = str(value)
+        path = urlparse(handler.path).path or "/review"
+        href = path + ("?" + urlencode(query) if query else "")
+        return href + ("#" + anchor if anchor else "")
+
+    def paginate(self, handler, items, key, label, default_per=10):
+        """Slice one list and build its pager. Returns (page_items,
+        pager_html). Page size comes from ?per= (10, 25 or 50);
+        the page number from ?p_<key>=, clamped to the real range
+        so a stale link never shows an empty page."""
+        query = self._query(handler)
+        try:
+            per = int(query.get("per", [default_per])[0])
+        except ValueError:
+            per = default_per
+        if per not in (10, 25, 50):
+            per = default_per
+        total = len(items)
+        pages = max(1, -(-total // per))
+        try:
+            page_no = int(query.get(f"p_{key}", [1])[0])
+        except ValueError:
+            page_no = 1
+        page_no = min(max(1, page_no), pages)
+        start = (page_no - 1) * per
+        page_items = items[start:start + per]
+        first = start + 1 if total else 0
+        last = start + len(page_items)
+        anchor = f"sec-{key}"
+        def nav_link(text, target, aria):
+            if target is None:
+                return (f'<span class="off" aria-disabled="true">'
+                        f'{text}</span>')
+            return (f'<a href="{esc(self._link(handler, {f"p_{key}": target}, anchor))}" '
+                    f'aria-label="{esc(aria)}">{text}</a>')
+        per_links = "".join(
+            f'<a href="{esc(self._link(handler, {"per": n, f"p_{key}": 1}, anchor))}"'
+            + (' aria-current="true"' if n == per else "")
+            + f' aria-label="Show {n} per page">{n}</a>'
+            for n in (10, 25, 50))
+        pager = (
+            f'<nav class="pager" aria-label="Pagination: {esc(label)}">'
+            f'<span class="showing">Showing {first}-{last} of {total}</span>'
+            f'<span>Page {page_no} of {pages}</span>'
+            + nav_link("First", 1 if page_no > 1 else None,
+                       f"First page of {label}")
+            + nav_link("Previous", page_no - 1 if page_no > 1 else None,
+                       f"Previous page of {label}")
+            + nav_link("Next", page_no + 1 if page_no < pages else None,
+                       f"Next page of {label}")
+            + nav_link("Last", pages if page_no < pages else None,
+                       f"Last page of {label}")
+            + f'<span>Per page:</span>{per_links}</nav>')
+        return page_items, pager
+
     # -- page shell ---------------------------------------------------
     def page(self, handler, title, body, active=""):
         sess = self.session(handler)
+        density, theme = self._prefs(handler)
         tabs = [("review", "Review"), ("pipeline", "Pipeline"),
                 ("providers", "Providers"), ("referrals", "Referrals"),
                 ("tracker", "Tracker"), ("settings", "Settings")]
         nav = "".join(
-            f'<a href="/{key}" class="{"on" if key == active else ""}">'
-            f"{label}</a>" for key, label in tabs)
+            f'<a href="/{key}" class="{"on" if key == active else ""}"'
+            + (' aria-current="page"' if key == active else "")
+            + f">{label}</a>" for key, label in tabs)
         if sess["unlocked"]:
             auth = ('<span class="chip good">Unlocked</span>'
                     f'<form class="inline" method="post" action="/lock">'
@@ -289,23 +501,67 @@ class App:
             auth = (f'<form class="inline" method="post" action="/unlock">'
                     f'<input type="hidden" name="csrf" value="{sess["csrf"]}">'
                     f'<input type="password" name="token" '
+                    f'aria-label="User token" '
                     f'placeholder="User token" autocomplete="current-password"> '
                     f'<button>Unlock</button></form>')
-        query = parse_qs(urlparse(handler.path).query)
+        def pref_links(param, options, current, label):
+            links = "".join(
+                f'<a href="{esc(self._link(handler, {param: value}))}"'
+                + (' aria-current="true"' if value == current else "")
+                + f'>{text}</a>' for value, text in options)
+            return f'<span>{label}:</span>{links}'
+        prefs = ('<div class="prefs" role="group" '
+                 'aria-label="Display settings">'
+                 + pref_links("density",
+                              [("comfortable", "Comfortable"),
+                               ("compact", "Compact")],
+                              density, "Density")
+                 + pref_links("theme",
+                              [("auto", "Auto"), ("light", "Light"),
+                               ("dark", "Dark")],
+                              theme, "Theme")
+                 + "</div>")
+        query = self._query(handler)
         notice = ""
         if query.get("ok"):
-            notice = f'<div class="notice ok">{esc(query["ok"][0])}</div>'
+            notice = (f'<div class="notice ok" role="status">'
+                      f'{esc(query["ok"][0])}</div>')
         if query.get("err"):
-            notice = f'<div class="notice err">{esc(query["err"][0])}</div>'
-        return ("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\">"
-                "<meta name=\"viewport\" content=\"width=device-width, "
-                "initial-scale=1\">"
+            notice = (f'<div class="notice err" role="alert">'
+                      f'{esc(query["err"][0])}</div>')
+        favicon = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/"
+                   "2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' "
+                   "height='32' rx='7' fill='%23166534'/%3E%3Ctext x='16' "
+                   "y='22' font-size='17' font-family='sans-serif' "
+                   "font-weight='bold' fill='white' "
+                   "text-anchor='middle'%3EJ%3C/text%3E%3C/svg%3E")
+        return ("<!DOCTYPE html>"
+                f'<html lang="en" data-theme="{theme}" '
+                f'data-density="{density}"><head>'
+                '<meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width, '
+                'initial-scale=1, viewport-fit=cover">'
+                '<meta name="description" content="Just Hire Me board: '
+                'review, approve and track job applications. Local '
+                'first, nothing sends without your approval.">'
+                '<meta name="color-scheme" content="light dark">'
+                '<meta name="theme-color" media="(prefers-color-scheme: '
+                'light)" content="#f6f7f9">'
+                '<meta name="theme-color" media="(prefers-color-scheme: '
+                'dark)" content="#0f141a">'
+                f'<link rel="icon" href="{favicon}">'
                 f"<title>{esc(title)}: Just Hire Me</title>"
                 f"<style>{CSS}</style></head><body>"
+                '<a class="skip" href="#main">Skip to main content</a>'
                 f"<header><h1>Just Hire Me</h1>"
-                f"<span class=\"sub\">Review and approve applications</span>"
-                f"{auth}<nav>{nav}</nav></header>"
-                f"<main>{notice}{body}</main></body></html>")
+                f'<span class="sub">Review and approve applications</span>'
+                f'{auth}{prefs}'
+                f'<nav aria-label="Primary">{nav}</nav></header>'
+                f'<main id="main" tabindex="-1">{notice}{body}</main>'
+                "<footer>Local board. Lists are paged and panels are "
+                "bounded, so no tab scrolls forever. Nothing sends "
+                "without your approval.</footer>"
+                "</body></html>")
 
     def csrf(self, handler):
         return self.session(handler)["csrf"]
@@ -364,7 +620,13 @@ class App:
         jobs = [j for j in self.store.list_jobs()
                 if stage(j) in ("awaiting_approval", "manual_browse")]
         queue = [j for j in jobs if stage(j) == "awaiting_approval"]
-        body = ['<h2>Review</h2><p class="meta">Roles waiting for your decision</p>']
+        manual = len(jobs) - len(queue)
+        body = ['<h2>Review</h2><p class="meta">Roles waiting for your '
+                'decision</p><div class="counts toolbar">'
+                f'<div class="count"><b>{len(jobs)}</b>Waiting</div>'
+                f'<div class="count"><b>{len(queue)}</b>Auto-queue</div>'
+                f'<div class="count"><b>{manual}</b>Manual browse</div>'
+                '</div>']
         if queue:
             body.append(
                 '<div class="card"><h3>Approve all</h3>'
@@ -385,8 +647,13 @@ class App:
             group.sort(key=lambda j: (-(j.get("fit_score") or 0), j["id"]))
             if not group:
                 continue
-            body.append(f"<h2>{esc(RING_LABELS[ring])} ({len(group)})</h2>")
-            body += [self.job_card(handler, j) for j in group]
+            page_group, pager = self.paginate(
+                handler, group, ring, RING_LABELS[ring])
+            body.append(f'<h2 id="sec-{ring}">{esc(RING_LABELS[ring])} '
+                        f'({len(group)})</h2>')
+            body.append(pager)
+            body += [self.job_card(handler, j) for j in page_group]
+            body.append(pager)
         return self.page(handler, "Review", "".join(body), "review")
 
     # -- Pipeline -----------------------------------------------------
@@ -424,7 +691,7 @@ class App:
         counts = "".join(
             f'<div class="count"><b>{len(buckets[k])}</b>{labels[k]}</div>'
             for k in labels)
-        body = [f"<h2>Pipeline</h2><div class=\"counts\">{counts}</div>",
+        body = [f"<h2>Pipeline</h2><div class=\"counts toolbar\">{counts}</div>",
                 '<p class="meta">Discarded needs-handoff roles are '
                 'out of every active queue and never counted in '
                 'sitting totals. Their records stay below with the '
@@ -434,10 +701,15 @@ class App:
         for key, label in labels.items():
             if not buckets[key]:
                 continue
-            body.append(f"<h2>{label} ({len(buckets[key])})</h2>")
-            for job in buckets[key]:
+            page_bucket, pager = self.paginate(
+                handler, buckets[key], key, label)
+            body.append(f'<h2 id="sec-{key}">{label} '
+                        f'({len(buckets[key])})</h2>')
+            body.append(pager)
+            for job in page_bucket:
                 body.append(self.pipeline_card(handler, job,
                                                by_job.get(job["id"], [])))
+            body.append(pager)
         return self.page(handler, "Pipeline", "".join(body), "pipeline")
 
     def throughput_card(self, buckets, packets):
@@ -576,7 +848,9 @@ class App:
             body += "<tr>" + "".join(
                 f'<td data-label="{esc(headers[i])}">{cell}</td>'
                 for i, cell in enumerate(row)) + "</tr>"
-        return (f'<div class="scroll"><table class="stack">'
+        return (f'<div class="scroll" tabindex="0" role="region" '
+                f'aria-label="Scrollable table">'
+                f'<table class="stack">'
                 f"<thead><tr>{head}</tr></thead>"
                 f"<tbody>{body}</tbody></table></div>")
 
@@ -721,7 +995,7 @@ class App:
                 f'<div class="meta">{esc(meta)}{linkedin}</div>'
                 f'<div>{"".join(chips)}</div>{reason_html}{email}</div>')
 
-    def outreach_drafts_html(self, context=None):
+    def outreach_drafts_html(self, handler, context=None):
         context = context or self.provider_context()
         drafts = [d for d in context.get("outreach_drafts") or []
                   if isinstance(d, dict)]
@@ -732,11 +1006,14 @@ class App:
                  '(dated, linked, in their own words), '
                  'do-not-contact clear, and a verified email before '
                  'it is ready.</div></div>']
+        page_drafts, pager = self.paginate(
+            handler, drafts, "drafts", "Outreach drafts")
+        parts.append(pager)
         if not drafts:
             parts.append('<div class="card">No outreach drafts yet. '
                          'The draft_exec_outreach tool writes one '
                          'from a dated, linked quote.</div>')
-        for draft in drafts:
+        for draft in page_drafts:
             evidence = draft.get("evidence") or {}
             checklist = draft.get("checklist") or []
             checks = "".join(
@@ -759,6 +1036,7 @@ class App:
                 f'{esc(draft.get("status") or "draft")} · drafts '
                 f'only, not sent</div><div>{checks}</div>{source}'
                 f'<pre>{esc(draft.get("body"))}</pre></div>')
+        parts.append(pager)
         return "".join(parts)
 
     def providers(self, handler):
@@ -807,15 +1085,19 @@ class App:
         body.append(self._job_table_html("Best-Paying", best))
         body.append("<h2>Salary benchmark</h2>")
         body.append(self.salary_card_html(context))
-        body.append("<h2>Hiring managers</h2>")
+        body.append('<h2 id="sec-exec">Hiring managers</h2>')
         cards = self.exec_cards(context)
+        page_cards, pager = self.paginate(
+            handler, cards, "exec", "Hiring managers")
+        body.append(pager)
         if not cards:
             body.append('<div class="card">No exec cards yet. The '
                         'find_execs tool selects the hiring manager '
                         'and VP/C-level owner with ownership '
                         'confidence shown.</div>')
-        body += [self.exec_card_html(c) for c in cards]
-        body.append(self.outreach_drafts_html(context))
+        body += [self.exec_card_html(c) for c in page_cards]
+        body.append(pager)
+        body.append(self.outreach_drafts_html(handler, context))
         return self.page(handler, "Providers", "".join(body),
                          "providers")
 
@@ -829,12 +1111,20 @@ class App:
         context = self.provider_context()
         cards = self.exec_cards(context)
         if cards:
-            body.append("<h2>Hiring managers</h2>")
-            body += [self.exec_card_html(c) for c in cards]
-        body.append(self.outreach_drafts_html(context))
+            body.append('<h2 id="sec-exec">Hiring managers</h2>')
+            page_cards, exec_pager = self.paginate(
+                handler, cards, "exec", "Hiring managers")
+            body.append(exec_pager)
+            body += [self.exec_card_html(c) for c in page_cards]
+            body.append(exec_pager)
+        body.append(self.outreach_drafts_html(handler, context))
+        body.append('<h2 id="sec-referrals">Referral list</h2>')
+        page_rows, pager = self.paginate(
+            handler, rows, "referrals", "Referrals")
+        body.append(pager)
         if not rows:
             body.append('<div class="card">No referrals yet</div>')
-        for ref in rows:
+        for ref in page_rows:
             meta = " · ".join(str(x) for x in (
                 ref.get("company"), ref.get("role"), ref.get("status"),
                 f'asked {ref["asked_date"]}' if ref.get("asked_date")
@@ -847,7 +1137,7 @@ class App:
                 f'action="/referrals/{ref["id"]}/status">'
                 f'<input type="hidden" name="csrf" '
                 f'value="{self.csrf(handler)}">'
-                f'<select name="status">'
+                f'<select name="status" aria-label="Referral status">'
                 + "".join(f'<option {"selected" if ref.get("status") == s else ""}>'
                           f'{s}</option>'
                           for s in ("draft", "asked", "replied",
@@ -856,6 +1146,7 @@ class App:
             body.append(f'<div class="card"><h3>{esc(ref.get("person_name"))}'
                         f'</h3><div class="meta">{esc(meta)}</div>{draft}'
                         f'{status_form}</div>')
+        body.append(pager)
         body.append(
             '<div class="card"><h3>Add a referral</h3>'
             f'<form method="post" action="/referrals">'
@@ -1092,10 +1383,16 @@ class App:
                 'Download JSON</a> \u00b7 '
                 '<a href="/evidence/manifest.json">'
                 'Evidence manifest</a>'
-                '<div class="meta">Every column, scroll sideways. '
+                '<div class="meta">Every column, in a bounded panel. ''Scroll sideways inside it; Position stays pinned. '
                 'SHADE is the real story behind the outcome, written '
                 'by you. A contact email shows only when verified or '
                 'entered by you, never guessed.</div></div>']
+        page_rows, pager = self.paginate(
+            handler, rows, "tracker", "Tracker rows", default_per=25)
+        body.append('<div class="counts toolbar">'
+                    f'<div class="count"><b>{len(rows)}</b>'
+                    'Tracked roles</div></div>')
+        body.append(pager)
         if not rows:
             body.append('<div class="card">No roles tracked yet.</div>')
             return self.page(handler, "Tracker", "".join(body),
@@ -1103,7 +1400,7 @@ class App:
         head = "".join(f"<th>{esc(TRACKER_LABELS.get(f, f))}</th>"
                        for f in TRACKER_FIELDS)
         lines = []
-        for row in rows:
+        for row in page_rows:
             cells = []
             for field in TRACKER_FIELDS:
                 value = row.get(field)
@@ -1117,10 +1414,13 @@ class App:
                     cells.append(f"<td>{esc(value)}</td>")
             lines.append(f"<tr>{''.join(cells)}</tr>")
         body.append(
-            f'<div class="card"><div class="scroll">'
+            f'<div class="card" id="sec-tracker">'
+            f'<div class="scroll tracker-panel" tabindex="0" '
+            f'role="region" aria-label="Tracker table, scrollable">'
             f'<table class="tracker"><thead><tr>{head}</tr></thead>'
             f'<tbody>{"".join(lines)}</tbody></table></div></div>')
-        for row in rows:
+        body.append(pager)
+        for row in page_rows:
             job = jobs.get(row["id"], {})
             fields = []
             for field in EDITABLE_TRACKER:
@@ -1137,16 +1437,19 @@ class App:
                         for option in TRACKER_SELECTS[field])
                     fields.append(
                         f'<label>{esc(label)}</label>'
-                        f'<select name="{field}">{options}</select>')
+                        f'<select name="{field}" '
+                        f'aria-label="{esc(label)}">{options}</select>')
                 elif field in ("shade", "notes"):
                     fields.append(
                         f'<label>{esc(label)}</label>'
-                        f'<textarea name="{field}" rows="3">'
+                        f'<textarea name="{field}" rows="3" '
+                        f'aria-label="{esc(label)}">'
                         f'{esc(value)}</textarea>')
                 else:
                     fields.append(
                         f'<label>{esc(label)}</label>'
-                        f'<input name="{field}" value="{esc(value)}">')
+                        f'<input name="{field}" value="{esc(value)}" '
+                        f'aria-label="{esc(label)}">')
             body.append(
                 f'<div class="card"><h3>{esc(row.get("title"))} at '
                 f'{esc(row.get("company"))}</h3>'
@@ -1628,6 +1931,7 @@ you would accept.</div>
 def make_handler(app):
     class Handler(BaseHTTPRequestHandler):
         new_session = None
+        pref_cookie = None
 
         def log_message(self, *args):
             pass
@@ -1644,6 +1948,8 @@ def make_handler(app):
                     "Set-Cookie",
                     f"jaw_session={self.new_session}; HttpOnly; "
                     "SameSite=Strict; Path=/")
+            if getattr(self, "pref_cookie", None):
+                self.send_header("Set-Cookie", self.pref_cookie)
             for key, value in (extra or {}).items():
                 self.send_header(key, value)
             self.end_headers()
@@ -1657,6 +1963,8 @@ def make_handler(app):
                     "Set-Cookie",
                     f"jaw_session={self.new_session}; HttpOnly; "
                     "SameSite=Strict; Path=/")
+            if getattr(self, "pref_cookie", None):
+                self.send_header("Set-Cookie", self.pref_cookie)
             self.end_headers()
 
         def do_GET(self):

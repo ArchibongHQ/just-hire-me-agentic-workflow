@@ -1,5 +1,6 @@
 """UI server tests: pages, token gate, approve flows, tracker export,
-and a non-PM role (Registered Nurse) flowing end to end."""
+pagination bounds, design system, and a non-PM role (Registered
+Nurse) flowing end to end."""
 
 import http.client
 import json
@@ -351,6 +352,157 @@ class UiTest(unittest.TestCase):
         _, _, page = self.client.request("GET", "/settings")
         self.assertIn("Voice sample", page)
         self.assertIn("No detector promise", page)
+
+    # -- pagination and design system (v0.4.9) -----------------------
+    def _seed_many(self, count=23):
+        for i in range(count):
+            self.store.save_job({
+                "company": f"Example Pager {i:02d}",
+                "title": f"Paged Role {i:02d}",
+                "location": "Remote", "source": "Example board",
+                "job_url": f"https://example.com/jobs/paged-{i}",
+                "apply_url": f"https://example.com/jobs/paged-{i}/apply",
+                "fit_score": 50 + i, "status": "pending",
+                "workflow_stage": "awaiting_approval", "ring": "ring1"})
+
+    def test_review_pagination_bounds_and_disjoint_pages(self):
+        self._seed_many(23)
+        _, _, page1 = self.client.request("GET", "/review")
+        # Ring 1 holds the 23 seeded roles plus the demo nurse and PM.
+        self.assertIn("Showing 1-10 of 25", page1)
+        self.assertIn("Page 1 of 3", page1)
+        self.assertIn('aria-label="Pagination:', page1)
+        self.assertIn("Per page:", page1)
+        titles1 = set(re.findall(r"Paged Role \d+", page1))
+        self.assertLessEqual(len(titles1), 10)
+        _, _, page2 = self.client.request(
+            "GET", "/review?p_ring1=2&density=compact")
+        self.assertIn("Showing 11-20 of 25", page2)
+        self.assertIn("Page 2 of 3", page2)
+        titles2 = set(re.findall(r"Paged Role \d+", page2))
+        self.assertTrue(titles1.isdisjoint(titles2))
+        # Other params survive in pager links.
+        self.assertIn("density=compact", page2)
+        self.assertIn("p_ring1=3", page2)
+        self.assertIn("p_ring1=1", page2)
+        # Page size selector and clamping past the end.
+        _, _, big = self.client.request("GET", "/review?per=50")
+        self.assertIn("Showing 1-25 of 25", big)
+        _, _, clamped = self.client.request("GET", "/review?p_ring1=99")
+        self.assertIn("Page 3 of 3", clamped)
+        _, _, bad = self.client.request("GET", "/review?per=7&p_ring1=x")
+        self.assertIn("Showing 1-10 of 25", bad)
+
+    def test_tracker_pagination_table_and_edit_cards(self):
+        self._seed_many(30)
+        _, _, page1 = self.client.request("GET", "/tracker")
+        total = len(self.store.list_jobs())
+        self.assertIn(f"Showing 1-25 of {total}", page1)
+        self.assertEqual(page1.count("Edit tracker fields"), 25)
+        _, _, page2 = self.client.request(
+            "GET", "/tracker?p_tracker=2")
+        self.assertIn(f"Showing 26-{total} of {total}", page2)
+        self.assertEqual(page2.count("Edit tracker fields"),
+                         total - 25)
+        self.assertIn("tracker-panel", page1)
+        self.assertIn("table.tracker td:nth-child(2)", page1)
+
+    def test_pipeline_referrals_providers_pagination(self):
+        for i in range(12):
+            self.store.add_referral({
+                "person_name": f"Paged Person {i:02d}",
+                "company": "Example Co", "role": "Nurse",
+                "status": "draft", "draft_message": "Hello."})
+        _, _, page = self.client.request("GET", "/referrals")
+        self.assertIn("Showing 1-10 of 13", page)
+        _, _, page2 = self.client.request(
+            "GET", "/referrals?p_referrals=2")
+        self.assertIn("Showing 11-13 of 13", page2)
+        cards = [{"name": f"Exec {i:02d}", "title": "Manager",
+                  "company": "Example Co", "ownership_confidence": 0.5,
+                  "do_not_contact": False, "email_verified": False}
+                 for i in range(14)]
+        self.store.set_setting("exec_cards", cards)
+        _, _, providers = self.client.request("GET", "/providers")
+        self.assertIn("Showing 1-10 of 14", providers)
+        _, _, providers2 = self.client.request(
+            "GET", "/providers?p_exec=2")
+        self.assertIn("Exec 13", providers2)
+        self.assertNotIn("Exec 00", providers2)
+        self._seed_many(12)
+        for job in self.store.list_jobs():
+            if job["title"].startswith("Paged Role"):
+                self.store.set_job_status(job["id"], "approved",
+                                          decided_by="user")
+                self.store.update_job(job["id"],
+                                      workflow_stage="approved")
+        _, _, pipeline = self.client.request("GET", "/pipeline")
+        self.assertIn("Showing 1-10 of 12", pipeline)
+        _, _, pipeline2 = self.client.request(
+            "GET", "/pipeline?p_awaiting_tailoring=2")
+        self.assertIn("Showing 11-12 of 12", pipeline2)
+
+    def test_design_system_css_and_landmarks(self):
+        _, _, page = self.client.request("GET", "/review")
+        for needle in ('class="skip" href="#main"', 'id="main"',
+                       'aria-label="Primary"', 'aria-current="page"',
+                       'name="description"', 'name="theme-color"',
+                       'name="color-scheme"', 'rel="icon"',
+                       "data:image/svg+xml",
+                       ":focus-visible{outline:3px",
+                       "position:sticky;top:0",
+                       ".scroll{overflow:auto;max-height:min(70dvh,640px)",
+                       "thead th{position:sticky",
+                       "prefers-color-scheme:dark",
+                       "prefers-reduced-motion:reduce",
+                       "text-wrap:balance", "tabular-nums",
+                       "min-height:40px", "font-size:16px",
+                       "env(safe-area-inset", "scale(.98)",
+                       "transition:transform 150ms ease-out",
+                       "overscroll-behavior:contain",
+                       "-webkit-tap-highlight-color:transparent"):
+            self.assertIn(needle, page)
+        self.assertNotIn("transition:all", page)
+
+    def test_density_and_theme_params_and_cookie(self):
+        _, _, page = self.client.request(
+            "GET", "/review?density=compact&theme=dark")
+        self.assertIn('data-density="compact"', page)
+        self.assertIn('data-theme="dark"', page)
+        # Cookie carries the choice to the next page. The test
+        # client keeps the last Set-Cookie, so pass it explicitly.
+        self.client.cookie = "jaw_prefs=compact:dark"
+        _, _, page = self.client.request("GET", "/pipeline")
+        self.assertIn('data-density="compact"', page)
+        self.assertIn('data-theme="dark"', page)
+        _, _, page = self.client.request(
+            "GET", "/review?density=bogus&theme=bogus")
+        self.assertIn('data-density="comfortable"', page)
+        self.assertIn('data-theme="auto"', page)
+
+    def test_contrast_ratios_meet_wcag_aa(self):
+        def lum(hex_color):
+            channels = [int(hex_color[i:i + 2], 16) / 255
+                        for i in (1, 3, 5)]
+            channels = [c / 12.92 if c <= 0.03928
+                        else ((c + 0.055) / 1.055) ** 2.4
+                        for c in channels]
+            return (0.2126 * channels[0] + 0.7152 * channels[1]
+                    + 0.0722 * channels[2])
+        def ratio(fg, bg):
+            a, b = lum(fg), lum(bg)
+            return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        pairs = [("#4b5b6a", "#f6f7f9"), ("#4b5b6a", "#ffffff"),
+                 ("#17202a", "#f6f7f9"), ("#ffffff", "#166534"),
+                 ("#14532d", "#dcfce7"), ("#713f12", "#fef3c7"),
+                 ("#7f1d1d", "#fee2e2"),
+                 ("#a9bccb", "#0f141a"), ("#a9bccb", "#171e27"),
+                 ("#e8eef4", "#0f141a"), ("#ffffff", "#15803d"),
+                 ("#dcfce7", "#14532d"), ("#fef3c7", "#713f12"),
+                 ("#fee2e2", "#7f1d1d"), ("#4ade80", "#171e27")]
+        for fg, bg in pairs:
+            self.assertGreaterEqual(ratio(fg, bg), 4.5, (fg, bg))
+
 
 
 if __name__ == "__main__":
