@@ -1,0 +1,149 @@
+"""Tiered submission: clean / conditional / handoff, plus handoff packets.
+
+- clean: a known, form-friendly ATS shape. Automation may submit an
+  approved packet after preflight passes.
+- conditional: known but fiddly (multi-step, account walls, custom
+  widgets). Automation may try only with the user watching, and any
+  preflight blocker upgrades it to handoff.
+- handoff: the user submits by hand with a prepared packet. LinkedIn,
+  unknown sites, CAPTCHA/auth/vision-only pages, and anything with a
+  preflight blocker land here. Handoff is a normal outcome, not a
+  failure.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from urllib.parse import urlparse
+
+from .audit import strip_secrets
+from .consent import is_linkedin_url
+
+# Host fragment -> (ATS name, tier). First match wins.
+TIER_TABLE = (
+    ("greenhouse.io", "Greenhouse", "clean"),
+    ("lever.co", "Lever", "clean"),
+    ("ashbyhq.com", "Ashby", "clean"),
+    ("workable.com", "Workable", "conditional"),
+    ("smartrecruiters.com", "SmartRecruiters", "conditional"),
+    ("recruitee.com", "Recruitee", "conditional"),
+    ("personio.", "Personio", "conditional"),
+    ("breezy.hr", "Breezy", "conditional"),
+    ("myworkdayjobs.com", "Workday", "conditional"),
+    ("workday.com", "Workday", "conditional"),
+    ("icims.com", "iCIMS", "conditional"),
+    ("taleo.net", "Taleo", "conditional"),
+    ("successfactors.", "SuccessFactors", "conditional"),
+    ("indeed.", "Indeed", "handoff"),
+    ("linkedin.com", "LinkedIn", "handoff"),
+)
+
+TIERS = ("clean", "conditional", "handoff")
+
+
+@dataclass
+class TierDecision:
+    tier: str
+    ats: str | None
+    reasons: list[str] = field(default_factory=list)
+    requires_user: bool = False
+
+    def to_dict(self) -> dict:
+        return {"tier": self.tier, "ats": self.ats,
+                "reasons": list(self.reasons),
+                "requires_user": self.requires_user}
+
+
+def classify_submission(apply_url, *, ats_name=None,
+                        preflight_blockers=None) -> TierDecision:
+    host = (urlparse(str(apply_url or "")).hostname or "").casefold()
+    reasons: list[str] = []
+    tier, ats = "handoff", ats_name
+    if is_linkedin_url(apply_url):
+        return TierDecision("handoff", "LinkedIn",
+                            ["linkedin_hunt_only"], requires_user=True)
+    for fragment, name, table_tier in TIER_TABLE:
+        if fragment in host:
+            ats, tier = name, table_tier
+            reasons.append(f"known_ats:{name}")
+            break
+    else:
+        if ats_name:
+            tier = "conditional"
+            reasons.append(f"named_ats_unknown_host:{ats_name}")
+        else:
+            reasons.append("unknown_site_default_handoff")
+    blockers = [b.get("code", str(b)) if isinstance(b, dict) else str(b)
+                for b in (preflight_blockers or [])]
+    if blockers:
+        tier = "handoff"
+        reasons.extend(f"preflight_blocker:{code}" for code in blockers)
+    return TierDecision(tier, ats, reasons,
+                        requires_user=tier != "clean")
+
+
+def build_handoff_packet(job: dict, *, packet_files=None, answers=None,
+                         unknown_questions=None, checklist=None,
+                         blockers=None, tier_decision=None) -> dict:
+    """Everything the user needs to submit by hand, in one packet.
+
+    Known answers are listed verbatim; unknown questions are named as
+    unknown. Secrets are stripped. Returns {"packet": dict,
+    "markdown": str}.
+    """
+    job = strip_secrets(job or {})
+    packet = {
+        "job_id": job.get("id", job.get("job_id")),
+        "title": job.get("title"), "company": job.get("company"),
+        "apply_url": job.get("apply_url") or job.get("job_url"),
+        "tier": (tier_decision.tier if tier_decision else "handoff"),
+        "packet_files": dict(packet_files or {}),
+        "known_answers": dict(answers or {}),
+        "unknown_questions": list(unknown_questions or []),
+        "checklist": checklist,
+        "blockers": list(blockers or []),
+        "requires_user": True,
+    }
+    lines = [
+        f"# Handoff: {packet['title'] or 'Role'} at "
+        f"{packet['company'] or 'company'}",
+        "",
+        f"- Apply page: {packet['apply_url'] or 'not recorded'}",
+        f"- Tier: {packet['tier']} (you submit this one by hand)",
+        "",
+        "## Files to upload",
+    ]
+    if packet["packet_files"]:
+        lines += [f"- {kind}: {path}"
+                  for kind, path in packet["packet_files"].items()]
+    else:
+        lines.append("- None recorded.")
+    lines += ["", "## Approved answers (use verbatim)"]
+    if packet["known_answers"]:
+        lines += [f"- {q} -> {a}" for q, a in packet["known_answers"].items()]
+    else:
+        lines.append("- None recorded.")
+    lines += ["", "## Questions only you can answer"]
+    if packet["unknown_questions"]:
+        lines += [f"- {q}" for q in packet["unknown_questions"]]
+    else:
+        lines.append("- None recorded.")
+    if packet["blockers"]:
+        lines += ["", "## Why automation stopped"]
+        for blocker in packet["blockers"]:
+            if isinstance(blocker, dict):
+                lines.append(f"- {blocker.get('code')}: "
+                             f"{blocker.get('detail', '')}")
+            else:
+                lines.append(f"- {blocker}")
+    lines += [
+        "", "## Steps",
+        "1. Open the apply page and confirm it is the right role.",
+        "2. Upload the files above; paste answers verbatim.",
+        "3. Answer the open questions yourself; never guess eligibility.",
+        "4. Submit, then record the exact confirmation wording.",
+        "",
+        "LinkedIn is hunt-only: if this link opens LinkedIn, find the "
+        "employer's external apply page instead.",
+    ]
+    return {"packet": packet, "markdown": "\n".join(lines) + "\n"}

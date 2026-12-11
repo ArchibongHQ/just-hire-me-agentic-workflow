@@ -1,0 +1,70 @@
+"""Submission, follow-up, and tracker pipeline (Batch D).
+
+Stdlib only. Agent-neutral: any coding agent or plain script can
+import this package. Standing rules enforced in code: the user
+approval gate (automation never approves silently; L2/L3 only after
+explicit opt-in with token and confirmation timestamp), LinkedIn
+hunt-only, and the default-deny 16-item pre-submission checklist.
+
+The existing Playwright runner is untouched; ``guards`` and
+``receipts`` are additive helpers a runner may call.
+"""
+
+from .audit import ATTEMPT_OUTCOMES, ATTEMPTS_TABLE_SQL, Attempt, AuditTrail
+from .consent import (
+    CHECKLIST_ITEMS, AutoApplyConsent, AutonomyLevel,
+    checklist_verdict, evaluate_auto_apply, generate_user_token,
+    hash_token, is_linkedin_url, verify_token,
+)
+from .email_apply import (
+    EmailDraft, EmailSendRefused, SmtpConfig, build_email_draft,
+    send_email_draft,
+)
+from .export_notion import (
+    notion_property_schema, notion_ready_export, write_notion_export,
+)
+from .followup import due_followups, schedule_followups, thank_you_draft
+from .guards import (
+    Deadline, GuardRefused, assert_dom_ready, assert_safe_click,
+    assert_safe_url, dom_ready, is_dangerous_click, ssrf_refusal_reason,
+)
+from .inbox import apply_approved_proposals, propose_status_updates
+from .interview import evaluate_take_home, generate_interview_pack
+from .locking import FileUserLock, LockUnavailable, user_serialization_lock
+from .metrics import funnel_metrics, weekly_review
+from .preflight import is_sensitive_question, preflight_form, verify_confirmation
+from .receipts import capture_receipt, receipt_path, validate_receipt_file
+from .retry import MAX_RETRIES, decide_retry
+from .tiers import TIER_TABLE, build_handoff_packet, classify_submission
+from .tracker import (
+    STATUS_VOCABULARY, TRACKER_FIELDS, can_transition, expand_tracker_row,
+    is_valid_status, normalise_status, suggest_next_action,
+    validate_tracker_row,
+)
+
+__version__ = "0.1.0"
+
+__all__ = [
+    "ATTEMPT_OUTCOMES", "ATTEMPTS_TABLE_SQL", "Attempt", "AuditTrail",
+    "CHECKLIST_ITEMS", "AutoApplyConsent", "AutonomyLevel",
+    "checklist_verdict", "evaluate_auto_apply", "generate_user_token",
+    "hash_token", "is_linkedin_url", "verify_token",
+    "EmailDraft", "EmailSendRefused", "SmtpConfig", "build_email_draft",
+    "send_email_draft",
+    "notion_property_schema", "notion_ready_export", "write_notion_export",
+    "due_followups", "schedule_followups", "thank_you_draft",
+    "Deadline", "GuardRefused", "assert_dom_ready", "assert_safe_click",
+    "assert_safe_url", "dom_ready", "is_dangerous_click",
+    "ssrf_refusal_reason",
+    "apply_approved_proposals", "propose_status_updates",
+    "evaluate_take_home", "generate_interview_pack",
+    "FileUserLock", "LockUnavailable", "user_serialization_lock",
+    "funnel_metrics", "weekly_review",
+    "is_sensitive_question", "preflight_form", "verify_confirmation",
+    "capture_receipt", "receipt_path", "validate_receipt_file",
+    "MAX_RETRIES", "decide_retry",
+    "TIER_TABLE", "build_handoff_packet", "classify_submission",
+    "STATUS_VOCABULARY", "TRACKER_FIELDS", "can_transition",
+    "expand_tracker_row", "is_valid_status", "normalise_status",
+    "suggest_next_action", "validate_tracker_row",
+]

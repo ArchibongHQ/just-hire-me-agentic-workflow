@@ -1,0 +1,117 @@
+# Pipeline: submission, follow-up, tracker
+
+Stdlib-only Python package for the submission half of the workflow:
+guarded auto-apply consent, form preflight, attempt audit trail,
+per-user serialization, email applications, tiered submission with
+handoff packets, screenshot receipts, actuator guards, retry policy,
+follow-up heartbeat, funnel metrics and weekly review, interview
+packs, tracker fields/status/next actions, inbox status proposals,
+and a Notion-ready export.
+
+Agent-neutral: any coding agent (Claude, Codex, or another) or a plain
+script can import it. Python 3.10+. No dependencies. The existing
+Playwright runner is untouched; `guards` and `receipts` are additive
+helpers a runner may call before navigating, clicking, or finishing.
+
+## Standing rules, enforced in code
+
+- **Approval gate.** Default is L1 approve-each with auto-apply
+  disabled. Automation never approves and is never recorded as the
+  approver.
+- **LinkedIn hunt-only.** Any linkedin.com apply URL is denied in
+  consent evaluation, preflight, and tier classification.
+- **16-item checklist, default-deny.** A missing, partial, or failed
+  checklist blocks auto-apply at every level.
+- **Drafts only** for follow-ups and thank-you notes; **proposals
+  only** for inbox-driven status changes. Sends and status changes
+  need the user's explicit approval.
+
+## Autonomy ladder
+
+| Level | Meaning | Gate |
+|---|---|---|
+| L1 (default) | Approve-each: user approves every role and packet | Auto-apply disabled |
+| L2 | Auto-submit roles the user already approved individually | Explicit opt-in + user token + confirmation timestamp, min fit (default 80), daily limit (default 5, range 1-20), checklist |
+| L3 | Auto-apply to roles at/above min fit within the opt-in scope | Same as L2; the recorded opt-in is the approval, never inferred |
+
+```python
+from pipeline import AutoApplyConsent, evaluate_auto_apply, CHECKLIST_ITEMS
+
+consent = AutoApplyConsent()  # disabled, L1, min fit 80, limit 5/day
+
+# Only when the user explicitly opts in (token shown once, hash stored):
+consent = AutoApplyConsent.opt_in(
+    level="L2", token=user_token, explicit_user_opt_in=True,
+    confirmation_timestamp="2026-12-11T12:00:00+00:00")
+
+decision = evaluate_auto_apply(
+    consent,
+    {"fit_score": 90, "apply_url": "https://boards.greenhouse.io/x",
+     "user_approved": True},
+    {item: True for item in CHECKLIST_ITEMS},
+    presented_token=user_token, submissions_today=0)
+decision.allowed, decision.reasons, decision.approval_basis
+```
+
+Revoking is always allowed and needs no token:
+`consent = consent.revoke()`.
+
+## Modules
+
+| Module | What it does |
+|---|---|
+| `consent.py` | Consent model, L1/L2/L3 ladder, token hashing, default-deny checklist, `evaluate_auto_apply` |
+| `preflight.py` | Form-snapshot blocker detection (required/sensitive/CAPTCHA/auth/vision-only/consent checkbox/salary/upload) and positive-text-only confirmation proof |
+| `audit.py` | Append-only, hash-chained attempt trail (JSONL), secret stripping, daily submission count, SQL shape spec |
+| `locking.py` | Per-user serialization: thread lock + cross-process file lock, owner-only release, stale reclaim |
+| `email_apply.py` | Email application draft builder; SMTP send only with user approval + timestamp + token (mockable factory) |
+| `tiers.py` | Clean/conditional/handoff tier table by ATS host, blocker upgrade to handoff, handoff packet (dict + markdown) |
+| `receipts.py` | Screenshot receipt helper + spec: image plus JSON sidecar, failure recorded, never raised |
+| `guards.py` | Actuator guards: dangerous-click regex, SSRF guard, monotonic deadline, DOM-ready check |
+| `retry.py` | Retry once for transient failures only; never CAPTCHA/login/LinkedIn/checklist/consent/duplicate/user-needed outcomes |
+| `followup.py` | Day 7/14 nudges and day 21 close proposal, interview thank-you drafts — drafts only, never sendable as-is |
+| `metrics.py` | Funnel aggregation (rates are `None` on zero denominator) and weekly review report |
+| `interview.py` | Interview pack from supplied facts only ("Not provided" gaps) and take-home guardrails |
+| `tracker.py` | Tracker field expansion spec, full status vocabulary + transitions, legacy status mapping, next-action suggester |
+| `inbox.py` | Status proposals from email evidence with verbatim citation; applied only for user-approved proposal ids |
+| `export_notion.py` | Notion-ready CSV/JSON export + property schema. Live sync is not configured: it needs the user's own token in a separate adapter |
+
+## Submission flow (how the pieces compose)
+
+1. Classify the apply URL (`tiers.classify_submission`). Handoff tier
+   means the user submits with `build_handoff_packet`.
+2. Take the per-user lock (`locking.user_serialization_lock` and/or
+   `FileUserLock`) so one user never submits twice at once.
+3. Evaluate consent (`consent.evaluate_auto_apply`) with today's
+   count from the audit trail. Denied means stop and name the reasons.
+4. Guard the actuator (`guards.assert_safe_url`, `Deadline`,
+   `assert_dom_ready`, `assert_safe_click` per click).
+5. Preflight the form snapshot (`preflight.preflight_form`). Any
+   blocker upgrades to handoff; never guess an answer.
+6. Submit via the runner or the token-gated email send. Record proof:
+   verbatim confirmation text (`preflight.verify_confirmation`) and a
+   screenshot receipt (`receipts.capture_receipt`).
+7. Append the attempt to the audit trail whatever happened, and ask
+   `retry.decide_retry` before any second attempt (once, transient
+   only, never CAPTCHA).
+
+## Honest limits
+
+- Preflight reads a snapshot; a page can change after it. Re-check
+  close to submit time.
+- The SSRF guard checks literal IPs always and DNS only when a
+  resolver is supplied; redirects must be re-checked by the runner.
+- Screenshot receipts can contain personal form data. Keep them in a
+  private data directory; this package never uploads them.
+- The audit trail is tamper-evident, not tamper-proof: anyone with
+  file access can rewrite the whole chain.
+- Notion export is import-ready files, not live sync.
+
+## Tests
+
+```bash
+python3 -m unittest discover pipeline/tests -v
+```
+
+Tests use fixtures and a mock SMTP factory only. Nothing contacts a
+network, a real employer, or a real mailbox.
