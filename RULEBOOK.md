@@ -25,6 +25,11 @@ If any setup step, prompt, or habit disagrees with this file, this file wins.
 - Y Combinator listings and verified recently funded startups,
   ranked first inside their ring. Funding is recorded with round, date,
   and source. Unverified funding gets no badge. Nothing is invented.
+- Regional and field boards are optional source examples, swapped per
+  user: Nigerian boards (Jobberman, MyJobMag, Hot Nigerian Jobs) for a
+  Nigeria hunt; nursing, sales, engineering, or any local board for
+  another field or place. Sources serve the user's role and location,
+  never the other way round.
 - Dedupe by canonical URL and by company plus title.
   An applied or approved role is never listed as new.
 
@@ -39,7 +44,9 @@ If a role offers only an internal apply, record that plainly and stop.
 
 - Every role is scored on role, stack, proof, seniority, logistics, and meaning.
   Wrong-field roles are hard-capped and filtered, with the reason shown.
-- **Whitelist:** editable in Settings. Seeded with "Associate Product Manager".
+- **Whitelist:** editable in Settings. Seeded with one example title,
+  "Associate Product Manager"; onboarding replaces it with the user's
+  own role family. This workflow is role- and location-agnostic.
   A match is in-fit and shows in Review even if the score would filter it.
   The card says "Whitelisted: <keyword>".
 - **Blacklist:** editable in Settings. Starts empty. A match is filtered out.
@@ -52,9 +59,10 @@ If a role offers only an internal apply, record that plainly and stop.
 ## Country-eligibility gate
 
 Before any resume work, tag every role from the real posting text:
-Nigeria named / Africa or EMEA including the user's country / worldwide /
+home country named / the user's region / worldwide /
 relocation with sponsorship / country-restricted / unclear.
-Substitute the user's home country for "Nigeria" in your own setup.
+The home country and region come from the user's profile, never from
+a shipped default.
 
 - Country-restricted roles are excluded before tailoring, reason on the card.
 - Unclear stays visible for the user's call. Never guess eligibility.
@@ -117,20 +125,24 @@ Unclear / Evidence not found. The map shows on the approval card.
 ## Salary benchmark and picking rule
 
 Settings holds a benchmark table: region × level, floor–target–stretch,
-base salary, every cell editable. Defaults ship in SETUP-MUSE.md
-with their evidence note. The user approves every floor as a number
-they would truly accept.
+base salary, every cell editable. The shipped table is an example
+template for one role family in a few regions, with generic levels
+(Associate, Mid, Senior, Lead/Principal, Director/VP). Setup asks the
+user's role and region and builds their table with them. The user
+approves every floor as a number they would truly accept.
 
 Picking rule:
 - Job lists a range: answer inside it, at the point closest to the
   benchmark target. Never below the job's low end or the approved floor.
   A range entirely below the floor stops and flags the user.
 - No job range, form asks: answer from the benchmark, region + level.
-- Currency follows the listing or form: naira for Nigerian jobs,
-  dollars for US and remote-global, pounds, euros, dirhams, riyals likewise.
-  Convert only if the form forces it, recording rate and date.
+- Currency follows the listing or form, whatever it is: naira, dollars,
+  pounds, euros, dirhams, riyals, Canadian dollars, yen — the listing's
+  currency wins. Convert only if the form forces it, recording rate
+  and date.
 - Monthly or annual follows the form. Never 0, 1, or 999999.
-- Level mapping: Staff/Group = Lead/Principal. Head of Product = Director/VP.
+- Level mapping is generic: Staff/Group/Principal titles map to
+  Lead/Principal; Head of <function> maps to Director/VP, in any field.
   Unclear title or region flags the user. Never guess.
 - The exact number, source, region, level, and currency show on the card
   and in the checklist before sending.
@@ -189,7 +201,22 @@ on the card and in the activity log, counted separately in summaries.
 - Plain everyday words. Short sentences. Active voice.
 - Answer or claim first. Evidence after. Strongest counterpoint faced.
 - Concrete numbers, names, dates. Exact, from a source.
+- Specifics from the user's own record required in every packet.
 - Gaps stated plainly. A guess is never dressed as a fact.
 - No filler, no dead metaphors, no praise for the question.
+- No stock machine phrases: the banned-phrase list in code is enforced
+  by the anti-sameness pass. Cover-letter structure and openings vary;
+  an opening-copy check stops repeated openings.
+- Cover letters: three to four short paragraphs, specific to the
+  company and role, logistics stated truthfully in one plain line.
 - Long pieces open with something concrete. Lyricism only where it
   carries a real image or connection, never as decoration.
+- Guides: Orwell, "Politics and the English Language", and Paul
+  Graham, "Write Simply" (paulgraham.com/simply.html), set the plain
+  register. The Harvard Writing Center (writingcenter.fas.harvard.edu)
+  sets the claim + evidence + counterargument + so-what shape. Maria
+  Popova's The Marginalian (themarginalian.org) sets the long-form
+  method: concrete opening, woven connections. Plain beats fancy.
+  Tone is adjustable in settings; the truth rules are not.
+- Enforcement: packet generation prompts, the anti-sameness pass, and
+  the writing items in the 16-item checklist. Checks, not advice.
