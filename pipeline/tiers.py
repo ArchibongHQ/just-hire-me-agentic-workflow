@@ -1,7 +1,11 @@
 """Tiered submission: clean / conditional / handoff, plus handoff packets.
 
-- clean: a known, form-friendly ATS shape. Automation may submit an
-  approved packet after preflight passes.
+- clean: a known, form-friendly ATS shape (Greenhouse, Lever, Ashby,
+  Workable: all public apply forms). Automation may submit an
+  approved packet after preflight passes. Workable was parked as a
+  manual handoff tier until v0.4.6; that was wrong, it routes like
+  the other clean ATSs, with caps, CAPTCHA and account walls still
+  stopping the run and handing off honestly.
 - conditional: known but fiddly (multi-step, account walls, custom
   widgets). Automation may try only with the user watching, and any
   preflight blocker upgrades it to handoff.
@@ -24,7 +28,7 @@ TIER_TABLE = (
     ("greenhouse.io", "Greenhouse", "clean"),
     ("lever.co", "Lever", "clean"),
     ("ashbyhq.com", "Ashby", "clean"),
-    ("workable.com", "Workable", "conditional"),
+    ("workable.com", "Workable", "clean"),
     ("smartrecruiters.com", "SmartRecruiters", "conditional"),
     ("recruitee.com", "Recruitee", "conditional"),
     ("personio.", "Personio", "conditional"),

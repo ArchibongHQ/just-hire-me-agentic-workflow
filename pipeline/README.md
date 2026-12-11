@@ -65,7 +65,8 @@ Revoking is always allowed and needs no token:
 | `audit.py` | Append-only, hash-chained attempt trail (JSONL), secret stripping, daily submission count, SQL shape spec |
 | `locking.py` | Per-user serialization: thread lock + cross-process file lock, owner-only release, stale reclaim |
 | `email_apply.py` | Email application draft builder: body is the full cover letter from the writing builder, subject "Application: <Role> - <Name>" unless the job description dictates one; SMTP send only with user approval + timestamp + token, and refuses a body that fails the cover-letter structure gate (mockable factory) |
-| `tiers.py` | Clean/conditional/handoff tier table by ATS host, blocker upgrade to handoff, handoff packet (dict + markdown) |
+| `tiers.py` | Clean/conditional/handoff tier table by ATS host (Workable is clean, like Greenhouse, Lever and Ashby), blocker upgrade to handoff, handoff packet (dict + markdown) |
+| `queue_triage.py` | Mutually exclusive queue counts: submittable now headlines, caps-deferred with 5-per-hour-per-site ETA and cap-free time, knockout awaiting review, writing/eligibility, duplicate, LinkedIn hunt; checklist-blocked split by stage; heal queue covers ready and needs-handoff; applied today kept apart from attempts started today; in flight and oldest age per queue |
 | `receipts.py` | Screenshot receipt helper + spec: image plus JSON sidecar, failure recorded, never raised |
 | `guards.py` | Actuator guards: dangerous-click regex, SSRF guard, monotonic deadline, DOM-ready check |
 | `retry.py` | Retry once for transient failures only; never CAPTCHA/login/LinkedIn/checklist/consent/duplicate/user-needed outcomes |

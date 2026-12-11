@@ -1,0 +1,118 @@
+"""Queue triage: no double counts, honest caps ETA, heal scope."""
+
+import unittest
+from datetime import datetime, timedelta, timezone
+
+from pipeline.queue_triage import heal_candidates, triage_queues
+from pipeline.tiers import classify_submission
+
+NOW = datetime(2026, 12, 11, 19, 21, tzinfo=timezone.utc)
+
+
+def job(jid, stage="packet_approved", host="jobs.lever.co", **kw):
+    base = {"id": jid, "status": "approved", "workflowStage": stage,
+            "company": f"Co{jid}", "jobUrl": f"https://{host}/x/{jid}",
+            "createdAt": (NOW - timedelta(hours=3)).isoformat()}
+    base.update(kw)
+    return base
+
+
+def packet(jid, passed=False):
+    return {"jobId": jid, "status": "approved",
+            "checklistPassed": passed}
+
+
+class ReadyBucketsTest(unittest.TestCase):
+    def test_buckets_sum_to_ready_and_headline_is_submittable(self):
+        jobs = (
+            [job(i, failedKeys=["submission_caps"]) for i in range(17)]
+            + [job(100 + i, failedKeys=["knockout"]) for i in range(5)]
+            + [job(200, failedKeys=["writing_compliance"]),
+               job(201, failedKeys=["eligibility"]),
+               job(202, failedKeys=["no_duplicate", "submission_caps"])]
+        )
+        out = triage_queues(jobs, now=NOW, today="2026-12-11")
+        self.assertEqual(out["ready_total"], 25)
+        self.assertEqual(
+            sum(b["count"] for b in out["ready"].values()), 25)
+        self.assertEqual(out["ready"]["caps_deferred"]["count"], 17)
+        self.assertEqual(
+            out["ready"]["knockout_awaiting_review"]["count"], 5)
+        self.assertEqual(
+            out["ready"]["writing_or_eligibility"]["count"], 2)
+        self.assertEqual(out["ready"]["duplicate_blocked"]["count"], 1)
+        self.assertEqual(out["headline_ready"], 0)
+
+    def test_caps_eta_uses_five_per_hour_not_batch_capacity(self):
+        jobs = [job(i, failedKeys=["submission_caps"])
+                for i in range(17)]
+        attempts = [{"host": "jobs.lever.co", "outcome": "started",
+                     "createdAt": (NOW - timedelta(minutes=20 + i))
+                     .isoformat()} for i in range(5)]
+        out = triage_queues(jobs, attempts=attempts, now=NOW)
+        caps = out["ready"]["caps_deferred"]
+        # 17 at 5/hour needs 4 hourly windows, never 17/90 of an hour.
+        self.assertEqual(caps["eta_hours"], 4)
+        self.assertEqual(caps["hosts"][0]["cap_per_hour"], 5)
+        self.assertTrue(caps["hosts"][0]["cap_frees_at"])
+
+    def test_host_cap_full_defers_even_without_failed_key(self):
+        attempts = [{"host": "jobs.lever.co", "outcome": "started",
+                     "createdAt": (NOW - timedelta(minutes=5 + i))
+                     .isoformat()} for i in range(5)]
+        out = triage_queues([job(1), job(2, host="boards.greenhouse.io")],
+                            attempts=attempts, now=NOW)
+        self.assertEqual(out["ready"]["caps_deferred"]["count"], 1)
+        self.assertEqual(out["headline_ready"], 1)
+
+
+class HealScopeTest(unittest.TestCase):
+    def test_heal_covers_needs_handoff_stage(self):
+        jobs = [job(1), job(2, stage="needs_handoff"),
+                job(3, stage="submitted", status="applied")]
+        packets = [packet(1), packet(2), packet(3)]
+        found = heal_candidates(jobs, packets)
+        self.assertEqual([f["job"]["id"] for f in found], [1, 2])
+        out = triage_queues(jobs, packets, now=NOW)
+        self.assertEqual(out["checklist_blocked"]["total"], 2)
+        self.assertEqual(out["checklist_blocked"]["ready_stage"], 1)
+        self.assertEqual(
+            out["checklist_blocked"]["needs_handoff_stage"], 1)
+        self.assertEqual(out["heal_queue"]["total"], 2)
+
+
+class MovementTest(unittest.TestCase):
+    def test_applied_today_is_not_attempts_started(self):
+        jobs = [job(1, stage="submitted", status="applied",
+                    appliedAt=NOW.isoformat()),
+                job(2, stage="submitting"),
+                job(3, claimedNow=True)]
+        attempts = [{"host": "jobs.lever.co", "outcome": "started",
+                     "createdAt": NOW.isoformat()} for _ in range(3)]
+        out = triage_queues(jobs, attempts=attempts, now=NOW,
+                            today="2026-12-11")
+        move = out["movement"]
+        self.assertEqual(move["applied_today"], 1)
+        self.assertEqual(move["attempts_started_today"], 3)
+        self.assertEqual(move["in_flight"], 2)
+        self.assertEqual(move["claimed_now"], 1)
+
+
+class WorkableTierTest(unittest.TestCase):
+    def test_workable_is_clean_like_greenhouse_and_lever(self):
+        for url in ("https://apply.workable.com/acme/j/ABC/apply/",
+                    "https://boards.greenhouse.io/acme/jobs/1",
+                    "https://jobs.lever.co/acme/1"):
+            decision = classify_submission(url)
+            self.assertEqual(decision.tier, "clean", url)
+            self.assertFalse(decision.requires_user, url)
+
+    def test_workable_preflight_blocker_still_hands_off(self):
+        decision = classify_submission(
+            "https://apply.workable.com/acme/j/ABC/apply/",
+            preflight_blockers=[{"code": "captcha"}])
+        self.assertEqual(decision.tier, "handoff")
+
+
+if __name__ == "__main__":
+    unittest.main()

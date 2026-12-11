@@ -177,6 +177,24 @@ profile, lists, benchmark, hunt times, and approval mode.
   LinkedIn stays hunt-only, humanizer plus unslop stay mandatory,
   U+2014 and U+2013 stay at zero.
 
+## Queue triage and Workable tier (v0.4.6)
+
+- Workable is a clean ATS tier, like Greenhouse, Lever and Ashby. It
+  was parked as manual handoff; that was wrong. Caps, CAPTCHA and
+  account walls still stop the run and hand off honestly.
+- Queue counts never double count: only submittable-now headlines as
+  ready; caps-deferred carries a 5-per-hour-per-site ETA and the time
+  the cap frees, never batch-capacity maths; knockout, writing,
+  eligibility and duplicate buckets are named; checklist-blocked
+  splits ready stage vs needs-handoff stage; the heal queue covers
+  both stages, so no counted packet is never healed.
+- Applied today (confirmed) and attempts started today are separate
+  labelled numbers. In flight is submitting plus claimed.
+- Placeholder employer names ("partner company") no longer trip the
+  other-company writing check against their own aggregator name.
+- Checklist stays at 16 hard items, approval stays with the user,
+  LinkedIn stays hunt-only, caps stay 5 per hour per site.
+
 ## GitHub release steps
 
 Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
@@ -184,8 +202,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.4.5`.
-2. Attach `just-hire-me-agentic-workflow-v0.4.5.zip`.
+1. Releases → Draft a new release → tag `v0.4.6`.
+2. Attach `just-hire-me-agentic-workflow-v0.4.6.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.

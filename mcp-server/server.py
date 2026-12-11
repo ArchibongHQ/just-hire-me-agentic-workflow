@@ -1158,11 +1158,30 @@ def run_checklist(ctx, job: dict, packet: dict):
     # Sincerely sign-off, signature, and Resume Encl. are not body
     # paragraphs and do not count (cover_letter_body_paragraphs).
     paragraphs = body_paragraphs(cover)
-    other_companies = [job_company(j) for j in ctx.db.list_jobs()
-                       if job_company(j) and job_company(j) != company
-                       and job_company(j).lower() in cover.lower()]
+    # Placeholder employer names ("Jobgether partner company") contain
+    # the aggregator name, and other roles carry that aggregator as
+    # their company. Naming the placeholder then tripped the
+    # other-company check forever: heal rebuilt the letter, the letter
+    # named its own company, and the check still failed. A name that
+    # is part of this job's own company name is not another company.
+    # The base name alone also satisfies "company named" for a
+    # placeholder, so the letter never has to print the placeholder.
+    company_base = company
+    for suffix in (" partner company", " partner", " (partner)"):
+        if company.lower().endswith(suffix):
+            company_base = company[: -len(suffix)].strip()
+            break
+    company_named = bool(company) and (
+        company.lower() in cover.lower()
+        or (company_base and company_base.lower() in cover.lower()))
+    other_companies = [
+        job_company(j) for j in ctx.db.list_jobs()
+        if job_company(j) and job_company(j) != company
+        and job_company(j).lower() not in company.lower()
+        and company.lower() not in job_company(j).lower()
+        and job_company(j).lower() in cover.lower()]
     cover_ok = (3 <= len(paragraphs) <= 4 and company
-                and company.lower() in cover.lower()
+                and company_named
                 and (not title or title.lower() in cover.lower())
                 and not other_companies)
     add(5, cover_ok,

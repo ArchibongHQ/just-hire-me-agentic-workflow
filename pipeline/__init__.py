@@ -46,6 +46,7 @@ from .throughput import (
     BATCH_SIZE, CADENCE_MINUTES, MAX_WORKERS, SCHEDULER_DEFAULTS,
     ClaimRegistry, PassCursor, queue_metrics, run_pass,
 )
+from .queue_triage import HOST_CAP_PER_HOUR, heal_candidates, triage_queues
 from .tiers import TIER_TABLE, build_handoff_packet, classify_submission
 from .tracker import (
     COVER_LETTER_MODES, DISPLAY_STATUS, DISPLAY_STATUS_VALUES,
@@ -77,6 +78,7 @@ __all__ = [
     "capture_receipt", "receipt_path", "validate_receipt_file",
     "MAX_RETRIES", "decide_retry",
     "TIER_TABLE", "build_handoff_packet", "classify_submission",
+    "HOST_CAP_PER_HOUR", "heal_candidates", "triage_queues",
     "STATUS_VOCABULARY", "TRACKER_FIELDS", "can_transition",
     "COVER_LETTER_MODES", "DISPLAY_STATUS", "DISPLAY_STATUS_VALUES",
     "RESUME_FORM_VALUES", "RESUME_UPLOAD_VALUES", "build_display_row",

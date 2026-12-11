@@ -1,0 +1,298 @@
+"""Queue triage counts that never double count (v0.4.6).
+
+The board headline used to say "ready to submit: 24" when 17 of those
+were deferred by the 5-per-hour-per-site cap, 5 waited on knockout
+review, and the rest were blocked on writing, eligibility or a
+duplicate. It also said "checklist blocked: 38" and "self-heal queue:
+38" while heal only ever checked the ready-stage subset, so 14 blocked
+packets at the needs-handoff stage were counted but never healed.
+
+This module is the single counting rule both surfaces share:
+
+- Every ready packet lands in exactly one bucket, so the buckets sum
+  to the ready total. Only ``submittable_now`` headlines as ready.
+- Checklist-blocked packets split by stage (ready vs needs-handoff),
+  and the heal queue covers both stages. A count must never name a
+  queue the healer does not actually visit.
+- Caps-deferred ETA uses the real cap, 5 starts per hour per site,
+  never the pass batch capacity (15 per 10 minutes reads as 90/h and
+  was the old, wrong ETA basis). ``cap_frees_at`` is when the oldest
+  start inside the rolling hour leaves the window.
+- Movement is split honestly: ``applied_today`` counts confirmed
+  applications today; ``attempts_started_today`` counts browser agents
+  started today. The two were conflated under one "submissions today"
+  label (72 starts against 30 applied on 11 Dec 2026).
+- ``in_flight`` is submitting plus live-claimed, and every queue
+  carries its oldest age and the reason it waits.
+
+Pure functions over plain dicts. No network, no state, no approval:
+counting never approves, submits, or waives anything.
+"""
+
+from __future__ import annotations
+
+import math
+from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
+
+HOST_CAP_PER_HOUR = 5
+
+READY_STAGES = ("packet_approved", "packet_ready")
+HEAL_STAGES = READY_STAGES + ("needs_handoff",)
+
+# Failed checklist keys that mean "waits on the user", not the healer.
+KNOCKOUT_KEYS = ("knockout", "screening", "knockout_preflight")
+WRITING_KEYS = ("writing_compliance", "writing")
+ELIGIBILITY_KEYS = ("eligibility", "country_eligibility")
+DUPLICATE_KEYS = ("no_duplicate", "duplicate")
+CAPS_KEYS = ("submission_caps", "caps", "rate_limit")
+
+
+def _parse_dt(value):
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    elif isinstance(value, (int, float)):
+        dt = datetime.fromtimestamp(float(value), tz=timezone.utc)
+    else:
+        try:
+            dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
+def _host(job):
+    host = str(job.get("host") or "").strip().lower()
+    if host:
+        return host.removeprefix("www.")
+    url = job.get("jobUrl") or job.get("job_url") or job.get("apply_url") or ""
+    return (urlparse(str(url)).hostname or "").lower().removeprefix("www.")
+
+
+def _failed_keys(job, packet):
+    keys = []
+    for source in (job, packet or {}):
+        for field in ("failedKeys", "failed_keys", "failedItems",
+                      "failed_items"):
+            for item in source.get(field) or []:
+                keys.append(str(item).lower())
+    return keys
+
+
+def _has(keys, needles):
+    return any(any(n in k for n in needles) for k in keys)
+
+
+def _oldest_age_minutes(items, now):
+    stamps = []
+    for item in items:
+        for field in ("queuedAt", "queued_at", "updatedAt", "updated_at",
+                      "createdAt", "created_at", "decidedAt", "decided_at"):
+            dt = _parse_dt(item.get(field))
+            if dt is not None:
+                stamps.append(dt)
+                break
+    if not stamps:
+        return None
+    return max(0, round((now - min(stamps)).total_seconds() / 60))
+
+
+def _bucket(items, now, why):
+    return {"count": len(items),
+            "job_ids": [j.get("id") for j in items],
+            "oldest_age_minutes": _oldest_age_minutes(items, now),
+            "why": why}
+
+
+def heal_candidates(jobs, packets):
+    """Blocked, unsent packets the healer must visit, both stages.
+
+    A packet counts when its checklist failed and its job is at a
+    ready stage or needs-handoff. Submitted and applied work is
+    history and is never rewritten.
+    """
+    job_by_id = {j.get("id"): j for j in jobs or []}
+    out = []
+    for packet in packets or []:
+        if packet.get("status") == "superseded":
+            continue
+        if packet.get("checklistPassed") is not False and \
+                packet.get("checklist_passed") is not False:
+            continue
+        job = job_by_id.get(packet.get("jobId", packet.get("job_id")))
+        if not job:
+            continue
+        if job.get("workflowStage") not in HEAL_STAGES:
+            continue
+        if job.get("status") == "applied":
+            continue
+        out.append({"job": job, "packet": packet,
+                    "stage": job.get("workflowStage")})
+    return out
+
+
+def triage_queues(jobs, packets=(), attempts=(), *, now=None,
+                  today=None):
+    """Mutually exclusive queue counts plus movement, for one board.
+
+    ``today`` is an ISO date string in the user's timezone; applied
+    and attempt counts compare against it so the caller owns the
+    timezone rule (Africa/Lagos on the live board).
+    """
+    now_dt = _parse_dt(now) or datetime.now(timezone.utc)
+    jobs = list(jobs or [])
+    packet_by_job = {}
+    for packet in packets or []:
+        if packet.get("status") == "superseded":
+            continue
+        packet_by_job.setdefault(
+            packet.get("jobId", packet.get("job_id")), packet)
+
+    # Rolling-hour starts per host, for the caps bucket and its ETA.
+    hour_ago = now_dt - timedelta(hours=1)
+    starts_by_host = {}
+    attempts_started_today = 0
+    for attempt in attempts or []:
+        if attempt.get("outcome") != "started":
+            continue
+        created = _parse_dt(attempt.get("createdAt")
+                             or attempt.get("created_at"))
+        if created is None:
+            continue
+        if today and created.date().isoformat() == today:
+            attempts_started_today += 1
+        host = str(attempt.get("host") or "").lower().removeprefix("www.")
+        if host and hour_ago <= created <= now_dt:
+            starts_by_host.setdefault(host, []).append(created)
+    for starts in starts_by_host.values():
+        starts.sort()
+
+    ready = [j for j in jobs
+             if j.get("workflowStage") == "packet_approved"
+             and j.get("status") == "approved"]
+    buckets = {name: [] for name in (
+        "submittable_now", "caps_deferred", "knockout_awaiting_review",
+        "writing_or_eligibility", "duplicate_blocked",
+        "linkedin_hunt", "other_blocked")}
+    for job in ready:
+        keys = _failed_keys(job, packet_by_job.get(job.get("id")))
+        host = _host(job)
+        if _has(keys, DUPLICATE_KEYS):
+            buckets["duplicate_blocked"].append(job)
+        elif _has(keys, KNOCKOUT_KEYS) or job.get("knockoutNeedsReview"):
+            buckets["knockout_awaiting_review"].append(job)
+        elif _has(keys, WRITING_KEYS + ELIGIBILITY_KEYS):
+            buckets["writing_or_eligibility"].append(job)
+        elif host.endswith("linkedin.com"):
+            buckets["linkedin_hunt"].append(job)
+        elif _has(keys, CAPS_KEYS) or \
+                len(starts_by_host.get(host, [])) >= HOST_CAP_PER_HOUR:
+            buckets["caps_deferred"].append(job)
+        elif keys:
+            buckets["other_blocked"].append(job)
+        else:
+            buckets["submittable_now"].append(job)
+
+    # Caps ETA from the cap itself: each site frees 5 slots an hour,
+    # so a site with n deferred needs ceil(n / 5) hourly windows.
+    caps_by_host = {}
+    for job in buckets["caps_deferred"]:
+        caps_by_host.setdefault(_host(job) or "unknown site", []).append(job)
+    caps_hosts = []
+    for host, host_jobs in sorted(caps_by_host.items()):
+        starts = starts_by_host.get(host, [])
+        frees_at = (starts[0] + timedelta(hours=1)) if starts else None
+        windows = math.ceil(len(host_jobs) / HOST_CAP_PER_HOUR)
+        caps_hosts.append({
+            "host": host, "count": len(host_jobs),
+            "cap_per_hour": HOST_CAP_PER_HOUR,
+            "cap_frees_at": frees_at.isoformat() if frees_at else None,
+            "eta_hours": windows,
+            "why": (f"{len(host_jobs)} deferred at {host}: the cap is "
+                    f"{HOST_CAP_PER_HOUR} starts per hour per site, so "
+                    f"this site needs about {windows} hourly "
+                    f"window{'s' if windows != 1 else ''} to clear."),
+        })
+
+    blocked = heal_candidates(jobs, packets)
+    blocked_ready = [b for b in blocked if b["stage"] in READY_STAGES]
+    blocked_handoff = [b for b in blocked
+                       if b["stage"] == "needs_handoff"]
+
+    applied_today = 0
+    for job in jobs:
+        if job.get("status") != "applied":
+            continue
+        applied_at = _parse_dt(job.get("appliedAt")
+                                or job.get("applied_at")
+                                or job.get("dateApplied"))
+        if today and applied_at and \
+                applied_at.date().isoformat() == today:
+            applied_today += 1
+
+    submitting = [j for j in jobs
+                  if j.get("workflowStage") == "submitting"]
+    claimed = [j for j in jobs if j.get("claimedNow") or j.get("claimed")]
+    in_flight_ids = {j.get("id") for j in submitting + claimed}
+
+    why = {
+        "submittable_now": "Passes the checklist on an external route "
+                           "with cap room. The next pass starts these.",
+        "caps_deferred": "Passing, but the site already took 5 starts "
+                         "this hour. Retries automatically as the "
+                         "rolling hour frees.",
+        "knockout_awaiting_review": "A knockout question needs the "
+                                    "user's review. Never guessed.",
+        "writing_or_eligibility": "Writing or eligibility item failed. "
+                                  "Self-heal rewords and rechecks; "
+                                  "eligibility waits on the user.",
+        "duplicate_blocked": "Looks like a duplicate of an application "
+                             "already sent. Never applied twice.",
+        "linkedin_hunt": "LinkedIn link only: external-link hunt runs, "
+                         "nothing applies inside LinkedIn.",
+        "other_blocked": "Checklist item failed; exact items on the "
+                         "card, self-heal queue owns the retry.",
+    }
+    ready_buckets = {name: _bucket(items, now_dt, why[name])
+                     for name, items in buckets.items()}
+    ready_buckets["caps_deferred"]["hosts"] = caps_hosts
+    ready_buckets["caps_deferred"]["eta_hours"] = max(
+        (h["eta_hours"] for h in caps_hosts), default=0)
+
+    return {
+        "ready_total": len(ready),
+        "ready": ready_buckets,
+        "headline_ready": len(buckets["submittable_now"]),
+        "checklist_blocked": {
+            "total": len(blocked),
+            "ready_stage": len(blocked_ready),
+            "needs_handoff_stage": len(blocked_handoff),
+            "why": "Split by stage so the total never double counts "
+                   "against the ready queue.",
+        },
+        "heal_queue": {
+            "total": len(blocked),
+            "ready_stage": len(blocked_ready),
+            "needs_handoff_stage": len(blocked_handoff),
+            "covers": "ready and needs-handoff stages",
+            "why": "Heal visits every blocked unsent packet, "
+                   "including needs-handoff. The count names only "
+                   "what the healer actually checks.",
+        },
+        "movement": {
+            "applied_today": applied_today,
+            "attempts_started_today": attempts_started_today,
+            "applied_total": sum(1 for j in jobs
+                                 if j.get("status") == "applied"),
+            "in_flight": len(in_flight_ids),
+            "submitting": len(submitting),
+            "claimed_now": len(claimed),
+            "why": "Applied today is confirmed applications. Attempts "
+                   "started today is browser agents started. They are "
+                   "different numbers and are labelled as such.",
+        },
+    }

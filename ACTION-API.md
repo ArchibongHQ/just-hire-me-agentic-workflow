@@ -24,7 +24,7 @@ Only the user's own tap or message may invoke them.
 
 | Action | Purpose | Inputs |
 |---|---|---|
-| `getworkflowstate` | Counts per stage and ring, plus the exact ring-ordered lists an agent needs: awaiting tailoring, packets ready, ready to submit, blocked, stuck, eligibility counts, referral status, checklist blocks. | none |
+| `getworkflowstate` | Counts per stage and ring, plus queue triage with no double counting (submittable now headlines; caps-deferred with 5-per-hour-per-site ETA, knockout awaiting review, writing/eligibility, duplicate; checklist-blocked split ready vs needs-handoff; heal queue covering both stages; applied today apart from attempts started today; in flight, oldest age and wait reason per queue), plus the exact ring-ordered lists an agent needs. Workable routes as a clean ATS like Greenhouse, Lever and Ashby. | none |
 | `listjobs` | The full board: every role with stage, packets, profile and master resume, recent events, scan history. The main read for chat-driven work. | none |
 
 ## Extra read actions
