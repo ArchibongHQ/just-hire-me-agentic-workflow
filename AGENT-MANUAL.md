@@ -150,7 +150,8 @@ For everything you write for the user:
 - Claim, then evidence, then the strongest point against it, then so-what.
 - State gaps plainly. "I could not verify this" beats a smooth paragraph.
 - No filler: no "utilize", "facilitate", "in conclusion", "great question".
-- Cover letters: 3–4 paragraphs, one company-specific fact,
+- Cover letters: 3–4 body paragraphs (greeting, sign-off, and
+  signature lines do not count), one company-specific fact,
   two numbered results, correct company and role name throughout.
   No other company's name anywhere in the text.
 - Anti-sameness: banned stock phrases stay banned. Every packet carries

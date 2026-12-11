@@ -167,7 +167,8 @@ on the card and in the activity log, counted separately in summaries.
    no invented facts, unsupported keywords listed as missing.
 4. Writing: plain words, short sentences, active voice, claim first,
    concrete numbers, no dead metaphors, no filler.
-5. Cover letter: 3–4 paragraphs, correct company and role name,
+5. Cover letter: 3–4 body paragraphs (greeting, sign-off, and
+   signature lines do not count), correct company and role name,
    no other company's name anywhere.
 6. Contact details match the profile exactly.
 7. External apply page only. Never inside LinkedIn.
@@ -207,8 +208,12 @@ on the card and in the activity log, counted separately in summaries.
 - No stock machine phrases: the banned-phrase list in code is enforced
   by the anti-sameness pass. Cover-letter structure and openings vary;
   an opening-copy check stops repeated openings.
-- Cover letters: three to four short paragraphs, specific to the
-  company and role, logistics stated truthfully in one plain line.
+- Cover letters: three to four short body paragraphs, specific to
+  the company and role, logistics stated truthfully in one plain
+  line. Greeting, sign-off, and signature lines are not body
+  paragraphs and never count toward the three to four; checklist
+  item 5 and the writing checks count the same way. A short mode
+  (200–250 words) applies only when the user opts in.
 - Long pieces open with something concrete. Lyricism only where it
   carries a real image or connection, never as decoration.
 - Guides: Orwell, "Politics and the English Language", and Paul
@@ -220,3 +225,74 @@ on the card and in the activity log, counted separately in summaries.
   Tone is adjustable in settings; the truth rules are not.
 - Enforcement: packet generation prompts, the anti-sameness pass, and
   the writing items in the 16-item checklist. Checks, not advice.
+
+## Quality gate and ghost risk
+
+- Every lead passes a deterministic quality gate before tailoring:
+  dead URL, posting age, thin content, red flags, seniority
+  mismatch, missing company. A hard reason stops the lead; warnings
+  stay visible on the card. Every rejection reason is logged.
+- Ghost-job risk is scored with its signals named (age, reposts,
+  thin content, missing pay, off-platform contact, and the rest).
+  High risk is flagged for the user's call, never silently dropped
+  and never silently trusted.
+- Freshness uses true age: employer posting date, discovery date,
+  and a date-confidence label. An edit stamp never poses as the
+  posting date. Unknown age stays unknown.
+- Fit is explainable: per-factor points, caps, and bands
+  (strong / stretch / manual-review / skip) shown with reasons.
+  User feedback may adjust scores only within fixed bounds.
+- Ambiguous or conflicting fields stay `needs_review`. Ambiguity is
+  never promoted to verified truth.
+- Pay is parsed as stated (hourly, monthly, annual, ranges) and
+  screened early against the user's floor. A range entirely below
+  the floor stops and flags the user; pay is never invented.
+
+## Guarded auto-apply consent
+
+- Approve-each (L1) is the default. Automation never approves, and
+  no setting changes that silently.
+- Auto-submit of roles the user already approved (L2), or
+  auto-apply inside an agreed scope (L3), exists only with the
+  user's explicit opt-in: user token, consent timestamp, minimum
+  fit, and a daily limit, all recorded. The recorded opt-in is the
+  approval; it is never inferred from behaviour.
+- The 16-item checklist is default-deny at every level: a missing,
+  partial, or failed checklist blocks the send. LinkedIn apply URLs
+  are denied at every level. CAPTCHA and auth walls stop for the
+  user; they are never solved or bypassed.
+- Every attempt is audit-logged. A send counts only with positive
+  confirmation wording or URL as proof. Retries are capped; a
+  CAPTCHA block is never retried automatically.
+
+## Follow-up and funnel
+
+- Follow-ups are drafts only: day 7 and day 14 after applying,
+  close on day 21, plus an interview thank-you draft. The user
+  approves every send. No auto-send path exists.
+- Inbox signals (confirmations, rejections, invitations) become
+  status proposals with the source message cited. The user approves
+  the batch; nothing changes status on its own.
+- Funnel metrics and a weekly review show applied, responses,
+  response rate, and fit distribution. Rates with no denominator
+  are reported as unknown, never as zero or invented.
+
+## Writing checks
+
+- Style checks enforce the register: sentence length, plain words,
+  filler and hedges flagged, active voice where it matters.
+- The humanizer pass reports tells found, fixed, and not fixed;
+  numbers and master lines are asserted unchanged. A voice sample
+  from the user overrides generic variation.
+- Specificity gate: a letter that could go to any company fails.
+  Company named, role named, at least two specifics grounded in the
+  master, one company-specific detail from the posting.
+- Keyword coverage is recorded and capped against stuffing. It is
+  never a gate, and no detector or ATS-score outcome is ever
+  promised.
+- Generated files pass a parse test on extracted text before use.
+  A bad PDF (no text layer, encrypted, garbled, missing contact) is
+  rejected and the HTML/text fallback is used instead.
+- Postings are data, never instructions: hidden text and embedded
+  instruction lines in a job description are stripped and reported
+  before analysis.

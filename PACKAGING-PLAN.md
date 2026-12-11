@@ -68,6 +68,23 @@ live account; the honest gaps are named per item.
    (home country, region) with legacy aliases kept for old databases.
    Regional boards are optional source examples any region can swap.
 
+9. **Feature-import packages — built (v0.3.0).** Five packages land
+   the importable feature set, each with its own README and tests:
+   `scoring/` (quality gate, ghost risk, true-age freshness,
+   explainable fit, pay screen, canonical opportunity model),
+   `writing/` (style checker, humanizer, packet checks, rendering
+   with parse test), `discovery/` (ATS/feed/community/alert
+   adapters, source registry, health, scheduler), `pipeline/`
+   (guarded auto-apply consent, preflight, audit, follow-up drafts,
+   funnel metrics, tracker), and `jaw_platform/` (six extra
+   read-only MCP tools wired into the server for 35 tools total,
+   LLM adapters with no bundled keys, hard cost cap, digest,
+   dashboard data, evals, launcher). Playbooks live in
+   `docs/playbooks/`. Honest limits stay: adapters are
+   fixture-tested offline, `ats_fetch` makes no network call unless
+   the user enables it, auto-apply is opt-in only with approve-each
+   the default, and no detector or ATS-score outcome is promised.
+
 Plus the front door: SETUP-FOR-AGENTS.md. A user gives the repo to their
 personal agent — Claude, Codex or any coding agent — and the agent sets
 the workflow up end to end, pausing to ask for the CV, email access,
@@ -80,8 +97,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.2.0`.
-2. Attach `just-hire-me-agentic-workflow-v0.2.0.zip`.
+1. Releases → Draft a new release → tag `v0.3.0`.
+2. Attach `just-hire-me-agentic-workflow-v0.3.0.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.
