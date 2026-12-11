@@ -181,6 +181,32 @@ class RunnerTest(unittest.TestCase):
             ["Cover letter names the right company: names another company"])
         self.assertEqual(self.server.submissions, [])
 
+    def test_fragment_cover_letter_refused_before_navigation(self):
+        fragment = ("I rebuilt a marketplace dispatch and pricing "
+                    "engine that cut late deliveries by a fifth.\n\n"
+                    "Test Applicant\napplicant@example.com")
+        outcome = self.run_submit(
+            "/greenhouse", job={"cover_letter_text": fragment})
+        self.assertEqual(outcome["outcome"], "refused_checklist",
+                         outcome)
+        self.assertIn("Cover letter structure failed",
+                      outcome["blocked_reason"])
+        self.assertIn("greeting", outcome["blocked_reason"])
+        self.assertEqual(self.server.submissions, [])
+
+    def test_fragment_cover_text_file_refused(self):
+        cover_txt = Path(self.tmp.name) / "cover.txt"
+        cover_txt.write_text(
+            "I rebuilt a marketplace dispatch and pricing engine.\n\n"
+            "Test Applicant\napplicant@example.com",
+            encoding="utf-8")
+        self.packet = {"cv": str(self.cv),
+                       "cover_letter": str(cover_txt)}
+        outcome = self.run_submit("/greenhouse")
+        self.assertEqual(outcome["outcome"], "refused_checklist",
+                         outcome)
+        self.assertEqual(self.server.submissions, [])
+
     def test_missing_checklist_refused(self):
         outcome = self.run_submit("/greenhouse", checklist=None)
         self.assertEqual(outcome["outcome"], "refused_checklist", outcome)

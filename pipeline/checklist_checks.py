@@ -1,5 +1,13 @@
 """Precise 16-item checklist checkers.
 
+The writing item also enforces the mandatory cover-letter structure
+(header contact and date, company and position lines, greeting,
+opening naming role and company, one or two win paragraphs, closing
+thanks plus reiterated interest plus interview invite, Sincerely
+sign-off, Resume Encl., one page at most, no salary unless asked).
+That is part of the existing writing item; the checklist stays at
+16 items and a structure failure is a hard fail, no submit.
+
 Each checker here fixes a false positive class seen on the live board:
 contact details compared raw, a LinkedIn apply URL failing the packet
 for good, anti-sameness matching greetings, the writing item scanning
@@ -160,7 +168,47 @@ def banned_phrases_precise(text, phrases):
     return sorted(set(found))
 
 
+def _cover_letter_module():
+    """Load the canonical cover-letter builder and checker from the
+    writing package. Returns None when it cannot be loaded; callers
+    fail closed, never waive the structure gate."""
+    try:
+        from jaw_writing import cover_letter
+        return cover_letter
+    except ImportError:
+        import sys
+        from pathlib import Path
+        writing_dir = str(Path(__file__).resolve().parents[1] / "writing")
+        if writing_dir not in sys.path:
+            sys.path.insert(0, writing_dir)
+        try:
+            from jaw_writing import cover_letter
+            return cover_letter
+        except ImportError:
+            return None
+
+
+def cover_letter_structure(cover, company="", title="",
+                           salary_asked=False):
+    """Mandatory cover-letter structure verdict for the checklist."""
+    module = _cover_letter_module()
+    if module is None:
+        return {"passed": False,
+                "failures": ["structure_checker_unavailable"],
+                "detail": "cover letter structure checker unavailable; "
+                          "failing closed, no submit"}
+    return module.check_cover_letter_structure(
+        cover, company=company, title=title,
+        salary_asked=salary_asked)
+
+
 def body_paragraphs(letter):
+    """Body paragraphs only. Header contact and date lines, company
+    and position lines, greeting, sign-off, signature, and enclosure
+    never count."""
+    module = _cover_letter_module()
+    if module is not None:
+        return module.cover_letter_body_paragraphs(letter)
     paras = [p for p in (letter or "").split("\n\n") if p.strip()]
     body = []
     for i, para in enumerate(paras):
@@ -176,14 +224,22 @@ def body_paragraphs(letter):
     return body
 
 
-def writing_check(cover, resume, banned_phrases):
-    """Writing item, precise.
+def writing_check(cover, resume, banned_phrases, company="",
+                  title="", salary_asked=False):
+    """Writing item, precise. One of the 16 checklist items; the
+    cover-letter structure gate lives inside this item, so the count
+    stays 16.
 
     Banned phrases and over-long sentences are judged on the cover
     letter, the text written for this role. Master resume lines are
     add-only and cannot be removed to satisfy this item, so a banned
     phrase that exists only there is noted, not failed. The banned
-    dash fails anywhere, resume included.
+    dash fails anywhere, resume included. A cover letter missing any
+    mandatory structural element (header contact, date, company and
+    position lines, greeting, opening naming role and company, win
+    paragraphs, closing thanks, reiterated interest, interview
+    invite, Sincerely sign-off, signature, Resume Encl., one page at
+    most, no salary unless asked) hard-fails this item: no submit.
     """
     cover = cover or ""
     resume = resume or ""
@@ -200,8 +256,12 @@ def writing_check(cover, resume, banned_phrases):
                      if re.search(r"[A-Za-z]", w)]
             if len(words) > 35:
                 long_sentences.append(sentence.strip()[:80])
+    structure = cover_letter_structure(
+        cover, company=company, title=title,
+        salary_asked=salary_asked)
     passed = bool(cover.strip()) and not cover_banned \
-        and not long_sentences and dash_count == 0
+        and not long_sentences and dash_count == 0 \
+        and structure["passed"]
     if dash_count:
         detail = (f"U+2014 count {dash_count}: banned, rewrite with a "
                   "period, comma, colon, or plain hyphen")
@@ -211,15 +271,22 @@ def writing_check(cover, resume, banned_phrases):
         detail = "over-long sentences in cover letter"
     elif not cover.strip():
         detail = "cover letter missing"
+    elif not structure["passed"]:
+        detail = (structure["detail"] + "; rebuild the full letter "
+                  "with the cover-letter builder, a pitch fragment "
+                  "never sends")
     else:
         detail = ("plain words, short sentences, humanizer plus unslop "
-                  "ran, U+2014 count zero")
+                  "ran, U+2014 count zero, cover letter structure "
+                  "complete")
         if resume_banned:
             detail += ("; banned phrases only in master resume lines, "
                        "kept under add-only: " + ", ".join(resume_banned))
     return {"passed": passed, "detail": detail,
             "cover_banned": cover_banned, "resume_banned": resume_banned,
-            "long_sentences": long_sentences, "dash_count": dash_count}
+            "long_sentences": long_sentences, "dash_count": dash_count,
+            "cover_structure": structure,
+            "structure_failures": structure.get("failures", [])}
 
 
 def _normalise_line(line):

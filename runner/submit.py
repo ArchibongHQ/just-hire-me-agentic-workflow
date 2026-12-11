@@ -108,6 +108,26 @@ def _writing_pass(text, kind="prose", master=None):
     return mandatory_writing_pass(text, kind=kind, master=master)
 
 
+def _cover_letter_structure(text, company="", title="",
+                            salary_asked=False):
+    """Mandatory cover-letter structure verdict, from the writing
+    package. Fails closed when the checker cannot be loaded."""
+    try:
+        from jaw_writing import cover_letter
+    except ImportError:
+        writing_dir = str(RUNNER_DIR.parent / "writing")
+        if writing_dir not in sys.path:
+            sys.path.insert(0, writing_dir)
+        try:
+            from jaw_writing import cover_letter
+        except ImportError:
+            return {"passed": False,
+                    "failures": ["structure_checker_unavailable"]}
+    return cover_letter.check_cover_letter_structure(
+        text, company=company, title=title,
+        salary_asked=salary_asked)
+
+
 def _now(now=None):
 
     if now is None:
@@ -559,10 +579,41 @@ def submit_application(job, packet_files, profile, checklist=None, *,
     if not gate["passed"] or chr(0x2014) in "\n".join(gate_texts):
         return _outcome(
             "refused_writing_gate", job, url,
-            blocked_reason="Writing gate failed: U+2014 present in "
-                           "packet or profile text. Rewrite with a "
+            blocked_reason="Writing gate failed: banned dash present "
+                           "in packet or profile text. Rewrite with a "
                            "period, comma, colon, or plain hyphen, "
                            "then run the checklist again.")
+
+    # 2c. Cover-letter structure gate: a readable cover letter (text
+    # supplied directly or a .txt/.md packet file) must be the full
+    # letter, never a pitch fragment. Hard fail, refused before any
+    # navigation. A PDF cover letter is gated by the 16-item
+    # checklist writing item upstream, which runs the same check on
+    # the letter text before rendering.
+    cover_text = str(packet_files.get("cover_letter_text")
+                     or job.get("cover_letter_text") or "")
+    if not cover_text:
+        _cover_path = packet_files.get("cover_letter")
+        if _cover_path and Path(_cover_path).suffix.lower() in (
+                ".txt", ".md", ".text") and Path(_cover_path).exists():
+            cover_text = Path(_cover_path).read_text(
+                encoding="utf-8", errors="ignore")
+    if cover_text.strip():
+        structure = _cover_letter_structure(
+            cover_text, company=str(job.get("company") or ""),
+            title=str(job.get("title") or job.get("role") or ""),
+            salary_asked=bool(job.get("salary_asked")))
+        if not structure["passed"]:
+            failures = ", ".join(structure.get("failures", []))
+            return _outcome(
+                "refused_checklist", job, url,
+                blocked_reason="Cover letter structure failed: "
+                               + failures + ". Rebuild the full "
+                               "letter with the cover-letter builder, "
+                               "then run the checklist again.",
+                failed_checklist_items=[
+                    "writing_plain: cover letter structure failed: "
+                    + failures])
 
     # 3. Duplicate guard: state store when available, submitted log always.
     if store is None:

@@ -1,5 +1,14 @@
 """Email applications: draft builder plus token-gated SMTP send.
 
+The email body carries the full cover letter, never a pitch
+fragment: header contact details and date, company and position
+lines, greeting, opening naming role and company, one or two win
+paragraphs, closing thanks with reiterated interest and an
+interview invite, Sincerely sign-off, and Resume Encl. The subject
+is "Application: <Role> - <Name>" unless the job description
+dictates a subject. A body that fails the cover-letter structure
+gate is refused at send time, hard fail, no submit.
+
 Building a draft never sends anything. Sending requires all of:
 
 - the draft marked approved by the user, with an approval timestamp;
@@ -39,6 +48,18 @@ def _writing_pass(text, kind="prose", master=None):
     return mandatory_writing_pass(text, kind=kind, master=master)
 
 
+def _cover_letter_module():
+    try:
+        from jaw_writing import cover_letter
+        return cover_letter
+    except ImportError:
+        import sys
+        from pathlib import Path
+        writing_dir = str(Path(__file__).resolve().parents[1] / "writing")
+        if writing_dir not in sys.path:
+            sys.path.insert(0, writing_dir)
+        from jaw_writing import cover_letter
+        return cover_letter
 
 class EmailSendRefused(RuntimeError):
     pass
@@ -56,6 +77,10 @@ class EmailDraft:
     approved_by_user: bool = False
     approved_at: str | None = None
     requires_user_approval: bool = True
+    company: str = ""
+    role: str = ""
+    salary_asked: bool = False
+    cover_letter_check: dict = field(default_factory=dict)
 
     def to_dict(self) -> dict:
         return {
@@ -66,58 +91,74 @@ class EmailDraft:
             "approved_by_user": self.approved_by_user,
             "approved_at": self.approved_at,
             "requires_user_approval": self.requires_user_approval,
+            "company": self.company, "role": self.role,
+            "salary_asked": self.salary_asked,
+            "cover_letter_check": dict(self.cover_letter_check),
         }
 
 
 def build_email_draft(job: dict, profile: dict, packet_files=None,
-                      cover_letter_text=None, recipient=None) -> EmailDraft:
+                      cover_letter_text=None, recipient=None,
+                      packet=None, date_value=None,
+                      hiring_manager=None, referral=None,
+                      opening_reason=None, wins=None,
+                      salary_asked=False, salary_line=None,
+                      jd_subject=None) -> EmailDraft:
     """Build (never send) an application email draft from supplied facts.
 
-    Only facts passed in are used; missing pieces stay visibly missing
-    rather than being invented.
+    The body is the full cover letter built by the writing package
+    builder. A supplied letter that already meets the standard is
+    kept. A supplied pitch fragment is wrapped: its paragraphs become
+    the win paragraphs inside a complete letter, and the fragment
+    form is never the email body. Only facts passed in are used;
+    missing pieces stay visibly missing rather than being invented.
+    Subject: "Application: <Role> - <Name>", unless the job
+    description dictates a subject.
     """
     job = job or {}
     profile = profile or {}
     packet_files = packet_files or {}
+    packet = dict(packet or {})
+    if cover_letter_text and not packet.get("cover_letter"):
+        packet["cover_letter"] = cover_letter_text
     to = recipient or job.get("apply_email") or job.get("email") or ""
     if not _EMAIL_RE.match(str(to)):
         raise ValueError(f"recipient is not a valid email address: {to!r}")
-    title = job.get("title") or "the advertised role"
+    title = job.get("title") or job.get("role") or "the advertised role"
     company = job.get("company") or "your company"
-    name = profile.get("full_name") or " ".join(
+    name = profile.get("full_name") or profile.get("name") or " ".join(
         p for p in (profile.get("first_name"), profile.get("last_name")) if p)
     attachments = [str(p) for p in packet_files.values() if p]
     for path in attachments:
         if Path(path).suffix.casefold() not in _ALLOWED_ATTACHMENT_SUFFIXES:
             raise ValueError(f"attachment type not allowed: {path!r}")
 
-    if cover_letter_text:
-        body = str(cover_letter_text).strip()
-    else:
-        lines = [
-            f"Dear {company} hiring team,",
-            "",
-            f"I am applying for the {title} role at {company}.",
-        ]
-        if profile.get("summary"):
-            lines += ["", str(profile["summary"]).strip()]
-        if attachments:
-            lines += ["", "My CV is attached. I would welcome the "
-                          "chance to discuss the role."]
-        lines += ["", "Kind regards,", name or "[your name]"]
-        if profile.get("email"):
-            lines.append(str(profile["email"]))
-        if profile.get("phone"):
-            lines.append(str(profile["phone"]))
-        body = "\n".join(lines)
-
-    subject = f"Application for {title}" + (f": {name}" if name else "")
+    salary_asked = bool(salary_asked or job.get("salary_asked")
+                        or packet.get("salary_asked"))
+    if wins is None and not packet.get("cover_letter") \
+            and profile.get("summary"):
+        wins = [str(profile["summary"]).strip()]
+    letter = _cover_letter_module().build_cover_letter(
+        packet, profile,
+        {**job, "title": title, "company": company},
+        date_value=date_value, wins=wins,
+        opening_reason=opening_reason, referral=referral,
+        hiring_manager=hiring_manager, salary_asked=salary_asked,
+        salary_line=salary_line)
+    body = letter["text"].strip()
+    subject = letter["subject"]
+    if jd_subject:
+        subject = _cover_letter_module().cover_letter_subject(
+            title, name, jd_subject=jd_subject)
     return EmailDraft(
         to=str(to),
         subject=_writing_pass(subject, kind="ui")["text"],
         body=_writing_pass(body, kind="prose")["text"], sender_name=name,
         sender_email=str(profile.get("email") or ""),
         attachments=attachments, job_id=job.get("id", job.get("job_id")),
+        company=str(company), role=str(title),
+        salary_asked=salary_asked,
+        cover_letter_check=letter["structure"],
     )
 
 
@@ -156,10 +197,22 @@ def send_email_draft(draft: EmailDraft, config: SmtpConfig, *,
         raise EmailSendRefused(f"invalid recipient: {draft.to!r}")
     # Submission gate: humanizer plus unslop evidence, U+2014 zero.
     gate = _writing_pass(draft.subject + "\n" + draft.body, kind="prose")
-    if not gate["passed"] or chr(0x2014) in draft.subject + draft.body:
+    if not gate["passed"] or chr(0x2014) in draft.subject + draft.body \
+            or chr(0x2013) in draft.subject + draft.body:
         raise EmailSendRefused(
-            "writing gate failed: U+2014 present in subject or body; "
-            "rewrite with a period, comma, colon, or plain hyphen")
+            "writing gate failed: banned dash present in subject or "
+            "body; rewrite with a period, comma, colon, or plain hyphen")
+    # Cover-letter structure gate: the body is the full letter, never
+    # a pitch fragment. Hard fail, no send.
+    structure = _cover_letter_module().check_cover_letter_structure(
+        draft.body, company=draft.company, title=draft.role,
+        salary_asked=draft.salary_asked)
+    if not structure["passed"]:
+        raise EmailSendRefused(
+            "cover letter structure failed: "
+            + ", ".join(structure["failures"])
+            + "; rebuild the full letter with the cover-letter "
+              "builder before sending")
     for path in draft.attachments:
         if not Path(path).is_file():
             raise EmailSendRefused(f"attachment not found: {path!r}")
