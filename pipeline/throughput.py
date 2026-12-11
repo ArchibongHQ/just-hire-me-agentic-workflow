@@ -1,10 +1,11 @@
-"""Pipeline throughput: parallel passes, claims, cursors, queue metrics.
+"""Queue metrics and legacy pass helpers.
 
-Standing shape (11 Dec 2026): a pass takes at least 15 items, runs at
-most 5 workers at once, and repeats every 10 minutes in working hours.
-A pass that runs out of time leaves unfinished items queued. Timeout is
-a scheduling retry, never a failure stamped on an item. A per-item claim
-stops two passes, or two workers, processing the same item twice.
+Batch claiming is retired (v0.4.7). One agent per application is the
+model now: pipeline/dispatch.py plans per-application dispatch
+records under a CPU and load cap and the per-site cap. run_pass and
+ClaimRegistry stay importable for old callers and tests, but no
+submission path may claim a batch through them. queue_metrics and
+format_age remain in use for movement tiles.
 
 Safety caps live elsewhere and do not move: at most 5 applications per
 hour per site, no duplicate apply, CAPTCHA stop, LinkedIn hunt-only,

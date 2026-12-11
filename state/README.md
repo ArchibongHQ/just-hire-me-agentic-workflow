@@ -153,3 +153,19 @@ From this directory:
 ```bash
 python3 -m unittest discover -s tests -v
 ```
+
+## Submission evidence and dispatch (schema v5)
+
+`submission_evidence` holds one immutable record per submitted
+application: CV and cover letter as sent, screening questions and
+answers, salary answer, apply route and URL, timestamp,
+confirmation receipt, attempt chain, completeness, missing fields
+and a content hash. Triggers refuse update and delete. Recording a
+submission without evidence is refused, or labelled incomplete when
+the caller explicitly allows it. `backfill_submission_evidence()`
+builds records from packets, answers and events where held.
+`dispatch_tasks` holds one task and agent record per approved
+application, with status, site, wait reason, ETA and attempts.
+Exports carry both tables plus an evidence manifest. The voice
+sample setting (`get_voice_sample` / `set_voice_sample`) feeds
+humanizer voice matching.

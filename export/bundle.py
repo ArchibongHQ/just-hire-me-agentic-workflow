@@ -5,7 +5,8 @@ A bundle is one JSON file that moves a user's workflow state and settings
 between installs:
 
     {version, exported_at, profile, settings, benchmark,
-     whitelist, blacklist, jobs, packets, referrals, tracker}
+     whitelist, blacklist, jobs, packets, referrals, tracker,
+     submission_evidence, evidence_manifest, dispatch_tasks}
 
 Rules:
 - NO secrets, ever. Any key whose name contains password, token, secret,
@@ -31,7 +32,9 @@ from pathlib import Path
 
 BUNDLE_VERSION = 1
 SECTIONS = ("profile", "settings", "benchmark", "whitelist", "blacklist",
-            "jobs", "packets", "referrals", "tracker")
+            "jobs", "packets", "referrals", "tracker",
+            "submission_evidence", "evidence_manifest",
+            "dispatch_tasks")
 SECRET_KEY = re.compile(
     # "auth" only as its own word part: work_authorisation is an answer-bank
     # field, not a secret. auth_token is still caught by "token".
@@ -97,6 +100,11 @@ def normalize(raw):
         "packets": raw.get("packets") or [],
         "referrals": raw.get("referrals") or [],
         "tracker": raw.get("tracker") or raw.get("tracker_rows") or [],
+        "submission_evidence": raw.get("submission_evidence") or [],
+        "evidence_manifest": raw.get("evidence_manifest") or {
+            "count": len(raw.get("submission_evidence") or []),
+            "entries": []},
+        "dispatch_tasks": raw.get("dispatch_tasks") or [],
         "state_extras": extras,
     }
 
@@ -212,6 +220,9 @@ def import_state(bundle, db_path=None, to_json=None):
                 "referrals": bundle.get("referrals") or [],
                 "salary_benchmark": bundle.get("benchmark")
                 if isinstance(bundle.get("benchmark"), list) else [],
+                "submission_evidence": bundle.get(
+                    "submission_evidence") or [],
+                "dispatch_tasks": bundle.get("dispatch_tasks") or [],
             })
             with tempfile.NamedTemporaryFile(
                     "w", suffix=".json", delete=False) as fh:

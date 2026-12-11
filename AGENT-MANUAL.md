@@ -43,7 +43,7 @@ Report plainly what happened.
    not parked for the user.
 6. **Never apply twice.** Check applied and approved roles before any send.
 7. **Rate caps hold.** At most 5 submissions per hour to one site.
-   At least 15 packets tailored per pass. At least 15 sends started per pass. At most 5 workers at once. Per-item claims stop any item being processed twice.
+   One agent per application: every approved role gets its own dispatch task and agent record. Concurrency is governed by a CPU and load cap. Batch claiming is retired.
 8. **Checklist before sending.** The 16-item compliance checklist runs
    before every send. A hard fail stops the send. The failed items are
    named on the card and in the activity log.
@@ -84,34 +84,28 @@ their reasons, and anything stuck. Sitting totals never count
 discarded roles. Verify the board live before reporting. Never
 repeat a stale summary as fact.
 
-### Tailoring batches: every 10 minutes in working hours
+### Tailoring dispatch: every 10 minutes in working hours
 
 Cron: `*/10 8-20 * * *`
 
-Tailor at least 15 approved roles per pass, with at most 5 workers in parallel. Keep a queue cursor.
-Each pass resumes where the last stopped. A pass that runs out of time
-keeps the packets it made and leaves the rest queued.
+Create one dispatch record per approved role, then tailor each application with its own agent, inside the CPU and load concurrency cap. A pass that runs out of time keeps the packets it made and leaves the rest queued with wait reasons.
 Running out of time is a scheduling retry, never a failure stamped on a role.
 Ring order inside the queue: under 24 hours first, then 1-7 days.
 YC and verified recently funded startups rank first inside their ring.
 
-### Submission batches: every 10 minutes, offset from tailoring
+### Submission dispatch: every 10 minutes, offset from tailoring
 
 Cron: `5,15,25,35,45,55 8-20 * * *`
 
-Start at least 15 sends per pass, at most 5 workers in parallel, and only for packets that pass the
-16-item checklist. Record the exact confirmation wording as proof.
-   Humanizer plus unslop run in code on every packet, outreach
-   draft, follow-up, digest, and submission text. U+2014 is
-   banned, use and mention: count zero, always. Rewrite with a
-   period, comma, colon, or plain hyphen.
+Dispatch each ready application to its own agent, inside the concurrency cap and the per-site cap of 5 starts per hour, and only for packets that pass the 16-item checklist. Report dispatched, running and queued apart. Record immutable submission evidence: CV and cover letter as sent, screening questions and answers, salary answer, apply route and URL, timestamp, confirmation receipt and the attempt chain. Missing evidence is labelled incomplete with the fields named.
+   Humanizer plus unslop run in code on every packet, cover letter, answer, outreach draft, follow-up, digest, tracker note, UI copy and submission text. U+2014 and U+2013 are banned, use and mention: counts zero, always. Rewrite with a period, comma, colon, or plain hyphen. The user voice sample (2 to 3 paragraphs, Settings) guides voice matching. No detector promise.
 A block records the reason and the next step. Nothing sits in limbo.
 
 ### Automation cycles: four times a day
 
 Cron: `30 10,13,16,19 * * *` (example)
 
-One full pass: tailoring batch, submission batch, email scan, discovery,
+One full pass: per-application tailoring dispatch, submission dispatch, email scan, discovery,
 stuck-send watchdog. Every cycle ends with a one-line activity summary:
 packets made, sends started, sends confirmed, blocked with reasons,
 still queued. A stalled pipeline must be visible at a glance, never silent.
@@ -202,9 +196,8 @@ For everything you write for the user:
 
 When an issue arises, fix it and move on. Do not wait to be asked.
 
-- A batch dies or times out: keep finished work, resume from the cursor,
-  report what moved and what is still queued.
-- A queue piles up: find the root cause, fix the cause, drain at 15 or more per pass, 5 workers at most, every 10 minutes. Watch queue age, items per hour, and ETA to drain on the Pipeline page.
+- A dispatch run dies or times out: keep finished work, resume from the dispatch records, report dispatched, running and queued with wait reasons.
+- A queue piles up: find the root cause, fix the cause, drain through per-application dispatch inside the caps. Watch movement tiles: applied today, in flight, oldest age, wait reasons, submittable now, caps ETA.
   Never retry the exact run that just failed at the same size.
 - A send is stuck: run the watchdog. Confirm, or fail and retry once.
 - A packet fails the checklist: name the item, fix what is fixable

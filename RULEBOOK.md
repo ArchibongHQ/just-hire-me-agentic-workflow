@@ -323,10 +323,10 @@ on the card and in the activity log, counted separately in summaries.
     or reword, then a fresh checklist run. Nothing is waived.
 16. Requirement-evidence map present. Missing requirements marked, not hidden.
 
-## Batching, watchdog, summaries
+## Dispatch, watchdog, summaries
 
-- Tailor at least 15 roles per pass. Start at least 15 sends per pass. At most 5 workers at once, every 10 minutes in working hours. A per-item claim stops double processing. A timeout leaves items queued, never failed. Safety caps do not move: at most 5 applications per hour per site, no duplicate apply, CAPTCHA stop (a handoff outcome, which discards the role), LinkedIn hunt-only, approval by the user or the user's automatic-applications preset only.
-  A persistent cursor resumes each pass where the last stopped.
+- One agent per application. Every approved role creates its own dispatch task and agent record; batch claiming is retired. Concurrency is governed by a CPU and load cap. Dispatched, running and queued are reported apart, queued roles carry wait reasons and ETA, and a timeout leaves a role queued, never failed. Safety caps do not move: at most 5 applications per hour per site, no duplicate apply, CAPTCHA stop (a handoff outcome, which discards the role), LinkedIn hunt-only, approval by the user or the user's automatic-applications preset only.
+- Every submitted application records immutable evidence: CV and cover letter as sent, screening questions and answers, salary answer, apply route and URL, timestamp, confirmation receipt and attempt chain. Recording a submission without evidence is refused, or labelled incomplete with missing fields named. Evidence never updates or deletes; backfill from packets and answers labels what is missing.
 - Deadline/timeout errors are scheduling retries. The role stays queued.
   They are never stamped as tailoring failures needing a human.
 - Stuck-send watchdog: over 4 hours at "submitting" with no outcome
@@ -334,7 +334,7 @@ on the card and in the activity log, counted separately in summaries.
   reason "submission agent gave no result", plus one queued retry.
 - Every automation run ends with a one-line summary: tailored, packets made,
   sends started, sends confirmed, blocked with reasons, still queued.
-- Confirmation wording is recorded verbatim as proof of every send.
+- Confirmation wording is recorded verbatim as the receipt inside the immutable evidence record of every send.
 
 ## Writing
 

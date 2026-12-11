@@ -114,3 +114,16 @@ cd writing && python3 -m unittest discover -s tests -v
   follows plain single-column practice; no third-party template code
   is copied, and no parser is guaranteed to read any file perfectly:
   which is why the parse test runs on the extracted text.
+
+## Humanizer coverage and voice (v0.4.7)
+
+`HUMANIZER_PATTERN_COVERAGE` in `jaw_writing/style.py` maps all 26
+humanizer patterns to the bundled handling: safe fixes apply,
+judgement patterns report for a human rewrite, and no fact is
+invented. Setup installs the full skill from
+https://github.com/blader/humanizer with
+`tools/install_humanizer.py` and verifies it; offline, a labelled
+fallback leaves this bundled gate running. The user voice sample
+(2 to 3 paragraphs, Settings) guides voice matching on packets,
+cover letters, answers, outreach and follow-ups. U+2014 and U+2013
+counts end at zero. No detector promise.

@@ -313,6 +313,43 @@ class UiTest(unittest.TestCase):
             self.store.get_job(self.ids["nurse"])["status"],
             "discarded")
 
+    def test_movement_tiles_evidence_and_voice_sample(self):
+        job_id = self.ids["nurse"]
+        self.store.create_dispatch(job_id)
+        self.store.record_submission(job_id, {
+            "cv_as_sent": "Demo CV as sent.",
+            "cover_letter_as_sent": "Demo cover letter.",
+            "screening_qa": [{"question": "Authorised?",
+                              "answer": "Yes"}],
+            "salary_answer": {"value": 95000, "currency": "CAD",
+                              "source": "benchmark"},
+            "apply_route": "external_ats",
+            "apply_url": "https://example.com/jobs/nurse-1/apply",
+            "submitted_at": "2026-12-11T10:00:00+00:00",
+            "confirmation_receipt": "Thank you for applying.",
+            "attempt_chain": [{"at": "2026-12-11T10:00:00+00:00",
+                               "event": "submitted"}]})
+        for path in ("/pipeline", "/tracker"):
+            _, _, page = self.client.request("GET", path)
+            for needle in ("Movement", "Applied today", "In flight",
+                           "Oldest queued age", "Submittable now",
+                           "Caps ETA", "Wait reasons"):
+                self.assertIn(needle, page, path)
+        _, _, page = self.client.request("GET", "/tracker")
+        self.assertIn("Submission evidence: complete", page)
+        self.assertIn("CV as sent", page)
+        self.assertIn("Evidence manifest", page)
+        status, _, body = self.client.request(
+            "GET", f"/tracker/{job_id}/evidence.json")
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(body)["completeness"], "complete")
+        status, _, body = self.client.request(
+            "GET", "/evidence/manifest.json")
+        self.assertEqual(json.loads(body)["count"], 1)
+        _, _, page = self.client.request("GET", "/settings")
+        self.assertIn("Voice sample", page)
+        self.assertIn("No detector promise", page)
+
 
 if __name__ == "__main__":
     unittest.main()

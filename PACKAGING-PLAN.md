@@ -215,6 +215,35 @@ profile, lists, benchmark, hunt times, and approval mode.
   discard columns; an import carries the preset, never the ON
   state.
 
+## Evidence, dispatch, humanizer, UI parity (v0.4.7)
+
+- Submission evidence: schema v5 `submission_evidence`, one
+  immutable record per submitted application (CV and cover letter
+  as sent, screening Q and A, salary answer, route, URL, timestamp,
+  confirmation receipt, attempt chain, content hash). Triggers
+  refuse update and delete. Recording without evidence is refused
+  or labelled incomplete. Backfill from packets and answers labels
+  missing fields. Tracker rows expand to the evidence with a
+  download; exports carry the evidence manifest.
+- One agent per application: `dispatch_tasks` plus
+  `pipeline/dispatch.py` replace batch claiming. CPU and load
+  concurrency cap, 5 starts per hour per site, dispatched, running
+  and queued reported apart with wait reasons and ETA. A simulated
+  90-approval test proves 90 records, site-cap queueing and no
+  duplicates, with no real submissions.
+- Humanizer: audit across packets, cover letters, answers,
+  outreach, follow-ups, digests, tracker notes and UI copy; gaps
+  closed in tracker notes, weekly review and Notion export prose.
+  Setup downloads blader/humanizer SKILL.md into the skills folder
+  with `tools/install_humanizer.py`, verifies presence, and labels
+  the offline fallback while the bundled 26-pattern gate runs.
+  Voice sample setting wired for matching. No detector promise.
+- UI parity: tabs, tracker human-detail columns with SHADE and
+  connections, movement tiles, automatic-applications toggle and
+  parameters, evidence view. 50 MCP tools (37 workflow, 6 extra
+  read, 7 provider read), 8 user-only. Checklist stays 16 hard
+  items, U+2014 and U+2013 stay at zero.
+
 ## GitHub release steps
 
 Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
@@ -222,8 +251,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.4.6`.
-2. Attach `just-hire-me-agentic-workflow-v0.4.6.zip`.
+1. Releases → Draft a new release → tag `v0.4.7`.
+2. Attach `just-hire-me-agentic-workflow-v0.4.7.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.

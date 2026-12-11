@@ -85,15 +85,19 @@ environment only and default to zero paid spend.
 
 | Action | Purpose | Inputs |
 |---|---|---|
-| `driveworkflow` | One batched pass: watchdog, then, only when the automatic-applications toggle is ON, auto-approve preset-fitting roles with audit proof; tailor at least 15 with at most 5 workers, cursor persists, then batched sending. Timeout leaves items queued. OFF, the manual approval guard is unchanged. | none |
-| `runautomationcycle` | One full self-driving pass: tailoring batch, submission batch, email scan, discovery, watchdog, one-line summary. | none |
+| `driveworkflow` | One agent per application: watchdog, then, only when the automatic-applications toggle is ON, auto-approve preset-fitting roles with audit proof; one dispatch record per approved role, tailor each, then dispatch sends under the CPU and load cap and 5 starts per hour per site. Dispatched, running and queued reported apart. OFF, the manual approval guard is unchanged. | none |
+| `runautomationcycle` | One full self-driving pass: per-application dispatch, email scan, discovery, watchdog, one-line summary. | none |
 | `preparepacket` | Tailor one approved role: add-only resume edit, cover letter, reviewer pass, requirement-evidence map, anti-sameness pass, diff proof. Refuses non-approved and country-restricted roles. | role id |
 | `savepacket` | Save a packet produced outside the board (for example by an agent in chat) with the same reviewer fields. Lands at "ready"; still needs materials approval unless Auto mode is on. | role id, tailored resume, cover letter, scores, notes |
-| `submitallready` | One batched submission pass: watchdog first, checklist per role, at least 15 sends per pass, at most 5 workers at once. Auto mode auto-approves materials; packet-review mode sends only approved packets. | none |
+| `submitallready` | Per-application dispatch: watchdog first, one dispatch record and agent per ready role, checklist per role, CPU and load concurrency cap, 5 starts per hour per site, queued roles carry wait reasons and ETA. Auto mode auto-approves materials; packet-review mode sends only approved packets. | none |
 | `requestsubmission` | Start the browser agent for one role whose packet is approved and checklist-clean. Records confirmation wording as proof. Blocks are recorded, never bypassed. | role id |
 | `checkstucksubmissions` | Watchdog: roles submitting over 4 hours get an email confirmation check; none found means failed plus one queued retry. | none |
-| `savesubmissionresult` | Record a submission outcome: submitted with confirmation wording, blocked/failed with the exact reason, or a handoff outcome (needs_handoff, captcha, needs_user), which discards the role with its reason: out of every active queue, record kept, never resubmitted, named in the digest. | role id, outcome, confirmation or reason |
+| `savesubmissionresult` | Record a submission outcome: submitted with confirmation wording and immutable evidence (missing fields labelled incomplete), blocked/failed with the exact reason, or a handoff outcome (needs_handoff, captcha, needs_user), which discards the role with its reason: out of every active queue, record kept, never resubmitted, named in the digest. | role id, outcome, confirmation or reason, evidence |
 | `discardhandoffrole` | Discard one needs-handoff role with its reason. Removes work only; never approves or sends. | role id, reason |
+| `getsubmissionevidence` | Read immutable submission evidence for one role, with completeness and content hash. | role id |
+| `backfillsubmissionevidence` | Backfill evidence from packets, answers and events where held; missing labelled. | none |
+| `dispatchreport` | Per-application dispatch report: dispatched, running, queued, wait reasons, every record. | none |
+| `setvoicesample` | Save the user writing sample (2 to 3 paragraphs) for humanizer voice matching. No detector promise. | voice sample |
 | `refreshapplicationstatus` | Background check of the inbox for confirmations, replies, invitations on submitted roles. Records what it finds. | none |
 | `sendheartbeat` | Build and log the heartbeat digest: queue counts and sitting totals (discarded roles never count), automatic-applications state, sends and blocks, and every discarded needs-handoff role named with its reason. | none |
 
@@ -118,10 +122,8 @@ environment only and default to zero paid spend.
   totals. The digest names it.
 - Sending refuses packets that fail the 16-item checklist.
 - Packet save, packet update, outreach drafts, and heartbeat
-  digests run the mandatory humanizer plus unslop pass
-  (mandatory_writing_pass) in code. U+2014 is banned, use and
-  mention: checklist item 4 fails unless the count is zero.
-- Batch shape is part of the contract: at least 15 tailored and 15 sends per pass, at most 5 workers, every 10 minutes. Per-item claims stop double processing. A timeout leaves items queued, never failed.
+  digests, tracker notes and UI copy run the mandatory humanizer plus unslop pass (mandatory_writing_pass) in code, with the user voice sample when set. U+2014 and U+2013 are banned, use and mention: checklist item 4 fails unless both counts are zero.
+- Dispatch shape is part of the contract: one agent per application, one dispatch record per approved role, CPU and load concurrency cap, 5 starts per hour per site. Dispatched, running and queued reported apart. A timeout leaves a role queued, never failed.
 - Every outcome is recorded: confirmation wording, block reason,
   checklist failures, one-line run summary. Silence is a bug.
 
@@ -129,7 +131,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 46 tools, the 33 workflow actions, the
+stdio and Streamable HTTP: 50 tools, the 37 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 
@@ -154,7 +156,7 @@ PACKAGING-PLAN.md.
   Results land on the board and in the activity log. Poll state, not the task.
 - Errors are plain and final for the run: reason, role id, next step.
   No silent retries inside the server. Retries follow the manual:
-  cursor resume for batches, one watchdog retry for stuck sends.
+  dispatch records resume queued roles, one watchdog retry for stuck sends.
 - Auth: one bearer token per user, scoped to that user's board only.
   The token never grants user-only actions by itself.
 - Transport: Streamable HTTP, JSON-RPC 2.0, standard MCP tool listing.

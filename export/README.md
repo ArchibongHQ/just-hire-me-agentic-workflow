@@ -69,3 +69,12 @@ The same honesty applies in reverse: exporting from a Space means
 reading its board through the action contract into this bundle shape.
 Where a field cannot be read, it exports empty and is named as missing,
 never invented.
+
+## Evidence manifest (v0.4.7)
+
+Bundles carry `submission_evidence`, an `evidence_manifest`
+(counts, completeness, missing fields, content hashes) and
+`dispatch_tasks`. Import restores evidence and dispatch records
+keyed to their jobs, skipping any job that already holds evidence.
+Evidence is immutable, so a replace import refuses while evidence
+exists; merge import is the path.

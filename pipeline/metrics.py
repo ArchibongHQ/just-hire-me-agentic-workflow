@@ -10,6 +10,20 @@ from collections import Counter
 from datetime import date, datetime
 from statistics import median
 
+def _writing_pass(text, kind="prose", master=None, voice_sample=None):
+    """Mandatory humanizer plus unslop pass. Banned dash counts zero."""
+    import sys
+    from pathlib import Path
+    try:
+        from writing_gate import mandatory_writing_pass
+    except ImportError:
+        root = str(Path(__file__).resolve().parents[1])
+        if root not in sys.path:
+            sys.path.insert(0, root)
+        from writing_gate import mandatory_writing_pass
+    return mandatory_writing_pass(text, kind=kind, master=master,
+                                  voice_sample=voice_sample)
+
 _APPLIED = {"applied", "awaiting_response", "responded", "screening",
             "interview", "take_home", "final_interview", "offer",
             "accepted", "rejected", "ghosted_presumed_closed"}
@@ -150,5 +164,8 @@ def weekly_review(applications, *, week_start, week_end) -> dict:
         "## Next actions",
         *[f"- {action}" for action in actions],
     ]
+    markdown = _writing_pass("\n".join(lines) + "\n",
+                             kind="digest")["text"]
+    actions = [_writing_pass(a, kind="digest")["text"] for a in actions]
     return {"metrics": metrics, "week": week, "next_actions": actions,
-            "markdown": "\n".join(lines) + "\n"}
+            "markdown": markdown}

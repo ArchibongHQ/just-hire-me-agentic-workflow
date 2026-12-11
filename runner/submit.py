@@ -2,6 +2,11 @@
 """External-apply submission runner (Playwright + Chromium).
 
 Submits one approved application on an employer's external apply page.
+One agent per application: this runner handles exactly one dispatch
+record, never a batch. A submitted outcome returns an evidence
+payload (CV and cover letter as sent where readable, screening
+answers used, salary answer, route, URL, timestamp, confirmation
+receipt, attempt chain) for the immutable evidence store.
 It never applies inside LinkedIn, never bypasses a CAPTCHA, never logs in
 or creates an account, and never guesses an answer to a screening question.
 
@@ -94,8 +99,8 @@ LOGIN_PATTERNS = [
 # Small helpers
 # --------------------------------------------------------------------------
 
-def _writing_pass(text, kind="prose", master=None):
-    """Mandatory humanizer plus unslop pass. U+2014 count ends at zero."""
+def _writing_pass(text, kind="prose", master=None, voice_sample=None):
+    """Mandatory humanizer plus unslop pass. Banned dash counts zero."""
     try:
         from writing_gate import mandatory_writing_pass
     except ImportError:  # package root not on sys.path yet
@@ -105,7 +110,8 @@ def _writing_pass(text, kind="prose", master=None):
         if root not in sys.path:
             sys.path.insert(0, root)
         from writing_gate import mandatory_writing_pass
-    return mandatory_writing_pass(text, kind=kind, master=master)
+    return mandatory_writing_pass(text, kind=kind, master=master,
+                                  voice_sample=voice_sample)
 
 
 def _cover_letter_structure(text, company="", title="",
@@ -564,7 +570,7 @@ def submit_application(job, packet_files, profile, checklist=None, *,
                         blocked_reason=reason,
                         failed_checklist_items=failed_items)
 
-    # 2b. Writing gate: humanizer plus unslop evidence, U+2014 zero
+    # 2b. Writing gate: humanizer plus unslop, banned dashes zero
     # in profile text, answers, and readable packet text files.
     gate_texts = [str(v) for v in profile.values()
                   if isinstance(v, str)]
@@ -575,8 +581,12 @@ def submit_application(job, packet_files, profile, checklist=None, *,
                 and Path(_path).exists():
             gate_texts.append(Path(_path).read_text(
                 encoding="utf-8", errors="ignore"))
-    gate = _writing_pass("\n".join(gate_texts), kind="prose")
-    if not gate["passed"] or chr(0x2014) in "\n".join(gate_texts):
+    gate = _writing_pass(
+        "\n".join(gate_texts), kind="prose",
+        voice_sample=profile.get("voice_sample") or None)
+    joined = "\n".join(gate_texts)
+    if not gate["passed"] or chr(0x2014) in joined or \
+            chr(0x2013) in joined:
         return _outcome(
             "refused_writing_gate", job, url,
             blocked_reason="Writing gate failed: banned dash present "
@@ -873,6 +883,31 @@ def submit_application(job, packet_files, profile, checklist=None, *,
             result = _outcome(outcome_name, job, page.url,
                               confirmation_text=confirmation,
                               filled_fields=filled, screenshot_path=shot)
+            def _readable(key):
+                path = packet_files.get(key)
+                if path and Path(path).suffix.lower() in (
+                        ".txt", ".md", ".text") and Path(path).exists():
+                    return Path(path).read_text(
+                        encoding="utf-8", errors="ignore")
+                return str(path) if path else None
+            result["evidence"] = {
+                "cv_as_sent": _readable("cv") or _readable("resume"),
+                "cover_letter_as_sent": cover_text or _readable(
+                    "cover_letter"),
+                "screening_qa": [
+                    {"question": q, "answer": a}
+                    for q, a in (answer_bank or {}).items()],
+                "salary_answer": ({"answer": str(salary_answer)}
+                                  if salary_answer else {}),
+                "apply_route": "external_ats",
+                "apply_url": url,
+                "submitted_at": now.isoformat(),
+                "confirmation_receipt": confirmation,
+                "attempt_chain": [
+                    {"at": now.isoformat(), "event": outcome_name,
+                     "site": site, "url": page.url,
+                     "screenshot_path": shot}],
+            }
             if outcome_name == "submitted_unconfirmed":
                 result["blocked_reason"] = (
                     "Submit was clicked but no confirmation wording was "

@@ -25,7 +25,7 @@ Nothing here runs outside Muse, and no one else's data comes with it.
    with user-only actions refusing automated calls.
 4. Require the rulebook rules in code, not only in prompts:
    approval guard, add-only resume diff proof, 16-item checklist,
-   eligibility gate, batching with cursors, stuck-send watchdog.
+   eligibility gate, per-application dispatch, stuck-send watchdog.
 
 Check: the Space opens. Review, Pipeline, Packets, Tracker, Referrals,
 and Profile tabs exist. The action list matches ACTION-API.md.
@@ -142,8 +142,8 @@ Create these in Muse. Times are your local time.
 |---|---|---|
 | Job Hunter ×5 | 06:00, 09:00, 12:00, 15:00, 18:00 daily | Hunt, report new under-24-hour roles in chat |
 | Morning digest | 07:30 daily | New roles, confirmations, blocks, stuck items |
-| Tailoring batch | every 10 min, working hours | Tailor at least 15 approved roles, 5 workers at most, cursor resumes |
-| Submission batch | every 10 min, offset 5 min | Checklist, then at least 15 sends, 5 workers at most |
+| Tailoring dispatch | every 10 min, working hours | One dispatch record and agent per approved role, CPU and load cap |
+| Submission dispatch | every 10 min, offset 5 min | Checklist, then per-application dispatch, 5 starts per hour per site, evidence recorded |
 | Automation cycles | 10:30, 13:30, 16:30, 19:30 daily | Full pass plus one-line summary |
 | Heartbeats | 09:00, 12:00, 15:00, 18:00, 21:00 daily | Short status |
 
@@ -157,7 +157,7 @@ Check: each schedule lists its next run in your timezone.
 ## Step 9: First-run checklist
 
 1. Run one hunt by hand. New roles land in Review, ringed by real dates.
-2. Approve one role yourself. A packet is tailored within one batch cycle.
+2. Approve one role yourself. Its dispatch agent tailors the packet.
 3. Open the packet. Diff proof says "Removed from master: nothing."
    Requirement map shows evidence or honest gaps.
 4. Read the cover letter. Plain words. Your real numbers. Right company name.
