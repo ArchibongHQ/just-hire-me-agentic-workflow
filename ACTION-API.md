@@ -1,0 +1,98 @@
+# Action API
+
+The typed contract an agent drives. These are the reference board's real actions.
+Names are exact. Inputs are described in plain terms.
+An agent that can call these actions, on a schedule, with the safety rules
+in AGENT-MANUAL.md, can run the whole workflow.
+
+## User-only actions
+
+These refuse automated or scheduled calls. The refusal is logged.
+Only the user's own tap or message may invoke them.
+
+| Action | Purpose | Inputs |
+|---|---|---|
+| `approveallroles` | Approve every pending auto-queue role (rings 1–2, or user-promoted) that passes the fit bar, in ring order. Never blacklisted, never manual-browse. | none |
+| `approveallpackets` | Approve every packet waiting on materials approval. Moves roles to ready-to-submit. Sends nothing itself. | none |
+| `setjobstatus` | Record the user's decision on one role: approve, skip, or back to pending. | role id, decision |
+| `decidepacket` | User's materials decision: approved unlocks sending; rejected returns the role to the tailoring queue. | packet id, decision |
+| `overridefit` | "Move to approval anyway" for one filtered or skipped role. Moves it to awaiting approval. Does not approve it. | role id |
+| `promotefrommanualbrowse` | Move one manual-browse role (ring 3, unknown, stale) into the approval queue. Does not approve it. | role id |
+| `updatepacket` | User edits a packet still at "ready". Editing an approved packet returns it to "ready" for re-approval. | packet id, edited resume and/or cover letter |
+
+## Read actions
+
+| Action | Purpose | Inputs |
+|---|---|---|
+| `getworkflowstate` | Counts per stage and ring, plus the exact ring-ordered lists an agent needs: awaiting tailoring, packets ready, ready to submit, blocked, stuck, eligibility counts, referral status, checklist blocks. | none |
+| `listjobs` | The full board: every role with stage, packets, profile and master resume, recent events, scan history. The main read for chat-driven work. | none |
+
+## Discovery actions
+
+| Action | Purpose | Inputs |
+|---|---|---|
+| `refreshdiscovery` | Start multi-source discovery in ring order: Tier A ATS APIs, Tier B feeds and Google for Jobs, direct LinkedIn crawl (hunt-only), YC listings, recently funded startups. Runs in the background. | none |
+| `refreshdigest` | Start an email-alert scan. Follows LinkedIn links from email to capture real posting dates. Saves what it finds. Runs in the background. | none |
+| `savediscoveredjobs` | Save roles found by discovery, with dedupe, ring assignment from real posting dates, whitelist/blacklist and eligibility applied at save time. | list of roles with source, dates, links |
+| `savescanresults` | Save email-scan roles. Dedupe by message and company+role. No posting date means ring "unknown". Over 30 days dropped. | list of roles from the scan |
+| `savejobdescription` | Save full job description text and the real posting date found on the page. This is how an alert role earns its ring. | role id, description text, posting date |
+| `saveexternalapplylink` | Record a LinkedIn hunt-only check: the external apply URL found (validated non-LinkedIn), or not-found when the posting offers only an internal apply. | role id, external URL or not-found flag |
+
+## Pipeline actions
+
+| Action | Purpose | Inputs |
+|---|---|---|
+| `driveworkflow` | One batched pass for user-approved roles: tailor at most 3, cursor persists, then batched sending with watchdog first. Never the whole queue in one action. | none |
+| `runautomationcycle` | One full self-driving pass: tailoring batch, submission batch, email scan, discovery, watchdog, one-line summary. | none |
+| `preparepacket` | Tailor one approved role: add-only resume edit, cover letter, reviewer pass, requirement-evidence map, anti-sameness pass, diff proof. Refuses non-approved and country-restricted roles. | role id |
+| `savepacket` | Save a packet produced outside the board (for example by an agent in chat) with the same reviewer fields. Lands at "ready"; still needs materials approval unless Auto mode is on. | role id, tailored resume, cover letter, scores, notes |
+| `submitallready` | One batched submission pass: watchdog first, checklist per role, at most 3 browser agents started. Auto mode auto-approves materials; packet-review mode sends only approved packets. | none |
+| `requestsubmission` | Start the browser agent for one role whose packet is approved and checklist-clean. Records confirmation wording as proof. Blocks are recorded, never bypassed. | role id |
+| `checkstucksubmissions` | Watchdog: roles submitting over 4 hours get an email confirmation check; none found means failed plus one queued retry. | none |
+| `savesubmissionresult` | Record a submission outcome: submitted with confirmation wording, or blocked/failed with the exact reason. Blocked roles keep their approved packet. | role id, outcome, confirmation or reason |
+| `refreshapplicationstatus` | Background check of the inbox for confirmations, replies, invitations on submitted roles. Records what it finds. | none |
+| `sendheartbeat` | Build and log the heartbeat digest: new high-fit roles, packets waiting, queue counts, sends and blocks, follow-ups due. | none |
+
+## Profile and tracker actions
+
+| Action | Purpose | Inputs |
+|---|---|---|
+| `updateprofile` | Save profile: contact details, master resume text, submit mode, target companies, keyword lists, answer bank, salary benchmark. | profile fields |
+| `importresumefile` | Import an uploaded resume file (PDF, Word, plain text). Extracts text, parses contact details and a clean master resume. Nothing invented; missing fields stay empty. | file |
+| `setapplicationdetails` | Record how an application was sent and the proof link. Can mark a role applied when a real confirmation exists. | role id, method, proof link |
+| `updatetrackerrow` | Edit tracker fields: notes, follow-up date, salary, industry, role family, work mode, location. | role id, fields |
+
+## Rules every caller obeys
+
+- User-only actions are never called by automation. A refusal is final
+  for that run. Log it and move on.
+- Tailoring refuses roles the user has not approved.
+- Sending refuses packets that fail the 16-item checklist.
+- Batch limits are part of the contract: 3 tailored, 3 sends, per pass.
+- Every outcome is recorded: confirmation wording, block reason,
+  checklist failures, one-line run summary. Silence is a bug.
+
+## MCP server spec
+
+For agents that speak MCP (Model Context Protocol), expose the same
+contract as MCP tools over Streamable HTTP. This is a spec to implement,
+not a shipped server. See PACKAGING-PLAN.md.
+
+- One tool per action above, same name, same purpose.
+- Tool input schemas mirror the plain-terms inputs in the tables.
+  IDs are integers. Decisions are enums. Text fields are strings.
+- User-only tools carry an annotation: `userOnly: true`.
+  The server refuses calls without a user-action token.
+  The token comes from the user's own UI action, never from the agent.
+- Read tools (`getworkflowstate`, `listjobs`) are safe to poll.
+  Suggested poll: once per hunt, once per heartbeat. Not in a tight loop.
+- Long actions (`refreshdiscovery`, `refreshdigest`, `preparepacket`,
+  `requestsubmission`) return a task id at once and finish in the background.
+  Results land on the board and in the activity log. Poll state, not the task.
+- Errors are plain and final for the run: reason, role id, next step.
+  No silent retries inside the server. Retries follow the manual:
+  cursor resume for batches, one watchdog retry for stuck sends.
+- Auth: one bearer token per user, scoped to that user's board only.
+  The token never grants user-only actions by itself.
+- Transport: Streamable HTTP, JSON-RPC 2.0, standard MCP tool listing.
+  A stdio variant suits self-hosted agents on the user's own machine.

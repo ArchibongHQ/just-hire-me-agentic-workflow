@@ -1,0 +1,1324 @@
+"""Portable SQLite state store for Just Hire Me (Agentic Workflow).
+
+Standard library only. One SQLite file holds settings, jobs, packets,
+referrals, events, scan runs, checklist results, screening answers,
+the salary benchmark table, and batch cursors.
+
+Safety rule enforced here, not only in prompts: automation never
+approves a role. ``set_job_status(..., "approved", decided_by=...)``
+raises :class:`PermissionError` unless ``decided_by == "user"``.
+The same guard applies when a job is saved already approved.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sqlite3
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Iterable, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+
+__all__ = [
+    "Store",
+    "SaveResult",
+    "assign_ring",
+    "canonicalize_url",
+    "strip_secrets",
+    "RINGS",
+    "JOB_STATUSES",
+    "PACKET_STATUSES",
+    "ELIGIBILITY_TAGS",
+    "SALARY_BENCHMARK_SEED",
+    "SCHEMA_VERSION",
+]
+
+RINGS = ("ring1", "ring2", "ring3", "unknown", "stale")
+JOB_STATUSES = ("pending", "approved", "skipped", "filtered", "applied")
+PACKET_STATUSES = ("ready", "approved", "submitted", "rejected")
+ELIGIBILITY_TAGS = (
+    "home_country",
+    "region",
+    # Legacy aliases from the first shipped defaults; still accepted
+    # so existing databases keep working. New code writes the two
+    # generic tags above.
+    "nigeria",
+    "emea_africa",
+    "worldwide",
+    "relocation_sponsorship",
+    "country_restricted",
+    "unclear",
+)
+DECIDERS = ("user", "automation")
+
+_SECRET_RE = re.compile(
+    r"password|passwd|token|secret|credential|api[_-]?key|private[_-]?key",
+    re.IGNORECASE,
+)
+
+# Salary benchmark EXAMPLE template: floor-target-stretch, base
+# salary. These rows are a starting example for one role family in a
+# few regions, not a universal table. During setup the agent asks
+# the user's role and region and helps them replace the rows with
+# their own. Levels are generic: Associate, Mid, Senior,
+# Lead/Principal, Director/VP. Every cell is editable through
+# set_salary_benchmark() / the salary_benchmark table, and new
+# regions can be added the same way.
+# (region, currency, period, level, floor, target, stretch)
+SALARY_BENCHMARK_SEED = [
+    ("Nigeria", "NGN", "month", "Associate", 350_000, 500_000, 700_000),
+    ("Nigeria", "NGN", "month", "Mid", 600_000, 900_000, 1_200_000),
+    ("Nigeria", "NGN", "month", "Senior", 1_000_000, 1_500_000, 2_000_000),
+    ("Nigeria", "NGN", "month", "Lead/Principal", 1_500_000, 2_000_000, 2_500_000),
+    ("Nigeria", "NGN", "month", "Director/VP", 2_000_000, 2_800_000, 4_000_000),
+    ("US", "USD", "year", "Associate", 90_000, 110_000, 130_000),
+    ("US", "USD", "year", "Mid", 135_000, 165_000, 195_000),
+    ("US", "USD", "year", "Senior", 165_000, 190_000, 220_000),
+    ("US", "USD", "year", "Lead/Principal", 195_000, 230_000, 270_000),
+    ("US", "USD", "year", "Director/VP", 220_000, 270_000, 340_000),
+    ("UK", "GBP", "year", "Associate", 45_000, 55_000, 65_000),
+    ("UK", "GBP", "year", "Mid", 65_000, 80_000, 95_000),
+    ("UK", "GBP", "year", "Senior", 90_000, 105_000, 125_000),
+    ("UK", "GBP", "year", "Lead/Principal", 110_000, 130_000, 150_000),
+    ("UK", "GBP", "year", "Director/VP", 140_000, 170_000, 220_000),
+    ("EU", "EUR", "year", "Associate", 50_000, 58_000, 68_000),
+    ("EU", "EUR", "year", "Mid", 65_000, 78_000, 92_000),
+    ("EU", "EUR", "year", "Senior", 85_000, 100_000, 120_000),
+    ("EU", "EUR", "year", "Lead/Principal", 100_000, 120_000, 140_000),
+    ("EU", "EUR", "year", "Director/VP", 125_000, 150_000, 185_000),
+    ("UAE", "AED", "month", "Associate", 13_000, 16_000, 20_000),
+    ("UAE", "AED", "month", "Mid", 19_000, 24_000, 30_000),
+    ("UAE", "AED", "month", "Senior", 27_000, 32_000, 38_000),
+    ("UAE", "AED", "month", "Lead/Principal", 32_000, 38_000, 45_000),
+    ("UAE", "AED", "month", "Director/VP", 45_000, 55_000, 70_000),
+    ("Saudi", "SAR", "month", "Associate", 12_000, 15_000, 18_000),
+    ("Saudi", "SAR", "month", "Mid", 18_000, 23_000, 28_000),
+    ("Saudi", "SAR", "month", "Senior", 28_000, 35_000, 42_000),
+    ("Saudi", "SAR", "month", "Lead/Principal", 35_000, 42_000, 52_000),
+    ("Saudi", "SAR", "month", "Director/VP", 45_000, 55_000, 68_000),
+    ("Remote-global", "USD", "year", "Associate", 45_000, 60_000, 80_000),
+    ("Remote-global", "USD", "year", "Mid", 70_000, 90_000, 120_000),
+    ("Remote-global", "USD", "year", "Senior", 95_000, 125_000, 160_000),
+    ("Remote-global", "USD", "year", "Lead/Principal", 125_000, 155_000, 190_000),
+    ("Remote-global", "USD", "year", "Director/VP", 150_000, 190_000, 240_000),
+]
+
+_SCHEMA_V1 = """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    applied_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    company TEXT,
+    title TEXT,
+    location TEXT,
+    work_mode TEXT,
+    industry TEXT,
+    role_family TEXT,
+    source TEXT,
+    job_url TEXT,
+    apply_url TEXT,
+    canonical_url TEXT UNIQUE,
+    date_posted TEXT,
+    ring TEXT NOT NULL DEFAULT 'unknown'
+        CHECK (ring IN ('ring1','ring2','ring3','unknown','stale')),
+    fit_score REAL,
+    fit TEXT,
+    fit_reason TEXT,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','approved','skipped','filtered','applied')),
+    workflow_stage TEXT,
+    eligibility TEXT
+        CHECK (eligibility IS NULL OR eligibility IN
+            ('home_country','region','nigeria','emea_africa','worldwide',
+             'relocation_sponsorship',
+             'country_restricted','unclear')),
+    eligibility_note TEXT,
+    whitelist_match TEXT,
+    blacklist_match TEXT,
+    yc_badge INTEGER NOT NULL DEFAULT 0,
+    funded_badge INTEGER NOT NULL DEFAULT 0,
+    funding_evidence TEXT,
+    decided_at TEXT,
+    decided_by TEXT CHECK (decided_by IS NULL OR decided_by IN ('user','automation')),
+    promoted_from_manual INTEGER NOT NULL DEFAULT 0,
+    promoted_at TEXT,
+    submission_outcome TEXT,
+    confirmation_text TEXT,
+    blocked_reason TEXT,
+    submitting_since TEXT,
+    submission_retry_count INTEGER NOT NULL DEFAULT 0,
+    tailoring_error TEXT,
+    job_description TEXT,
+    notes TEXT,
+    follow_up_date TEXT,
+    salary_min REAL,
+    salary_max REAL,
+    salary_currency TEXT,
+    salary_period TEXT,
+    salary_text TEXT,
+    salary_answer REAL,
+    salary_answer_currency TEXT,
+    salary_answer_source TEXT,
+    applied_at TEXT,
+    application_method TEXT,
+    proof_url TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS packets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    tailored_resume TEXT,
+    cover_letter TEXT,
+    ats_score REAL,
+    keywords_matched TEXT NOT NULL DEFAULT '[]',
+    keywords_missing TEXT NOT NULL DEFAULT '[]',
+    diff_additions TEXT NOT NULL DEFAULT '[]',
+    diff_rewordings TEXT NOT NULL DEFAULT '[]',
+    diff_removed TEXT NOT NULL DEFAULT '[]',
+    requirement_evidence_map TEXT NOT NULL DEFAULT '{}',
+    status TEXT NOT NULL DEFAULT 'ready'
+        CHECK (status IN ('ready','approved','submitted','rejected')),
+    reviewer_notes TEXT,
+    decided_at TEXT,
+    decided_by TEXT CHECK (decided_by IS NULL OR decided_by IN ('user','automation')),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS referrals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
+    person_name TEXT,
+    company TEXT,
+    role TEXT,
+    contact_url TEXT,
+    asked_date TEXT,
+    status TEXT,
+    outcome TEXT,
+    notes TEXT,
+    draft_message TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    type TEXT NOT NULL,
+    message TEXT NOT NULL,
+    job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scan_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT,
+    status TEXT,
+    started_at TEXT,
+    finished_at TEXT,
+    found_count INTEGER,
+    saved_count INTEGER,
+    summary TEXT,
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS checklist_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    packet_id INTEGER NOT NULL REFERENCES packets(id) ON DELETE CASCADE,
+    job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
+    items TEXT NOT NULL DEFAULT '[]',
+    item_count INTEGER NOT NULL DEFAULT 0,
+    passed_count INTEGER NOT NULL DEFAULT 0,
+    failed_count INTEGER NOT NULL DEFAULT 0,
+    all_passed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS screening_answers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER REFERENCES jobs(id) ON DELETE CASCADE,
+    packet_id INTEGER REFERENCES packets(id) ON DELETE SET NULL,
+    question TEXT,
+    answer TEXT,
+    category TEXT,
+    country TEXT,
+    is_knockout INTEGER NOT NULL DEFAULT 0,
+    flagged INTEGER NOT NULL DEFAULT 0,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS salary_benchmark (
+    region TEXT NOT NULL,
+    level TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    period TEXT NOT NULL,
+    floor REAL NOT NULL,
+    target REAL NOT NULL,
+    stretch REAL NOT NULL,
+    PRIMARY KEY (region, level)
+);
+CREATE TABLE IF NOT EXISTS cursors (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+"""
+
+_SCHEMA_V2 = """
+CREATE INDEX IF NOT EXISTS idx_jobs_status_ring ON jobs(status, ring);
+CREATE INDEX IF NOT EXISTS idx_jobs_company_title ON jobs(lower(company), lower(title));
+CREATE INDEX IF NOT EXISTS idx_packets_job ON packets(job_id, status);
+CREATE INDEX IF NOT EXISTS idx_events_job ON events(job_id, id);
+CREATE INDEX IF NOT EXISTS idx_checklist_packet ON checklist_results(packet_id, id);
+CREATE INDEX IF NOT EXISTS idx_referrals_job ON referrals(job_id);
+"""
+
+MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2)]
+SCHEMA_VERSION = MIGRATIONS[-1][0]
+
+JOB_COLUMNS = [
+    "company", "title", "location", "work_mode", "industry", "role_family",
+    "source", "job_url", "apply_url", "canonical_url", "date_posted", "ring",
+    "fit_score", "fit", "fit_reason", "status", "workflow_stage",
+    "eligibility", "eligibility_note", "whitelist_match", "blacklist_match",
+    "yc_badge", "funded_badge", "funding_evidence", "decided_at", "decided_by",
+    "promoted_from_manual", "promoted_at", "submission_outcome",
+    "confirmation_text", "blocked_reason", "submitting_since",
+    "submission_retry_count", "tailoring_error", "job_description", "notes",
+    "follow_up_date", "salary_min", "salary_max", "salary_currency",
+    "salary_period", "salary_text", "salary_answer", "salary_answer_currency",
+    "salary_answer_source", "applied_at", "application_method", "proof_url",
+]
+
+# Input aliases accepted by save_job / update_job, mapped to columns.
+JOB_ALIASES = {
+    "url": "job_url",
+    "external_apply_url": "apply_url",
+    "posted_at": "date_posted",
+    "posting_date": "date_posted",
+    "description": "job_description",
+    "whitelist_keyword": "whitelist_match",
+    "blacklist_keyword": "blacklist_match",
+    "yc_backed": "yc_badge",
+    "is_yc": "yc_badge",
+    "funded": "funded_badge",
+    "badge_evidence": "funding_evidence",
+    "funding_note": "funding_evidence",
+    "confirmation": "confirmation_text",
+    "stage": "workflow_stage",
+}
+
+PACKET_COLUMNS = [
+    "job_id", "tailored_resume", "cover_letter", "ats_score",
+    "keywords_matched", "keywords_missing", "diff_additions",
+    "diff_rewordings", "diff_removed", "requirement_evidence_map",
+    "status", "reviewer_notes", "decided_at", "decided_by",
+]
+_PACKET_JSON = {
+    "keywords_matched", "keywords_missing", "diff_additions",
+    "diff_rewordings", "diff_removed", "requirement_evidence_map",
+}
+
+REFERRAL_COLUMNS = [
+    "job_id", "person_name", "company", "role", "contact_url",
+    "asked_date", "status", "outcome", "notes", "draft_message",
+]
+
+
+class SaveResult(int):
+    """An int job id that also carries the dedupe ``merged`` flag.
+
+    Behaves as the plain id (``int(result)``, comparisons, JSON via
+    ``int()``) and unpacks as ``job_id, merged = store.save_job(...)``.
+    """
+
+    merged: bool
+
+    def __new__(cls, job_id: int, merged: bool):
+        obj = super().__new__(cls, job_id)
+        obj.merged = merged
+        obj.id = int(job_id)
+        return obj
+
+    def __iter__(self):
+        yield int(self)
+        yield self.merged
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def _parse_dt(value: Any) -> Optional[datetime]:
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        text = str(value).strip()
+        try:
+            dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                dt = datetime.strptime(text[:10], "%Y-%m-%d")
+            except ValueError:
+                return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def assign_ring(date_posted: Any, now: Optional[datetime] = None) -> str:
+    """Freshness ring from the real posting date.
+
+    ring1 < 24h, ring2 1-7 days, ring3 8-30 days, stale over 30 days,
+    unknown when there is no usable posting date. Never guess ring1.
+    Day buckets are whole days old: 7 days 23 hours is still ring2,
+    30 days 23 hours is still ring3.
+    """
+    posted = _parse_dt(date_posted)
+    if posted is None:
+        return "unknown"
+    reference = _parse_dt(now) if now is not None else datetime.now(timezone.utc)
+    age = reference - posted
+    if age < timedelta(hours=24):  # includes future-dated postings
+        return "ring1"
+    if age < timedelta(days=8):
+        return "ring2"
+    if age < timedelta(days=31):
+        return "ring3"
+    return "stale"
+
+
+def _normalise_ring(value: Any) -> Optional[str]:
+    if value is None or value == "":
+        return None
+    text = re.sub(r"[\s_-]+", "", str(value).strip().lower())
+    mapping = {
+        "ring1": "ring1", "1": "ring1",
+        "ring2": "ring2", "2": "ring2",
+        "ring3": "ring3", "3": "ring3",
+        "unknown": "unknown", "stale": "stale",
+    }
+    if text not in mapping:
+        raise ValueError(f"unknown ring: {value!r} (expected one of {RINGS})")
+    return mapping[text]
+
+
+_TRACKING_PARAMS = {"ref", "source", "gh_src", "lever-source", "fbclid", "gclid"}
+
+
+def canonicalize_url(url: Optional[str]) -> Optional[str]:
+    """Stable dedupe form of a URL: no tracking params, no fragment."""
+    if not url:
+        return None
+    text = str(url).strip()
+    if not text:
+        return None
+    parts = urlsplit(text if "://" in text else "https://" + text)
+    query = [
+        (k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
+        if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_PARAMS
+    ]
+    path = parts.path.rstrip("/") or "/"
+    return urlunsplit((
+        parts.scheme.lower(), parts.netloc.lower(), path,
+        urlencode(sorted(query)), "",
+    ))
+
+
+def strip_secrets(value: Any) -> Any:
+    """Copy of ``value`` with secret-looking keys removed, recursively."""
+    if isinstance(value, dict):
+        return {
+            k: strip_secrets(v) for k, v in value.items()
+            if not _SECRET_RE.search(str(k))
+        }
+    if isinstance(value, list):
+        return [strip_secrets(v) for v in value]
+    return value
+
+
+def _json_text(value: Any, default: Any) -> str:
+    if value is None:
+        value = default
+    if isinstance(value, str):
+        try:
+            json.loads(value)
+            return value
+        except (ValueError, TypeError):
+            return json.dumps([value] if isinstance(default, list) else value)
+    return json.dumps(value)
+
+
+def _json_value(value: Any, default: Any) -> Any:
+    if value is None:
+        return default
+    if isinstance(value, (list, dict)):
+        return value
+    try:
+        return json.loads(value)
+    except (ValueError, TypeError):
+        return default
+
+
+class Store:
+    """Single-file SQLite store. ``path`` falls back to ``JAW_DB_PATH``."""
+
+    def __init__(self, path: Optional[str | Path] = None):
+        if path is None:
+            path = os.environ.get("JAW_DB_PATH") or "jaw.db"
+        self.path = str(path)
+        if self.path != ":memory:":
+            Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
+            self.path = str(Path(self.path).expanduser())
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(self.path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA foreign_keys = ON")
+        self._conn.execute("PRAGMA journal_mode = WAL")
+        self.init_db()
+
+    # -- lifecycle -----------------------------------------------------
+    def init_db(self) -> int:
+        """Apply pending migrations. Idempotent. Returns schema version."""
+        with self._lock:
+            self._conn.execute(
+                "CREATE TABLE IF NOT EXISTS schema_migrations "
+                "(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
+            )
+            applied = {
+                row[0] for row in self._conn.execute(
+                    "SELECT version FROM schema_migrations"
+                )
+            }
+            for version, sql in MIGRATIONS:
+                if version in applied:
+                    continue
+                self._conn.executescript(sql)
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO schema_migrations VALUES (?, ?)",
+                    (version, _now()),
+                )
+            self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            self._conn.commit()
+        return SCHEMA_VERSION
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def __enter__(self) -> "Store":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    # -- settings ------------------------------------------------------
+    def get_setting(self, key: str, default: Any = None) -> Any:
+        row = self._conn.execute(
+            "SELECT value FROM settings WHERE key = ?", (key,)
+        ).fetchone()
+        if row is None:
+            return default
+        return _json_value(row[0], default)
+
+    def set_setting(self, key: str, value: Any) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO settings(key, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value, "
+                "updated_at = excluded.updated_at",
+                (key, json.dumps(value), _now()),
+            )
+            self._conn.commit()
+
+    def all_settings(self) -> dict:
+        return {
+            row["key"]: _json_value(row["value"], None)
+            for row in self._conn.execute("SELECT key, value FROM settings")
+        }
+
+    # Typed accessors for the settings the workflow reads often.
+    def get_whitelist(self) -> list:
+        return list(self.get_setting("keyword_whitelist", []) or [])
+
+    def set_whitelist(self, keywords: Iterable[str]) -> None:
+        self.set_setting("keyword_whitelist", list(keywords))
+
+    def get_blacklist(self) -> list:
+        return list(self.get_setting("keyword_blacklist", []) or [])
+
+    def set_blacklist(self, keywords: Iterable[str]) -> None:
+        self.set_setting("keyword_blacklist", list(keywords))
+
+    def get_submit_mode(self) -> str:
+        return self.get_setting("submit_mode", "packet_review")
+
+    def set_submit_mode(self, mode: str) -> None:
+        normalised = str(mode).strip().lower().replace("-", "_").replace(" ", "_")
+        if normalised not in ("packet_review", "auto"):
+            raise ValueError("submit_mode must be 'packet_review' or 'auto'")
+        self.set_setting("submit_mode", normalised)
+
+    # -- seeds ---------------------------------------------------------
+    def seed_defaults(self) -> None:
+        """Insert shipped defaults that are missing. Never overwrites."""
+        if self.get_setting("keyword_whitelist") is None:
+            # Example seed only. Onboarding asks the user's role
+            # family and replaces this with their own titles.
+            self.set_setting("keyword_whitelist", ["Associate Product Manager"])
+        if self.get_setting("keyword_blacklist") is None:
+            self.set_setting("keyword_blacklist", [])
+        if self.get_setting("submit_mode") is None:
+            self.set_setting("submit_mode", "packet_review")
+        with self._lock:
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO salary_benchmark"
+                "(region, level, currency, period, floor, target, stretch) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                [
+                    (r, lvl, cur, per, fl, tg, st)
+                    for (r, cur, per, lvl, fl, tg, st) in SALARY_BENCHMARK_SEED
+                ],
+            )
+            self._conn.commit()
+
+    # -- salary benchmark ----------------------------------------------
+    def get_salary_benchmark(self, region: Optional[str] = None) -> list[dict]:
+        if region is None:
+            rows = self._conn.execute(
+                "SELECT * FROM salary_benchmark ORDER BY region, floor"
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM salary_benchmark WHERE lower(region) = lower(?) "
+                "ORDER BY floor", (region,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def list_salary_benchmark(self, region: Optional[str] = None) -> list[dict]:
+        return self.get_salary_benchmark(region)
+
+    def set_salary_benchmark(self, region: str, level: str, currency: str,
+                             period: str, floor: float, target: float,
+                             stretch: float) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO salary_benchmark VALUES (?, ?, ?, ?, ?, ?, ?) "
+                "ON CONFLICT(region, level) DO UPDATE SET currency = excluded.currency, "
+                "period = excluded.period, floor = excluded.floor, "
+                "target = excluded.target, stretch = excluded.stretch",
+                (region, level, currency, period, floor, target, stretch),
+            )
+            self._conn.commit()
+
+    # -- jobs ----------------------------------------------------------
+    def _prepare_job(self, job: dict) -> dict:
+        data: dict[str, Any] = {}
+        for key, value in dict(job).items():
+            column = JOB_ALIASES.get(key, key)
+            if column in JOB_COLUMNS:
+                data[column] = value
+        for flag in ("yc_badge", "funded_badge", "promoted_from_manual"):
+            if flag in data and data[flag] is not None:
+                data[flag] = 1 if data[flag] else 0
+        if data.get("canonical_url"):
+            data["canonical_url"] = canonicalize_url(data["canonical_url"])
+        elif data.get("job_url") or data.get("apply_url"):
+            data["canonical_url"] = canonicalize_url(
+                data.get("job_url") or data.get("apply_url")
+            )
+        ring = _normalise_ring(data.get("ring"))
+        if ring is not None:
+            data["ring"] = ring
+        elif "date_posted" in data:
+            data["ring"] = assign_ring(data.get("date_posted"))
+        if data.get("status") is not None and data["status"] not in JOB_STATUSES:
+            raise ValueError(f"unknown job status: {data['status']!r}")
+        if data.get("eligibility") is not None:
+            tag = str(data["eligibility"]).strip().lower().replace("-", "_").replace(" ", "_")
+            if tag not in ELIGIBILITY_TAGS:
+                raise ValueError(f"unknown eligibility tag: {data['eligibility']!r}")
+            data["eligibility"] = tag
+        if data.get("decided_by") is not None and data["decided_by"] not in DECIDERS:
+            raise ValueError("decided_by must be 'user' or 'automation'")
+        return data
+
+    def _guard_approval(self, job_id: Optional[int], status: Optional[str],
+                        decided_by: Optional[str]) -> None:
+        if status == "approved" and decided_by != "user":
+            self.add_event(
+                "approval_refused",
+                "Automation approval refused: only the user can approve a role.",
+                job_id=job_id,
+            )
+            raise PermissionError(
+                "only the user can approve a role (decided_by must be 'user')"
+            )
+
+    def save_job(self, job: dict) -> SaveResult:
+        """Insert a job, or merge into the existing row on dedupe.
+
+        Dedupe is by canonical URL first, then company plus title.
+        Merging never overwrites a decision the user already made:
+        an approved, skipped, or applied role keeps its status.
+        Returns a SaveResult: the id as an int, with ``.merged`` set.
+        """
+        data = self._prepare_job(job)
+        self._guard_approval(job.get("id"), data.get("status"), data.get("decided_by"))
+        with self._lock:
+            existing = None
+            if job.get("id") is not None:
+                existing = self._conn.execute(
+                    "SELECT * FROM jobs WHERE id = ?", (job["id"],)
+                ).fetchone()
+            if existing is None and data.get("canonical_url"):
+                existing = self._conn.execute(
+                    "SELECT * FROM jobs WHERE canonical_url = ?",
+                    (data["canonical_url"],),
+                ).fetchone()
+            if existing is None and data.get("company") and data.get("title"):
+                existing = self._conn.execute(
+                    "SELECT * FROM jobs WHERE lower(company) = lower(?) "
+                    "AND lower(title) = lower(?) ORDER BY id LIMIT 1",
+                    (data["company"], data["title"]),
+                ).fetchone()
+            now = _now()
+            if existing is None:
+                data.setdefault("status", "pending")
+                data.setdefault("ring", assign_ring(data.get("date_posted")))
+                columns = [c for c in JOB_COLUMNS if c in data]
+                sql = (
+                    f"INSERT INTO jobs({', '.join(columns)}, created_at, updated_at) "
+                    f"VALUES ({', '.join('?' * len(columns))}, ?, ?)"
+                )
+                cur = self._conn.execute(sql, [data[c] for c in columns] + [now, now])
+                self._conn.commit()
+                return SaveResult(cur.lastrowid, merged=False)
+            # Merge: new non-empty values win, except a settled decision.
+            updates = {}
+            for column, value in data.items():
+                if value is None or value == "":
+                    continue
+                if column in ("status", "decided_at", "decided_by") and \
+                        existing["status"] in ("approved", "skipped", "applied"):
+                    continue
+                if existing[column] != value:
+                    updates[column] = value
+            if updates:
+                assignments = ", ".join(f"{c} = ?" for c in updates)
+                self._conn.execute(
+                    f"UPDATE jobs SET {assignments}, updated_at = ? WHERE id = ?",
+                    list(updates.values()) + [now, existing["id"]],
+                )
+                self._conn.commit()
+            return SaveResult(existing["id"], merged=True)
+
+    def _job_dict(self, row: sqlite3.Row) -> dict:
+        job = dict(row)
+        for flag in ("yc_badge", "funded_badge", "promoted_from_manual"):
+            job[flag] = bool(job[flag])
+        job["whitelist_keyword"] = job["whitelist_match"]
+        job["blacklist_keyword"] = job["blacklist_match"]
+        job["badge_evidence"] = job["funding_evidence"]
+        return job
+
+    def get_job(self, job_id: int) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT * FROM jobs WHERE id = ?", (job_id,)
+        ).fetchone()
+        return self._job_dict(row) if row else None
+
+    def list_jobs(self, status: Optional[str] = None,
+                  ring: Optional[str] = None, **filters: Any) -> list[dict]:
+        clauses, params = [], []
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        if ring is not None:
+            clauses.append("ring = ?")
+            params.append(_normalise_ring(ring))
+        for key in ("eligibility", "workflow_stage", "source", "company"):
+            if filters.get(key) is not None:
+                clauses.append(f"{key} = ?")
+                params.append(filters[key])
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM jobs {where} ORDER BY id", params
+        ).fetchall()
+        return [self._job_dict(row) for row in rows]
+
+    def update_job(self, job_id: int, **fields: Any) -> dict:
+        """Update job fields. The approval guard still applies."""
+        data = self._prepare_job(fields)
+        current = self.get_job(job_id)
+        if current is None:
+            raise KeyError(f"no job with id {job_id}")
+        self._guard_approval(
+            job_id, data.get("status"),
+            data.get("decided_by", current.get("decided_by")),
+        )
+        if not data:
+            return current
+        with self._lock:
+            assignments = ", ".join(f"{c} = ?" for c in data)
+            self._conn.execute(
+                f"UPDATE jobs SET {assignments}, updated_at = ? WHERE id = ?",
+                list(data.values()) + [_now(), job_id],
+            )
+            self._conn.commit()
+        return self.get_job(job_id)
+
+    def set_job_status(self, job_id: int, status: str,
+                       decided_by: Optional[str] = None) -> dict:
+        """Record a decision on one role.
+
+        Approving requires ``decided_by == "user"``; anything else
+        raises PermissionError and the refusal is logged as an event.
+        """
+        if status not in JOB_STATUSES:
+            raise ValueError(f"unknown job status: {status!r}")
+        if decided_by is not None and decided_by not in DECIDERS:
+            raise ValueError("decided_by must be 'user' or 'automation'")
+        if self.get_job(job_id) is None:
+            raise KeyError(f"no job with id {job_id}")
+        self._guard_approval(job_id, status, decided_by)
+        now = _now()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET status = ?, decided_by = ?, decided_at = ?, "
+                "updated_at = ? WHERE id = ?",
+                (status, decided_by, now, now, job_id),
+            )
+            self._conn.commit()
+        self.add_event("job_status", f"Job {job_id} set to {status}.", job_id=job_id)
+        return self.get_job(job_id)
+
+    # -- packets -------------------------------------------------------
+    def _prepare_packet(self, packet: dict) -> dict:
+        data: dict[str, Any] = {}
+        source = dict(packet)
+        diff = source.pop("diff_proof", None) or source.pop("diff", None) or {}
+        if isinstance(diff, dict):
+            source.setdefault("diff_additions", diff.get("additions"))
+            source.setdefault("diff_rewordings", diff.get("rewordings"))
+            source.setdefault("diff_removed", diff.get("removed"))
+        aliases = {
+            "additions": "diff_additions",
+            "rewordings": "diff_rewordings",
+            "removed": "diff_removed",
+            "removed_from_master": "diff_removed",
+            "requirement_map": "requirement_evidence_map",
+            "evidence_map": "requirement_evidence_map",
+            "notes": "reviewer_notes",
+        }
+        for key, value in source.items():
+            column = aliases.get(key, key)
+            if column in PACKET_COLUMNS and value is not None:
+                data[column] = value
+        for column in _PACKET_JSON:
+            if column in data:
+                default = {} if column == "requirement_evidence_map" else []
+                data[column] = _json_text(data[column], default)
+        if data.get("status") is not None and data["status"] not in PACKET_STATUSES:
+            raise ValueError(f"unknown packet status: {data['status']!r}")
+        if data.get("decided_by") is not None and data["decided_by"] not in DECIDERS:
+            raise ValueError("decided_by must be 'user' or 'automation'")
+        return data
+
+    def _guard_packet_approval(self, data: dict) -> None:
+        # Materials approval is the user's, except Auto mode where the
+        # workflow auto-approves materials after role approval.
+        if data.get("status") == "approved" and data.get("decided_by") == "automation" \
+                and self.get_submit_mode() != "auto":
+            raise PermissionError(
+                "automation cannot approve a packet outside Auto mode"
+            )
+
+    def save_packet(self, packet: dict) -> int:
+        data = self._prepare_packet(packet)
+        self._guard_packet_approval(data)
+        if packet.get("id") is None and data.get("job_id") is None:
+            raise ValueError("packet needs a job_id")
+        now = _now()
+        with self._lock:
+            if packet.get("id") is not None:
+                existing = self._conn.execute(
+                    "SELECT id FROM packets WHERE id = ?", (packet["id"],)
+                ).fetchone()
+                if existing is None:
+                    raise KeyError(f"no packet with id {packet['id']}")
+                if data:
+                    assignments = ", ".join(f"{c} = ?" for c in data)
+                    self._conn.execute(
+                        f"UPDATE packets SET {assignments}, updated_at = ? WHERE id = ?",
+                        list(data.values()) + [now, packet["id"]],
+                    )
+                    self._conn.commit()
+                return int(packet["id"])
+            data.setdefault("status", "ready")
+            columns = [c for c in PACKET_COLUMNS if c in data]
+            sql = (
+                f"INSERT INTO packets({', '.join(columns)}, created_at, updated_at) "
+                f"VALUES ({', '.join('?' * len(columns))}, ?, ?)"
+            )
+            cur = self._conn.execute(sql, [data[c] for c in columns] + [now, now])
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def _packet_dict(self, row: sqlite3.Row) -> dict:
+        packet = dict(row)
+        for column in _PACKET_JSON:
+            default = {} if column == "requirement_evidence_map" else []
+            packet[column] = _json_value(packet[column], default)
+        packet["diff_proof"] = {
+            "additions": packet["diff_additions"],
+            "rewordings": packet["diff_rewordings"],
+            "removed": packet["diff_removed"],
+        }
+        return packet
+
+    def get_packet(self, packet_id: int) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT * FROM packets WHERE id = ?", (packet_id,)
+        ).fetchone()
+        return self._packet_dict(row) if row else None
+
+    def list_packets(self, job_id: Optional[int] = None,
+                     status: Optional[str] = None) -> list[dict]:
+        clauses, params = [], []
+        if job_id is not None:
+            clauses.append("job_id = ?")
+            params.append(job_id)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM packets {where} ORDER BY id", params
+        ).fetchall()
+        return [self._packet_dict(row) for row in rows]
+
+    def set_packet_status(self, packet_id: int, status: str,
+                          decided_by: Optional[str] = None) -> dict:
+        if status not in PACKET_STATUSES:
+            raise ValueError(f"unknown packet status: {status!r}")
+        if self.get_packet(packet_id) is None:
+            raise KeyError(f"no packet with id {packet_id}")
+        self._guard_packet_approval({"status": status, "decided_by": decided_by})
+        now = _now()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE packets SET status = ?, decided_by = ?, decided_at = ?, "
+                "updated_at = ? WHERE id = ?",
+                (status, decided_by, now, now, packet_id),
+            )
+            self._conn.commit()
+        return self.get_packet(packet_id)
+
+    # -- checklist -----------------------------------------------------
+    def save_checklist_result(self, packet_id: int, items: list) -> int:
+        """Store one 16-item pre-submission checklist run for a packet.
+
+        Items may be dicts (``item``/``name``/``key``, ``passed``/``pass``/
+        ``status``, ``detail``/``note``), ``(name, passed)`` pairs, or
+        plain strings (counted as not passed until marked otherwise).
+        """
+        packet = self.get_packet(packet_id)
+        if packet is None:
+            raise KeyError(f"no packet with id {packet_id}")
+        normalised = []
+        for entry in items or []:
+            if isinstance(entry, dict):
+                name = entry.get("item") or entry.get("name") or entry.get("key") or ""
+                passed = entry.get("passed", entry.get("pass"))
+                if passed is None and entry.get("status") is not None:
+                    passed = str(entry["status"]).lower() in ("pass", "passed", "ok", "true")
+                normalised.append({
+                    "item": str(name),
+                    "passed": bool(passed),
+                    "detail": entry.get("detail") or entry.get("note") or "",
+                })
+            elif isinstance(entry, (list, tuple)) and len(entry) >= 2:
+                normalised.append(
+                    {"item": str(entry[0]), "passed": bool(entry[1]), "detail": ""}
+                )
+            else:
+                normalised.append({"item": str(entry), "passed": False, "detail": ""})
+        passed_count = sum(1 for i in normalised if i["passed"])
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO checklist_results(packet_id, job_id, items, item_count, "
+                "passed_count, failed_count, all_passed, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    packet_id, packet["job_id"], json.dumps(normalised),
+                    len(normalised), passed_count,
+                    len(normalised) - passed_count,
+                    1 if normalised and passed_count == len(normalised) else 0,
+                    _now(),
+                ),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def latest_checklist(self, packet_id: int) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT * FROM checklist_results WHERE packet_id = ? "
+            "ORDER BY id DESC LIMIT 1", (packet_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["items"] = _json_value(result["items"], [])
+        result["all_passed"] = bool(result["all_passed"])
+        return result
+
+    def list_checklist_results(self, packet_id: Optional[int] = None) -> list[dict]:
+        if packet_id is None:
+            rows = self._conn.execute(
+                "SELECT * FROM checklist_results ORDER BY id"
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM checklist_results WHERE packet_id = ? ORDER BY id",
+                (packet_id,),
+            ).fetchall()
+        out = []
+        for row in rows:
+            result = dict(row)
+            result["items"] = _json_value(result["items"], [])
+            result["all_passed"] = bool(result["all_passed"])
+            out.append(result)
+        return out
+
+    # -- events --------------------------------------------------------
+    def add_event(self, type: str, message: str, job_id: Optional[int] = None,
+                  metadata: Optional[dict] = None) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO events(type, message, job_id, metadata, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (type, message, job_id, json.dumps(metadata or {}), _now()),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_events(self, limit: int = 50, job_id: Optional[int] = None,
+                    type: Optional[str] = None) -> list[dict]:
+        clauses, params = [], []
+        if job_id is not None:
+            clauses.append("job_id = ?")
+            params.append(job_id)
+        if type is not None:
+            clauses.append("type = ?")
+            params.append(type)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM events {where} ORDER BY id DESC LIMIT ?",
+            params + [int(limit)],
+        ).fetchall()
+        events = []
+        for row in rows:
+            event = dict(row)
+            event["metadata"] = _json_value(event["metadata"], {})
+            events.append(event)
+        return events
+
+    # -- referrals -----------------------------------------------------
+    def add_referral(self, referral: dict) -> int:
+        source = dict(referral)
+        aliases = {"name": "person_name", "title": "role", "url": "contact_url",
+                   "message": "draft_message"}
+        data = {}
+        for key, value in source.items():
+            column = aliases.get(key, key)
+            if column in REFERRAL_COLUMNS and value is not None:
+                data[column] = value
+        now = _now()
+        with self._lock:
+            if source.get("id") is not None:
+                if data:
+                    assignments = ", ".join(f"{c} = ?" for c in data)
+                    self._conn.execute(
+                        f"UPDATE referrals SET {assignments}, updated_at = ? WHERE id = ?",
+                        list(data.values()) + [now, source["id"]],
+                    )
+                    self._conn.commit()
+                return int(source["id"])
+            columns = [c for c in REFERRAL_COLUMNS if c in data]
+            if columns:
+                sql = (
+                    f"INSERT INTO referrals({', '.join(columns)}, created_at, updated_at) "
+                    f"VALUES ({', '.join('?' * len(columns))}, ?, ?)"
+                )
+                cur = self._conn.execute(sql, [data[c] for c in columns] + [now, now])
+            else:
+                cur = self._conn.execute(
+                    "INSERT INTO referrals(created_at, updated_at) VALUES (?, ?)",
+                    (now, now),
+                )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_referrals(self, job_id: Optional[int] = None,
+                       status: Optional[str] = None) -> list[dict]:
+        clauses, params = [], []
+        if job_id is not None:
+            clauses.append("job_id = ?")
+            params.append(job_id)
+        if status is not None:
+            clauses.append("status = ?")
+            params.append(status)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM referrals {where} ORDER BY id", params
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    # -- scan runs -----------------------------------------------------
+    def add_scan_run(self, run: Optional[dict] = None, **fields: Any) -> int:
+        data = {**(run or {}), **fields}
+        columns = [c for c in ("source", "status", "started_at", "finished_at",
+                               "found_count", "saved_count", "summary")
+                   if data.get(c) is not None]
+        values = [data[c] for c in columns]
+        columns.append("metadata")
+        values.append(json.dumps(data.get("metadata") or {}))
+        with self._lock:
+            cur = self._conn.execute(
+                f"INSERT INTO scan_runs({', '.join(columns)}, created_at) "
+                f"VALUES ({', '.join('?' * len(columns))}, ?)",
+                values + [_now()],
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_scan_runs(self, limit: int = 50) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT * FROM scan_runs ORDER BY id DESC LIMIT ?", (int(limit),)
+        ).fetchall()
+        runs = []
+        for row in rows:
+            run = dict(row)
+            run["metadata"] = _json_value(run["metadata"], {})
+            runs.append(run)
+        return runs
+
+    # -- screening answers ---------------------------------------------
+    def save_screening_answer(self, answer: dict) -> int:
+        source = dict(answer)
+        columns = [c for c in ("job_id", "packet_id", "question", "answer",
+                               "category", "country", "note")
+                   if source.get(c) is not None]
+        values = [source[c] for c in columns]
+        for flag in ("is_knockout", "flagged"):
+            columns.append(flag)
+            values.append(1 if source.get(flag) else 0)
+        now = _now()
+        with self._lock:
+            cur = self._conn.execute(
+                f"INSERT INTO screening_answers({', '.join(columns)}, "
+                f"created_at, updated_at) VALUES ({', '.join('?' * len(columns))}, ?, ?)",
+                values + [now, now],
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    # Alias matching the add_* naming used elsewhere.
+    add_screening_answer = save_screening_answer
+
+    def list_screening_answers(self, job_id: Optional[int] = None,
+                               packet_id: Optional[int] = None) -> list[dict]:
+        clauses, params = [], []
+        if job_id is not None:
+            clauses.append("job_id = ?")
+            params.append(job_id)
+        if packet_id is not None:
+            clauses.append("packet_id = ?")
+            params.append(packet_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM screening_answers {where} ORDER BY id", params
+        ).fetchall()
+        out = []
+        for row in rows:
+            entry = dict(row)
+            entry["is_knockout"] = bool(entry["is_knockout"])
+            entry["flagged"] = bool(entry["flagged"])
+            out.append(entry)
+        return out
+
+    # -- cursors -------------------------------------------------------
+    def get_cursor(self, name: str, default: Any = None) -> Any:
+        row = self._conn.execute(
+            "SELECT value FROM cursors WHERE name = ?", (name,)
+        ).fetchone()
+        if row is None:
+            return default
+        return _json_value(row[0], default)
+
+    def set_cursor(self, name: str, value: Any) -> None:
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO cursors(name, value, updated_at) VALUES (?, ?, ?) "
+                "ON CONFLICT(name) DO UPDATE SET value = excluded.value, "
+                "updated_at = excluded.updated_at",
+                (name, json.dumps(value), _now()),
+            )
+            self._conn.commit()
+
+    def all_cursors(self) -> dict:
+        return {
+            row["name"]: _json_value(row["value"], None)
+            for row in self._conn.execute("SELECT name, value FROM cursors")
+        }
+
+    # -- export / import -----------------------------------------------
+    def export_bundle(self) -> dict:
+        """Full portable bundle as a dict. Secret-looking keys stripped."""
+        bundle = {
+            "bundle_version": 1,
+            "schema_version": SCHEMA_VERSION,
+            "exported_at": _now(),
+            "settings": self.all_settings(),
+            "jobs": self.list_jobs(),
+            "packets": self.list_packets(),
+            "referrals": self.list_referrals(),
+            "events": list(reversed(self.list_events(limit=1_000_000))),
+            "scan_runs": list(reversed(self.list_scan_runs(limit=1_000_000))),
+            "checklist_results": self.list_checklist_results(),
+            "screening_answers": self.list_screening_answers(),
+            "salary_benchmark": self.get_salary_benchmark(),
+            "cursors": self.all_cursors(),
+        }
+        return strip_secrets(bundle)
+
+    def export_json(self, path: str | Path) -> Path:
+        target = Path(path).expanduser()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(
+            json.dumps(self.export_bundle(), indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+        return target
+
+    def import_json(self, path: str | Path, replace: bool = False) -> dict:
+        """Import a bundle written by export_json. Returns row counts.
+
+        Default is merge/upsert by id (and canonical URL for jobs).
+        ``replace=True`` clears the data tables first. Secret-looking
+        keys are stripped on the way in too.
+        """
+        bundle = strip_secrets(
+            json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+        )
+        counts: dict[str, int] = {}
+        with self._lock:
+            if replace:
+                for table in ("checklist_results", "screening_answers", "packets",
+                              "referrals", "events", "scan_runs", "jobs",
+                              "salary_benchmark", "cursors", "settings"):
+                    self._conn.execute(f"DELETE FROM {table}")
+                self._conn.commit()
+            for key, value in (bundle.get("settings") or {}).items():
+                self.set_setting(key, value)
+            counts["settings"] = len(bundle.get("settings") or {})
+
+            job_id_map: dict[Any, int] = {}
+            for job in bundle.get("jobs") or []:
+                old_id = job.get("id")
+                payload = {k: v for k, v in job.items()
+                           if k not in ("id", "created_at", "updated_at",
+                                        "whitelist_keyword", "blacklist_keyword",
+                                        "badge_evidence")}
+                # Import is the user's own data coming back, so an
+                # approved role keeps its approval; record the decider
+                # as stored, defaulting an approved row to the user.
+                if payload.get("status") == "approved" and not payload.get("decided_by"):
+                    payload["decided_by"] = "user"
+                result = self.save_job(payload)
+                if old_id is not None:
+                    job_id_map[old_id] = int(result)
+                    # A merged row may have kept an older settled status;
+                    # restore the bundle's status when it was approved.
+                    if payload.get("status") == "approved":
+                        current = self.get_job(int(result))
+                        if current and current["status"] != "approved":
+                            self.set_job_status(int(result), "approved", decided_by="user")
+            counts["jobs"] = len(bundle.get("jobs") or [])
+
+            packet_id_map: dict[Any, int] = {}
+            for packet in bundle.get("packets") or []:
+                old_id = packet.get("id")
+                payload = {k: v for k, v in packet.items()
+                           if k not in ("id", "created_at", "updated_at", "diff_proof")}
+                if payload.get("job_id") in job_id_map:
+                    payload["job_id"] = job_id_map[payload["job_id"]]
+                if payload.get("status") == "approved" and not payload.get("decided_by"):
+                    payload["decided_by"] = "user"
+                new_id = self.save_packet(payload)
+                if old_id is not None:
+                    packet_id_map[old_id] = new_id
+            counts["packets"] = len(bundle.get("packets") or [])
+
+            for referral in bundle.get("referrals") or []:
+                payload = {k: v for k, v in referral.items()
+                           if k not in ("id", "created_at", "updated_at")}
+                if payload.get("job_id") in job_id_map:
+                    payload["job_id"] = job_id_map[payload["job_id"]]
+                self.add_referral(payload)
+            counts["referrals"] = len(bundle.get("referrals") or [])
+
+            for event in bundle.get("events") or []:
+                job_id = job_id_map.get(event.get("job_id"), event.get("job_id"))
+                if job_id is not None and self.get_job(job_id) is None:
+                    job_id = None
+                self.add_event(event.get("type", "imported"),
+                               event.get("message", ""), job_id=job_id,
+                               metadata=event.get("metadata") or {})
+            counts["events"] = len(bundle.get("events") or [])
+
+            for run in bundle.get("scan_runs") or []:
+                payload = {k: v for k, v in run.items()
+                           if k not in ("id", "created_at")}
+                self.add_scan_run(payload)
+            counts["scan_runs"] = len(bundle.get("scan_runs") or [])
+
+            for result in bundle.get("checklist_results") or []:
+                packet_id = packet_id_map.get(result.get("packet_id"),
+                                              result.get("packet_id"))
+                if packet_id is not None and self.get_packet(packet_id) is not None:
+                    self.save_checklist_result(packet_id, result.get("items") or [])
+            counts["checklist_results"] = len(bundle.get("checklist_results") or [])
+
+            for answer in bundle.get("screening_answers") or []:
+                payload = {k: v for k, v in answer.items()
+                           if k not in ("id", "created_at", "updated_at")}
+                if payload.get("job_id") in job_id_map:
+                    payload["job_id"] = job_id_map[payload["job_id"]]
+                if payload.get("packet_id") in packet_id_map:
+                    payload["packet_id"] = packet_id_map[payload["packet_id"]]
+                self.save_screening_answer(payload)
+            counts["screening_answers"] = len(bundle.get("screening_answers") or [])
+
+            for row in bundle.get("salary_benchmark") or []:
+                self.set_salary_benchmark(
+                    row["region"], row["level"], row["currency"], row["period"],
+                    row["floor"], row["target"], row["stretch"],
+                )
+            counts["salary_benchmark"] = len(bundle.get("salary_benchmark") or [])
+
+            for name, value in (bundle.get("cursors") or {}).items():
+                self.set_cursor(name, value)
+            counts["cursors"] = len(bundle.get("cursors") or {})
+        return counts
