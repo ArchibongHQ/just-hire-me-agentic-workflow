@@ -11,7 +11,7 @@ fresh jobs, checks fit, and tailors your resume and cover letter.
 Nothing is sent until you approve it.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.4.4](https://img.shields.io/badge/status-v0.4.4-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.4.5](https://img.shields.io/badge/status-v0.4.5-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -66,9 +66,17 @@ the first hunt until you confirm.
   for your call. Eligibility is never guessed.
 - **Tailors your resume by adding only.** True keywords are added,
   existing lines are reworded to carry them, and nothing is ever
-  removed from your master resume. Every packet carries the proof:
-  "Removed from master: nothing." Unsupported keywords are listed as
-  missing, never claimed.
+  removed from your master resume. The proof is hard: every master
+  line, headings and short lines included, must survive (98 percent
+  of content tokens per line, numbers and contact details exact, a
+  renamed heading counts as removed). Every packet carries the
+  proof: "Removed from master: nothing." Rendering keeps your
+  headings verbatim and in order; where your file format cannot be
+  preserved, the fallback is labelled, never a silent plain
+  regeneration, and a plain tiny regenerated CV hard-fails the
+  checklist. Over-length against your master pages is flagged,
+  never cut. Unsupported keywords are listed as missing, never
+  claimed.
 - **Maps every requirement to evidence.** Each job requirement points
   at the exact resume line that proves it, or says "Not found, not
   claimed."
@@ -664,9 +672,9 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.4 (551 unit tests): writing gate 6, state 29,
-MCP server 37, UI 11, email 23, runner 15, scoring 62, writing 58,
-discovery 60, pipeline 71, jaw_platform 20, providers 159, plus the export
+Test counts at v0.4.5 (564 unit tests): writing gate 6, state 29,
+MCP server 37, UI 11, email 23, runner 15, scoring 62, writing 65,
+discovery 60, pipeline 77, jaw_platform 20, providers 159, plus the export
 round-trip checks and the conformance harness. Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
