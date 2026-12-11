@@ -65,15 +65,76 @@ ELIGIBILITY_LABELS = {
     "country_restricted": "Country-restricted",
     "unclear": "Eligibility unclear",
 }
+# Detailed tracker columns: the human tracker set first (position,
+# company, industry, role, location, dates, connections, cover letter,
+# resume upload, variant and form, salary range, notes, status pill,
+# latest word, contact 1, SHADE), then priority and flag, then the
+# workflow extras (fit, ring, ATS, eligibility, source, follow-up).
 TRACKER_FIELDS = [
-    "id", "company", "title", "location", "work_mode", "industry",
-    "role_family", "source", "ring", "fit_score", "stage",
-    "eligibility", "date_posted", "applied_at", "application_method",
-    "salary_answer", "salary_answer_currency", "salary_answer_source",
-    "follow_up_date", "notes", "confirmation_text",
+    "id", "title", "company", "industry", "role_family", "location",
+    "work_mode", "date_posted", "applied_at", "connections",
+    "cover_letter", "resume_upload", "resume_variant",
+    "resume_form_filled", "salary_range", "notes", "display_status",
+    "status", "latest_word", "latest_word_date", "contact_name",
+    "contact_email", "shade", "priority", "flag", "fit_score", "ring",
+    "ats_score", "eligibility", "source", "follow_up_date",
+    "application_method", "salary_answer", "salary_answer_currency",
+    "salary_answer_source", "confirmation_text", "stage",
 ]
+TRACKER_LABELS = {
+    "id": "ID", "title": "Position", "company": "Company",
+    "industry": "Industry", "role_family": "Role",
+    "location": "Location", "work_mode": "Work mode",
+    "date_posted": "Date Posted", "applied_at": "Date Applied",
+    "connections": "Connections?", "cover_letter": "Cover Letter",
+    "resume_upload": "Resume upload?",
+    "resume_variant": "Resume variant",
+    "resume_form_filled": "Resume Form?",
+    "salary_range": "Salary Range", "notes": "Notes",
+    "display_status": "Status", "status": "Pipeline status",
+    "latest_word": "Latest word", "latest_word_date": "Latest date",
+    "contact_name": "Contact 1", "contact_email": "Contact email",
+    "shade": "SHADE", "priority": "Priority", "flag": "Flag",
+    "fit_score": "Fit", "ring": "Ring", "ats_score": "ATS",
+    "eligibility": "Eligibility", "source": "Source",
+    "follow_up_date": "Follow-up",
+    "application_method": "Application method",
+    "salary_answer": "Salary answer",
+    "salary_answer_currency": "Salary answer currency",
+    "salary_answer_source": "Salary answer source",
+    "confirmation_text": "Confirmation", "stage": "Stage",
+}
 EDITABLE_TRACKER = ["location", "work_mode", "industry", "role_family",
-                    "follow_up_date", "notes"]
+                    "connections", "cover_letter_mode", "resume_variant",
+                    "resume_upload", "resume_form_filled", "latest_word",
+                    "latest_word_date", "contact_name", "contact_email",
+                    "shade", "priority", "flag", "follow_up_date",
+                    "notes"]
+TRACKER_SELECTS = {
+    "cover_letter_mode": ["", "yes", "no", "website", "no option",
+                          "unknown"],
+    "resume_upload": ["", "yes", "no", "unknown"],
+    "resume_form_filled": ["", "yes", "no", "Indeed", "unknown"],
+    "priority": ["", "high", "normal", "low"],
+}
+
+
+def _load_tracker_helper():
+    """Load pipeline/tracker.py by path, without the package init."""
+    try:
+        import importlib.util
+        path = (Path(__file__).resolve().parent.parent
+                / "pipeline" / "tracker.py")
+        spec = importlib.util.spec_from_file_location(
+            "jaw_tracker_helper", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+    except Exception:
+        return None
+
+
+_TRACKER = _load_tracker_helper()
 
 CSS = """
 :root{--bg:#f6f7f9;--card:#fff;--ink:#17202a;--muted:#5b6b7a;--line:#dde3e8;
@@ -117,6 +178,12 @@ border-radius:8px;padding:10px;font-size:13px}
 h2{font-size:17px;margin:22px 0 10px}h2:first-child{margin-top:0}
 a{overflow-wrap:anywhere}
 table.stack td:first-child{font-weight:600}
+table.tracker{min-width:1900px}
+.pill{display:inline-block;border-radius:999px;padding:1px 9px;
+font-size:12px;background:var(--chip);white-space:nowrap}
+.pill.sent{background:#dbeafe}.pill.pending{background:#fef3c7}
+.pill.rejection{background:#fee2e2}.pill.offer{background:#dcfce7}
+.pill.interview{background:#e0e7ff}.pill.phone{background:#fae8ff}
 @media(max-width:640px){main{padding:10px}nav{margin-left:0}button{padding:8px 12px}
 .scroll{overflow-x:visible}
 table.stack,table.stack tbody,table.stack tr,table.stack td{display:block;width:100%}
@@ -775,39 +842,109 @@ class App:
 
     # -- Tracker ------------------------------------------------------
     def tracker_rows(self):
+        packets = {}
+        for packet in self.store.list_packets():
+            packets[packet["job_id"]] = packet  # latest wins, id order
+        referrals = {}
+        for ref in self.store.list_referrals():
+            if ref.get("job_id") is not None:
+                referrals.setdefault(ref["job_id"], []).append(ref)
+        exec_cards = self.store.get_setting("exec_cards", []) or []
         rows = []
         for job in self.store.list_jobs():
-            row = {f: job.get(f) for f in TRACKER_FIELDS}
+            execs = [card for card in exec_cards
+                     if isinstance(card, dict)
+                     and str(card.get("company") or "").casefold()
+                     == str(job.get("company") or "").casefold()]
+            if _TRACKER is not None:
+                display = _TRACKER.build_display_row(
+                    job, packet=packets.get(job["id"]),
+                    referrals=referrals.get(job["id"], []),
+                    exec_contacts=execs)
+            else:
+                display = dict(job)
+            row = {f: display.get(f, job.get(f)) for f in TRACKER_FIELDS}
+            names = row.get("connections")
+            if isinstance(names, (list, tuple)):
+                row["connections"] = "; ".join(names) if names else "no"
+            elif not names:
+                row["connections"] = "no"
+            if not row.get("cover_letter"):
+                row["cover_letter"] = job.get("cover_letter_mode") \
+                    or "unknown"
             row["stage"] = stage(job)
             rows.append(row)
         return rows
 
     def tracker(self, handler):
         rows = self.tracker_rows()
+        jobs = {job["id"]: job for job in self.store.list_jobs()}
         body = ["<h2>Tracker</h2>",
                 '<div class="card"><a href="/tracker/export.csv">'
-                'Download CSV</a> · <a href="/tracker/export.json">'
-                'Download JSON</a></div>']
+                'Download CSV</a> \u00b7 <a href="/tracker/export.json">'
+                'Download JSON</a>'
+                '<div class="meta">Every column, scroll sideways. '
+                'SHADE is the real story behind the outcome, written '
+                'by you. A contact email shows only when verified or '
+                'entered by you, never guessed.</div></div>']
         if not rows:
             body.append('<div class="card">No roles tracked yet.</div>')
+            return self.page(handler, "Tracker", "".join(body),
+                             "tracker")
+        head = "".join(f"<th>{esc(TRACKER_LABELS.get(f, f))}</th>"
+                       for f in TRACKER_FIELDS)
+        lines = []
         for row in rows:
-            cells = "".join(f"<td>{esc(row[f])}</td>" for f in
-                            ("company", "title", "ring", "fit_score",
-                             "stage", "eligibility", "applied_at",
-                             "follow_up_date"))
-            fields = "".join(
-                f'<label>{f.replace("_", " ").title()}</label>'
-                f'<input name="{f}" value="{esc(row.get(f))}">'
-                for f in EDITABLE_TRACKER)
+            cells = []
+            for field in TRACKER_FIELDS:
+                value = row.get(field)
+                if field == "display_status":
+                    pill = str(value or "pending")
+                    cls = pill.split()[0]
+                    cells.append(
+                        f'<td><span class="pill {esc(cls)}">'
+                        f'{esc(pill)}</span></td>')
+                else:
+                    cells.append(f"<td>{esc(value)}</td>")
+            lines.append(f"<tr>{''.join(cells)}</tr>")
+        body.append(
+            f'<div class="card"><div class="scroll">'
+            f'<table class="tracker"><thead><tr>{head}</tr></thead>'
+            f'<tbody>{"".join(lines)}</tbody></table></div></div>')
+        for row in rows:
+            job = jobs.get(row["id"], {})
+            fields = []
+            for field in EDITABLE_TRACKER:
+                label = TRACKER_LABELS.get(
+                    field, field.replace("_", " ").title())
+                if field == "cover_letter_mode":
+                    label = "Cover Letter"
+                value = job.get(field)
+                if field in TRACKER_SELECTS:
+                    options = "".join(
+                        f'<option value="{esc(option)}"'
+                        f'{" selected" if (value or "") == option else ""}>'
+                        f'{esc(option or "not set")}</option>'
+                        for option in TRACKER_SELECTS[field])
+                    fields.append(
+                        f'<label>{esc(label)}</label>'
+                        f'<select name="{field}">{options}</select>')
+                elif field in ("shade", "notes"):
+                    fields.append(
+                        f'<label>{esc(label)}</label>'
+                        f'<textarea name="{field}" rows="3">'
+                        f'{esc(value)}</textarea>')
+                else:
+                    fields.append(
+                        f'<label>{esc(label)}</label>'
+                        f'<input name="{field}" value="{esc(value)}">')
             body.append(
-                f'<div class="card"><div class="scroll"><table><tr>'
-                f'<th>Company</th><th>Title</th><th>Ring</th><th>Fit</th>'
-                f'<th>Stage</th><th>Eligibility</th><th>Applied</th>'
-                f'<th>Follow up</th></tr><tr>{cells}</tr></table></div>'
-                f'<details><summary>Edit fields</summary>'
+                f'<div class="card"><h3>{esc(row.get("title"))} at '
+                f'{esc(row.get("company"))}</h3>'
+                f'<details><summary>Edit tracker fields</summary>'
                 f'<form method="post" action="/tracker/{row["id"]}">'
                 f'<input type="hidden" name="csrf" '
-                f'value="{self.csrf(handler)}">{fields}<br>'
+                f'value="{self.csrf(handler)}">{"".join(fields)}<br>'
                 f'<button>Save</button></form></details></div>')
         return self.page(handler, "Tracker", "".join(body), "tracker")
 

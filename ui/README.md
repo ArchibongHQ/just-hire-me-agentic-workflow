@@ -40,7 +40,7 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
 - **Referrals**: exec cards (ownership confidence, do-not-contact
   state), outreach draft view, tracker and drafts. You send every
   message yourself; nothing sends from here.
-- **Tracker**: every role, editable fields, CSV and JSON export.
+- **Tracker**: every role in one scrollable detailed table (connections, cover letter, resume variant/upload/form, salary range, status pill, latest word, contact, SHADE, priority, flag, plus fit, ring, ATS, eligibility, source, follow-up), editable human fields, CSV and JSON export with every column.
 - **Settings**: profile and master resume, keyword whitelist and
   blacklist, packet mode (approve each, or Auto after role approval),
   hunt times and timezone, screening answer bank, and the salary
