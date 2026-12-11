@@ -30,14 +30,24 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
   needs-your-hand, and applied counts. Packet cards show ATS score,
   the requirement-evidence map, the "Removed from master: nothing"
   diff proof, checklist results, and the salary pick with its source.
-- **Referrals** — tracker and drafts. You send every message
-  yourself; nothing sends from here.
+- **Providers** — capability table with connect links and free
+  allowances, Top-10 Strong Fits and Best-Paying tables from stored
+  jobs, percentile salary card, exec cards, and outreach drafts.
+  Read-only and spends nothing: provider fetches run through the
+  MCP provider tools, where a paid/quota-exhausted/unconnected tier
+  pivots to the next free/default adapter instead of stalling.
+  Tables stack at phone width; no sideways scroll.
+- **Referrals** — exec cards (ownership confidence, do-not-contact
+  state), outreach draft view, tracker and drafts. You send every
+  message yourself; nothing sends from here.
 - **Tracker** — every role, editable fields, CSV and JSON export.
 - **Settings** — profile and master resume, keyword whitelist and
   blacklist, packet mode (approve each, or Auto after role approval),
   hunt times and timezone, screening answer bank, and the salary
-  benchmark table. The benchmark ships as an editable example;
-  replace it with your role and region.
+  benchmark table, with the market percentile benchmark card beside
+  floor-target-stretch (own-corpus only on page render, so opening
+  Settings spends no provider quota). The benchmark ships as an
+  editable example; replace it with your role and region.
 
 ## Safety
 

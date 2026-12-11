@@ -77,13 +77,37 @@ live account; the honest gaps are named per item.
    adapters, source registry, health, scheduler), `pipeline/`
    (guarded auto-apply consent, preflight, audit, follow-up drafts,
    funnel metrics, tracker), and `jaw_platform/` (six extra
-   read-only MCP tools wired into the server for 35 tools total,
+   read-only MCP tools wired into the server (35 tools total then; 42 at v0.4.0),
    LLM adapters with no bundled keys, hard cost cap, digest,
    dashboard data, evals, launcher). Playbooks live in
    `docs/playbooks/`. Honest limits stay: adapters are
    fixture-tested offline, `ats_fetch` makes no network call unless
    the user enables it, auto-apply is opt-in only with approve-each
    the default, and no detector or ATS-score outcome is promised.
+
+10. **Provider lane — built (v0.4.0).** `providers/` lands the
+    aggregator lane: one interface per capability (jobs, salary,
+    people, posts), adapters for keyless free feeds, Hirebase
+    direct (jobs + salary), Firecrawl/Alexandria, Hunter, Apollo,
+    Apify HarvestAPI posts, web search/scrape posts, and the
+    self-built salary corpus; Top-10 Strong Fits and Best-Paying
+    tables; percentile benchmark compared with floor-target-stretch;
+    exec finder with ownership confidence and do-not-contact hard
+    block; verified-email waterfall; 90-day post research;
+    quote-tied outreach drafts (drafts only); capability probe with
+    generalised connect links; budget guard (paid caps default
+    zero); and the pivot rule — spend never stalls the hunt, a
+    paid/quota-exhausted/unconnected tier pivots to the next
+    free/default adapter and the result names what served and what
+    was skipped. Seven read-only MCP provider tools (42 tools
+    total) and the UI Providers tab wire it to the board. Honest
+    limits: vendor headline counts are labelled vendor claims;
+    Alexandria catalogue search is free but provider calls bill
+    credits (Hirebase jobs 2/job, benchmark 168/report via
+    Firecrawl vs direct free 1,000 jobs + 5 benchmarks/mo; Hunter
+    free 50/mo; keyless feeds free); Firecrawl rates/probe verified
+    live 2026-12-11, direct provider accounts fixture-tested and
+    untested live until a user connects one.
 
 Plus the front door: SETUP-FOR-AGENTS.md. A user gives the repo to their
 personal agent — Claude, Codex or any coding agent — and the agent sets
@@ -97,8 +121,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.3.0`.
-2. Attach `just-hire-me-agentic-workflow-v0.3.0.zip`.
+1. Releases → Draft a new release → tag `v0.4.0`.
+2. Attach `just-hire-me-agentic-workflow-v0.4.0.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.

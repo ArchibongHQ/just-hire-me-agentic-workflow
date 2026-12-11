@@ -2,7 +2,7 @@
 """Just Hire Me local web UI.
 
 Local-first screens for the agentic workflow: Review, Pipeline,
-Referrals, Tracker, Settings. Python standard library only, so the
+Providers, Referrals, Tracker, Settings. Python standard library only, so the
 install is "python3 ui/server.py" and nothing else. It reads and
 writes the same SQLite state store as the MCP server (JAW_DB_PATH).
 
@@ -18,6 +18,12 @@ Safety model, same as the MCP layer:
 - Approve All covers the auto-queue only (Ring 1 and Ring 2 roles
   awaiting approval, never blacklisted). Manual browse is never
   bulk-approved; each such role moves one at a time.
+- The Providers page is read-only and spends nothing: capability
+  probe, Top-10 Strong Fits and Best-Paying tables from stored jobs,
+  the corpus salary benchmark card, exec cards, and outreach drafts.
+  Provider fetches happen through the MCP provider tools, where a
+  paid/quota-exhausted/unconnected tier pivots to the next
+  free/default adapter instead of stalling the hunt.
 """
 
 import csv
@@ -34,7 +40,13 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "state"))
+sys.path.append(str(Path(__file__).resolve().parent.parent))
 from jaw_state import Store  # noqa: E402
+
+try:
+    from providers import service as provider_service  # noqa: E402
+except Exception:  # providers package missing: page says so plainly
+    provider_service = None
 
 RING_LABELS = {
     "ring1": "Ring 1 — posted in the last 24 hours",
@@ -103,7 +115,16 @@ details{margin-top:8px}summary{cursor:pointer;color:var(--accent2);font-size:14p
 pre{white-space:pre-wrap;word-break:break-word;background:var(--chip);
 border-radius:8px;padding:10px;font-size:13px}
 h2{font-size:17px;margin:22px 0 10px}h2:first-child{margin-top:0}
-@media(max-width:640px){main{padding:10px}nav{margin-left:0}button{padding:8px 12px}}
+a{overflow-wrap:anywhere}
+table.stack td:first-child{font-weight:600}
+@media(max-width:640px){main{padding:10px}nav{margin-left:0}button{padding:8px 12px}
+.scroll{overflow-x:visible}
+table.stack,table.stack tbody,table.stack tr,table.stack td{display:block;width:100%}
+table.stack thead{display:none}
+table.stack tr{border-bottom:2px solid var(--line);padding:6px 0}
+table.stack td{border-bottom:0;padding:3px 8px}
+table.stack td::before{content:attr(data-label);display:block;color:var(--muted);
+font-size:11px;text-transform:uppercase;letter-spacing:.04em}}
 """
 
 
@@ -159,8 +180,8 @@ class App:
     def page(self, handler, title, body, active=""):
         sess = self.session(handler)
         tabs = [("review", "Review"), ("pipeline", "Pipeline"),
-                ("referrals", "Referrals"), ("tracker", "Tracker"),
-                ("settings", "Settings")]
+                ("providers", "Providers"), ("referrals", "Referrals"),
+                ("tracker", "Tracker"), ("settings", "Settings")]
         nav = "".join(
             f'<a href="/{key}" class="{"on" if key == active else ""}">'
             f"{label}</a>" for key, label in tabs)
@@ -384,6 +405,281 @@ class App:
               f'<pre>{esc(packet.get("cover_letter"))}</pre></details>'
             + buttons + "</details>")
 
+    # -- Providers ----------------------------------------------------
+    def provider_context(self):
+        store = self.store
+        profile = dict(store.get_setting("profile", {}) or {})
+        profile.setdefault("master_resume",
+                           store.get_setting("master_resume", ""))
+        profile.setdefault("home_country",
+                           store.get_setting("home_country", ""))
+        return {
+            "jobs": store.list_jobs(),
+            "profile": profile,
+            "settings": {
+                "keyword_whitelist": store.get_whitelist(),
+                "keyword_blacklist": store.get_blacklist(),
+                "master_resume": store.get_setting("master_resume", ""),
+                "do_not_contact": store.get_setting("do_not_contact", []),
+            },
+            "salary_benchmark_rows": store.get_salary_benchmark(),
+            "referrals": store.list_referrals(),
+            "exec_cards": store.get_setting("exec_cards", []) or [],
+            "outreach_drafts": store.get_setting("outreach_drafts", []) or [],
+            "exec_posts": store.get_setting("exec_posts", []) or [],
+        }
+
+    def _stack_table(self, headers, rows):
+        """Table that stacks into labelled rows at phone width."""
+        head = "".join(f"<th>{esc(h)}</th>" for h in headers)
+        body = ""
+        for row in rows:
+            body += "<tr>" + "".join(
+                f'<td data-label="{esc(headers[i])}">{cell}</td>'
+                for i, cell in enumerate(row)) + "</tr>"
+        return (f'<div class="scroll"><table class="stack">'
+                f"<thead><tr>{head}</tr></thead>"
+                f"<tbody>{body}</tbody></table></div>")
+
+    def _job_table_html(self, title, result):
+        parts = [f"<h2>{esc(title)}</h2>"]
+        if result.get("note"):
+            parts.append(f'<div class="card"><div class="meta">'
+                         f'{esc(result["note"])}</div></div>')
+        if not result.get("rows"):
+            parts.append('<div class="card">No rows yet. Run a hunt or '
+                         'the provider tools; nothing is padded with '
+                         'weaker rows.</div>')
+            return "".join(parts)
+        rows = []
+        for row in result["rows"]:
+            link = (f'<a href="{esc(row["link"])}" rel="noopener">'
+                    f'Apply page</a>' if row.get("link") else "—")
+            rows.append([
+                esc(row.get("company")), esc(row.get("role")),
+                esc(row.get("location")), esc(row.get("salary")),
+                esc(row.get("date")), link, esc(row.get("why_fit")),
+                esc(row.get("tier"))])
+        parts.append('<div class="card">' + self._stack_table(
+            ["Company", "Role", "Location", "Salary", "Date", "Link",
+             "Why it fits", "Tier"], rows) + "</div>")
+        parts.append(f'<div class="meta">{esc(result.get("pivot_note"))}'
+                     f'</div>')
+        return "".join(parts)
+
+    def salary_card_html(self, context=None):
+        """Market percentile card beside floor-target-stretch.
+
+        Corpus-only on page render: opening Settings spends no
+        provider quota. The MCP salary_benchmark tool refreshes via
+        Hirebase when connected.
+        """
+        if provider_service is None:
+            return ('<div class="card"><h3>Market salary benchmark</h3>'
+                    '<div class="meta">Provider package unavailable; '
+                    'no benchmark computed.</div></div>')
+        context = context or self.provider_context()
+        result = provider_service.salary_benchmark(
+            context, {}, corpus_only=True)
+        bench = result.get("benchmark")
+        if bench:
+            def money(value):
+                return (f'{esc(result.get("currency"))} {value:,.0f}'
+                        if isinstance(value, (int, float)) else "—")
+            rows = [["Median", money(bench.get("median"))],
+                    ["p25", money(bench.get("p25"))],
+                    ["p75", money(bench.get("p75"))],
+                    ["Sample size (n)", esc(result.get("n"))],
+                    ["Confidence",
+                     f'{esc(result.get("confidence_label"))} '
+                     f'({esc(result.get("confidence"))})'],
+                    ["Tier", esc(result.get("tier"))]]
+            comparison = result.get("comparison") or {}
+            if comparison.get("verdict"):
+                rows.append(["Vs floor-target-stretch",
+                             f'{esc(comparison["verdict"])} — '
+                             f'{esc(comparison.get("detail"))}'])
+            body = self._stack_table(["Market benchmark", "Value"], rows)
+            note = esc(result.get("label"))
+        else:
+            body = ""
+            note = esc(result.get("reason"))
+        return ('<div class="card"><h3>Market salary benchmark '
+                '(percentiles)</h3>'
+                '<div class="meta">Beside your floor-target-stretch '
+                'table above. This card reads your own posting corpus '
+                'only, so opening the page spends nothing. The '
+                'salary_benchmark tool refreshes it through Hirebase '
+                'when connected (free tier: 5 benchmarks/month) and '
+                'pivots back to this corpus when it is not.</div>'
+                f'{body}<div class="meta">{note}</div>'
+                f'<div class="meta">{esc(result.get("pivot_note"))}'
+                "</div></div>")
+
+    def exec_cards(self, context=None):
+        context = context or self.provider_context()
+        cards = [dict(c) for c in context.get("exec_cards") or []
+                 if isinstance(c, dict)]
+        seen = {str(c.get("name", "")).lower() for c in cards}
+        for ref in context.get("referrals") or []:
+            notes = ref.get("notes")
+            if isinstance(notes, str):
+                try:
+                    notes = json.loads(notes)
+                except ValueError:
+                    notes = {}
+            card = (notes or {}).get("exec_card") if isinstance(
+                notes, dict) else None
+            if isinstance(card, dict) and str(
+                    card.get("name", "")).lower() not in seen:
+                cards.append(dict(card))
+                seen.add(str(card.get("name", "")).lower())
+        return cards
+
+    def exec_card_html(self, card):
+        chips = []
+        confidence = card.get("ownership_confidence")
+        if isinstance(confidence, (int, float)):
+            chips.append(f'<span class="chip">Ownership confidence '
+                         f'{confidence:.0%}</span>')
+        else:
+            chips.append('<span class="chip warn">Ownership '
+                         'confidence not recorded</span>')
+        if card.get("role_kind"):
+            chips.append(f'<span class="chip">'
+                         f'{esc(card["role_kind"].replace("_", " "))}'
+                         f'</span>')
+        blocked = bool(card.get("do_not_contact")) or \
+            card.get("outreach_allowed") is False
+        if blocked:
+            chips.append('<span class="chip bad">Do-not-contact — '
+                         'outreach hard-blocked</span>')
+        else:
+            chips.append('<span class="chip good">Do-not-contact: '
+                         'clear</span>')
+        if card.get("email") and card.get("email_verified") \
+                and not blocked:
+            chips.append('<span class="chip good">Email verified</span>')
+        elif not blocked:
+            chips.append('<span class="chip warn">Email not '
+                         'verified</span>')
+        if card.get("tier"):
+            chips.append(f'<span class="chip">Tier '
+                         f'{esc(card["tier"])}</span>')
+        meta = " · ".join(str(x) for x in (
+            card.get("title"), card.get("company")) if x)
+        reasons = card.get("ownership_reasons") or []
+        reason_html = ("".join(f'<div class="meta">• {esc(r)}</div>'
+                               for r in reasons))
+        email = ""
+        if card.get("email") and not blocked:
+            email = f'<div class="meta">{esc(card["email"])}</div>'
+        linkedin = ""
+        if card.get("linkedin_url"):
+            linkedin = (f' <a href="{esc(card["linkedin_url"])}" '
+                        f'rel="noopener">Profile</a>')
+        return (f'<div class="card"><h3>{esc(card.get("name"))}</h3>'
+                f'<div class="meta">{esc(meta)}{linkedin}</div>'
+                f'<div>{"".join(chips)}</div>{reason_html}{email}</div>')
+
+    def outreach_drafts_html(self, context=None):
+        context = context or self.provider_context()
+        drafts = [d for d in context.get("outreach_drafts") or []
+                  if isinstance(d, dict)]
+        parts = ['<h2 id="outreach">Outreach drafts</h2>',
+                 '<div class="card"><div class="meta">Drafts only. '
+                 'Nothing sends from here; you approve and send every '
+                 'message yourself. A draft needs a verified quote '
+                 '(dated, linked, in their own words), '
+                 'do-not-contact clear, and a verified email before '
+                 'it is ready.</div></div>']
+        if not drafts:
+            parts.append('<div class="card">No outreach drafts yet. '
+                         'The draft_exec_outreach tool writes one '
+                         'from a dated, linked quote.</div>')
+        for draft in drafts:
+            evidence = draft.get("evidence") or {}
+            checklist = draft.get("checklist") or []
+            checks = "".join(
+                f'<span class="chip '
+                f'{"good" if item.get("passed") else "bad"}">'
+                f'{esc(item.get("item"))}: '
+                f'{"pass" if item.get("passed") else "fail"}</span>'
+                for item in checklist if isinstance(item, dict))
+            source = ""
+            if evidence.get("url"):
+                source = (f'<div class="meta">Quote source: '
+                          f'<a href="{esc(evidence["url"])}" '
+                          f'rel="noopener">{esc(evidence["url"])}</a> '
+                          f'({esc(evidence.get("date"))})</div>')
+            parts.append(
+                f'<div class="card"><h3>'
+                f'{esc(draft.get("subject") or "Outreach draft")}</h3>'
+                f'<div class="meta">To {esc(draft.get("person_name"))}'
+                f' · {esc(draft.get("company"))} · status '
+                f'{esc(draft.get("status") or "draft")} · drafts '
+                f'only, not sent</div><div>{checks}</div>{source}'
+                f'<pre>{esc(draft.get("body"))}</pre></div>')
+        return "".join(parts)
+
+    def providers(self, handler):
+        if provider_service is None:
+            body = ('<h2>Providers</h2><div class="card">Provider '
+                    'package unavailable next to this UI; no '
+                    'capability data was computed or faked.</div>')
+            return self.page(handler, "Providers", body, "providers")
+        context = self.provider_context()
+        caps = provider_service.provider_capabilities()
+        body = ["<h2>Providers</h2>",
+                '<div class="card"><div class="meta">'
+                + esc(caps["pivot_rule"])
+                + ' This page spends nothing: tables read stored '
+                  'jobs. Provider fetches run through the MCP '
+                  'provider tools inside the budget caps '
+                  f'(free-tier credit cap '
+                  f'{esc(caps["budget"]["free_credit_cap"])}, paid '
+                  f'caps {esc(caps["budget"]["cap_credits"])} credits '
+                  f'/ {esc(caps["budget"]["cap_cents"])} cents).'
+                  '</div></div>']
+        rows = []
+        for row in caps["providers"]:
+            status = ('<span class="chip good">Connected</span>'
+                      if row["status"] == "connected" else
+                      '<span class="chip warn">Not connected</span>')
+            connect = (f'<a href="{esc(row["connect_url"])}" '
+                       f'rel="noopener">Connect</a>'
+                       if row.get("connect_url") else "Keyless")
+            rows.append([
+                esc(row["name"]), status,
+                esc(", ".join(row["capabilities"])),
+                esc(row["free_tier"]), esc(row["unlocks"]),
+                connect + (f'<div class="meta">{esc(row["key_env"])}'
+                           f'</div>' if row.get("key_env") else "")])
+        body.append('<div class="card"><h3>Capability table</h3>'
+                    + self._stack_table(
+                        ["Provider", "Status", "Capabilities",
+                         "Free allowance", "Unlocks", "Connect"], rows)
+                    + "</div>")
+        top = provider_service.job_table(
+            "top10", context, {"fetch": False})
+        best = provider_service.job_table(
+            "best", context, {"fetch": False})
+        body.append(self._job_table_html("Top-10 Strong Fits", top))
+        body.append(self._job_table_html("Best-Paying", best))
+        body.append("<h2>Salary benchmark</h2>")
+        body.append(self.salary_card_html(context))
+        body.append("<h2>Exec cards</h2>")
+        cards = self.exec_cards(context)
+        if not cards:
+            body.append('<div class="card">No exec cards yet. The '
+                        'find_execs tool selects the hiring manager '
+                        'and VP/C-level owner with ownership '
+                        'confidence shown.</div>')
+        body += [self.exec_card_html(c) for c in cards]
+        body.append(self.outreach_drafts_html(context))
+        return self.page(handler, "Providers", "".join(body),
+                         "providers")
+
     # -- Referrals ----------------------------------------------------
     def referrals(self, handler):
         rows = self.store.list_referrals()
@@ -391,6 +687,12 @@ class App:
                 '<div class="card"><div class="meta">Your agent drafts. '
                 'You approve and send every message yourself. Nothing '
                 'sends from here.</div></div>']
+        context = self.provider_context()
+        cards = self.exec_cards(context)
+        if cards:
+            body.append("<h2>Exec cards</h2>")
+            body += [self.exec_card_html(c) for c in cards]
+        body.append(self.outreach_drafts_html(context))
         if not rows:
             body.append('<div class="card">No referrals yet.</div>')
         for ref in rows:
@@ -552,7 +854,7 @@ you would accept.</div>
 <th>Currency</th><th>Floor</th><th>Target</th><th>Stretch</th></tr>
 {benchmark_rows}</table></div>
 <br><button>Save benchmark</button></form></div>
-"""
+""" + self.salary_card_html()
         return self.page(handler, "Settings", body, "settings")
 
     # -- actions ------------------------------------------------------
@@ -774,6 +1076,8 @@ def make_handler(app):
                     return self.send_body(app.review(self))
                 if path == "/pipeline":
                     return self.send_body(app.pipeline(self))
+                if path == "/providers":
+                    return self.send_body(app.providers(self))
                 if path == "/referrals":
                     return self.send_body(app.referrals(self))
                 if path == "/tracker":

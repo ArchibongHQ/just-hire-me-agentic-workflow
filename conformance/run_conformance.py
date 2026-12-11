@@ -469,7 +469,7 @@ def main():
         else:
             report("FAIL", "state counts", "getworkflowstate missing")
 
-        # 10b. extra read tools (35-tool server): listed, callable,
+        # 10b. extra read tools (42-tool server): listed, callable,
         # read-only. A stub without them reports SKIP, not PASS.
         extras = ("scorejobfit", "evaluateleadquality",
                   "extractleadintel", "getpendingapprovals",
@@ -488,6 +488,28 @@ def main():
                   and "counts" in flatten(payload2))
             report("PASS" if ok else "FAIL",
                    "extra read tools (tracker summary + pending)",
+                   str(payload)[:160])
+
+        # 10c. provider read tools: listed, callable, honest tiers.
+        # fetch=false keeps the harness offline; a stub without them
+        # reports SKIP, not PASS.
+        provider_tools = ("providercapabilities", "top10strongfits",
+                          "bestpayingjobs", "salarybenchmark",
+                          "findexecs", "execposts", "draftexecoutreach")
+        missing_provider = [t for t in provider_tools if not have(t)]
+        if missing_provider:
+            report("SKIP", "provider read tools",
+                   f"not listed: {missing_provider} (stub or older server)")
+        else:
+            is_err, payload = tool_payload(
+                client.call("providercapabilities"))
+            is_err2, payload2 = tool_payload(client.call(
+                "top10strongfits", {"fetch": False}))
+            ok = (not is_err and not is_err2
+                  and "providers" in flatten(payload)
+                  and "pivot" in flatten(payload2))
+            report("PASS" if ok else "FAIL",
+                   "provider read tools (capabilities + top10, offline)",
                    str(payload)[:160])
 
         # 11. HTTP transport, if a port was set

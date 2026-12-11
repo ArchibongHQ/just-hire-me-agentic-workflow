@@ -43,6 +43,30 @@ the MCP server; if that package is missing they return
 | `gettrackersummary` | Funnel counts by stage, ring, and source; response rate; fit summary. | none |
 | `atsfetch` | Parse one employer's public ATS board (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Personio, Breezy) from a supplied payload. No network call unless the server runs with `JAW_ATS_ALLOW_NETWORK=1`; otherwise returns `status: "unavailable"` with the endpoint it would use. Saves nothing. | provider, board token, optional payload |
 
+## Provider read actions
+
+Read-only. None approves, sends, or mutates state, so none is
+user-only. They are served by `providers/service.py` through the MCP
+server; if that package is missing they return
+`status: "unavailable"` plainly instead of inventing a result.
+Spend never stalls the hunt: stored/supplied data serves first,
+provider tiers fill gaps cheapest first, and a paid,
+quota-exhausted, budget-refused or unconnected tier pivots to the
+next free/default adapter. Every result names the tier that served
+it (`tiers_used`), lists each attempt, and says plainly what was
+skipped (`skipped`, `pivot_note`). Budget caps come from the server
+environment only and default to zero paid spend.
+
+| Action | Purpose | Inputs |
+|---|---|---|
+| `providercapabilities` | Probe every data provider: connected/missing, connect link, free allowance, what it unlocks, budget caps. Calls no provider, returns no key. Missing providers never block. | optional capability (jobs/salary/people/posts) |
+| `top10strongfits` | Top-10 Strong Fits table (company, role, location, salary, date, link, why it fits) from stored jobs merged with provider rows when the board cannot fill it. Fewer than ten is stated, never padded. | optional titles, city, country_code, remote, days, limit, fetch (false = stored/supplied only), rows |
+| `bestpayingjobs` | Best-Paying table: highest salary-stated roles, currency shown per row, never converted at an invented rate, mixed currencies flagged. | optional titles, city, country_code, remote, days, limit, fetch, rows |
+| `salarybenchmark` | Percentile benchmark (median, p25, p75, confidence, sample size) by title or posting URL: Hirebase direct free tier, pivoting to the own-posting corpus. Compared with floor-target-stretch when one matches. No figure invented when no tier serves. | optional title, url, region, level, currency |
+| `findexecs` | The two execs who own a hire (hiring manager + VP/C-level/founder) with ownership confidence and reasons; verified email via the firecrawl-enrich/Hunter/Apollo waterfall; do-not-contact hard block. Sends nothing. | company and/or domain, role, optional company_size, limit, fetch, resolve_email, candidates, do_not_contact |
+| `execposts` | 90-day post research for one exec: dated, linked own-words posts, company news labelled apart, plain statement when nothing is recent. Not searched returns unavailable, never "no posts". | person (or person_name), company, linkedin_url, days, fetch, posts, do_not_contact |
+| `draftexecoutreach` | Quote-tied outreach draft tying the user's experience bullets to a dated, linked quote. **Draft only — nothing is sent, ever.** Refuses without quote+date+link, on company news, or when do-not-contact. Returns the outreach checklist. | person, company, role_title, post, experience_bullets, fetch_posts, do_not_contact |
+
 ## Discovery actions
 
 | Action | Purpose | Inputs |
@@ -92,8 +116,9 @@ the MCP server; if that package is missing they return
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 35 tools — the 29 workflow actions above
-plus the 6 extra read actions. See PACKAGING-PLAN.md.
+stdio and Streamable HTTP: 42 tools — the 29 workflow actions, the
+6 extra read actions, and the 7 provider read actions above. See
+PACKAGING-PLAN.md.
 
 - One tool per action above, same purpose. Tool names are the
   snake_case form (`score_job_fit`); the action spellings
@@ -103,9 +128,11 @@ plus the 6 extra read actions. See PACKAGING-PLAN.md.
 - User-only tools carry an annotation: `userOnly: true`.
   The server refuses calls without a user-action token.
   The token comes from the user's own UI action, never from the agent.
-- Read tools (`getworkflowstate`, `listjobs`, and the six extra
-  read tools) are safe to poll. The extras never approve, send, or
-  mutate state.
+- Read tools (`getworkflowstate`, `listjobs`, the six extra read
+  tools, and the seven provider read tools) never approve, send, or
+  mutate state. Provider tools may call a provider tier to fill a
+  gap inside the budget caps, so poll them per hunt, not in a loop;
+  `fetch=false` reads stored data only.
   Suggested poll: once per hunt, once per heartbeat. Not in a tight loop.
 - Long actions (`refreshdiscovery`, `refreshdigest`, `preparepacket`,
   `requestsubmission`) return a task id at once and finish in the background.
