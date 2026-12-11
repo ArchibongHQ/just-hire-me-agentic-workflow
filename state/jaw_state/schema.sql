@@ -49,7 +49,8 @@ CREATE TABLE jobs (
     fit TEXT,
     fit_reason TEXT,
     status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending','approved','skipped','filtered','applied')),
+        CHECK (status IN ('pending','approved','skipped','filtered','applied',
+                           'discarded')),
     workflow_stage TEXT,
     eligibility TEXT
         CHECK (eligibility IS NULL OR eligibility IN
@@ -88,7 +89,7 @@ CREATE TABLE jobs (
     proof_url TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-, connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT);
+, connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT, discard_reason TEXT, discard_source TEXT, discarded_at TEXT);
 
 CREATE TABLE packets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

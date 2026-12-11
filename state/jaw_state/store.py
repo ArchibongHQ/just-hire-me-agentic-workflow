@@ -4,10 +4,20 @@ Standard library only. One SQLite file holds settings, jobs, packets,
 referrals, events, scan runs, checklist results, screening answers,
 the salary benchmark table, and batch cursors.
 
-Safety rule enforced here, not only in prompts: automation never
-approves a role. ``set_job_status(..., "approved", decided_by=...)``
-raises :class:`PermissionError` unless ``decided_by == "user"``.
-The same guard applies when a job is saved already approved.
+Safety rules enforced here, not only in prompts: automation never
+approves a role on its own. ``set_job_status(..., "approved",
+decided_by=...)`` raises :class:`PermissionError` unless
+``decided_by == "user"``; the same guard applies when a job is saved
+already approved. The one other approval path is
+``approve_job_automatic``, which needs the user's automatic-
+applications preset ON in Settings plus parameter-match proof, and
+writes the audit event itself. The toggle ships OFF and seeding
+never turns it on.
+
+Needs-handoff roles are discarded, not parked: ``discard_job``
+moves a role to the terminal ``discarded`` status with its reason
+in the tracker fields and history. A discarded role cannot be
+approved, applied, or resurrected by a later hunt merge.
 """
 
 from __future__ import annotations
@@ -97,6 +107,7 @@ __all__ = [
     "SALARY_BENCHMARK_SEED",
     "SCHEMA_VERSION",
     "TRACKER_DETAIL_COLUMNS",
+    "DISCARD_COLUMNS",
     "COVER_LETTER_MODES",
     "RESUME_UPLOAD_VALUES",
     "RESUME_FORM_VALUES",
@@ -104,7 +115,8 @@ __all__ = [
 ]
 
 RINGS = ("ring1", "ring2", "ring3", "unknown", "stale")
-JOB_STATUSES = ("pending", "approved", "skipped", "filtered", "applied")
+JOB_STATUSES = ("pending", "approved", "skipped", "filtered", "applied",
+                "discarded")
 PACKET_STATUSES = ("ready", "approved", "submitted", "rejected")
 ELIGIBILITY_TAGS = (
     "home_country",
@@ -202,7 +214,8 @@ CREATE TABLE IF NOT EXISTS jobs (
     fit TEXT,
     fit_reason TEXT,
     status TEXT NOT NULL DEFAULT 'pending'
-        CHECK (status IN ('pending','approved','skipped','filtered','applied')),
+        CHECK (status IN ('pending','approved','skipped','filtered','applied',
+                           'discarded')),
     workflow_stage TEXT,
     eligibility TEXT
         CHECK (eligibility IS NULL OR eligibility IN
@@ -368,7 +381,18 @@ _SCHEMA_V3 = "\n".join(
     for column in TRACKER_DETAIL_COLUMNS
 ) + "\n"
 
-MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3)]
+# Discard columns (migration v4). A needs-handoff role is discarded
+# with its reason on the row; the status CHECK gains 'discarded' by
+# rebuilding the jobs table in init_db (SQLite cannot widen a CHECK
+# in place).
+DISCARD_COLUMNS = ["discard_reason", "discard_source", "discarded_at"]
+_SCHEMA_V4 = "\n".join(
+    f"ALTER TABLE jobs ADD COLUMN {column} TEXT;"
+    for column in DISCARD_COLUMNS
+) + "\n"
+
+MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
+              (4, _SCHEMA_V4)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -386,6 +410,7 @@ JOB_COLUMNS = [
     "connections", "cover_letter_mode", "resume_variant", "resume_upload",
     "resume_form_filled", "latest_word", "latest_word_date", "contact_name",
     "contact_email", "shade", "priority", "flag",
+    "discard_reason", "discard_source", "discarded_at",
 ]
 
 # Input aliases accepted by save_job / update_job, mapped to columns.
@@ -596,7 +621,9 @@ class Store:
             for version, sql in MIGRATIONS:
                 if version in applied:
                     continue
-                if version == 3:
+                if version == 4:
+                    self._migrate_v4_discard()
+                elif version == 3:
                     # Add only the columns that are missing, so a
                     # half-migrated file still opens cleanly.
                     existing = {
@@ -620,6 +647,73 @@ class Store:
         if landed_v3:
             self.backfill_tracker_details()
         return SCHEMA_VERSION
+
+    def _migrate_v4_discard(self) -> None:
+        """Add discard columns and widen the jobs status CHECK.
+
+        Fresh databases already carry 'discarded' in the v1 CHECK.
+        Older files get the columns, then the table is rebuilt from
+        its own column definitions so no data or default is lost.
+        Foreign keys are off only for the rebuild; the unique
+        canonical URL index is recreated.
+        """
+        existing = {
+            row[1] for row in self._conn.execute("PRAGMA table_info(jobs)")
+        }
+        for column in DISCARD_COLUMNS:
+            if column not in existing:
+                self._conn.execute(
+                    f"ALTER TABLE jobs ADD COLUMN {column} TEXT")
+        row = self._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'jobs'").fetchone()
+        if row and "'discarded'" in (row[0] or ""):
+            return
+        info = list(self._conn.execute("PRAGMA table_info(jobs)"))
+        definitions = []
+        for _cid, name, ctype, notnull, default, pk in info:
+            parts = [f'"{name}"', ctype or "TEXT"]
+            if pk:
+                parts.append("PRIMARY KEY AUTOINCREMENT"
+                             if name == "id" else "PRIMARY KEY")
+            if notnull and not pk:
+                parts.append("NOT NULL")
+            if default is not None:
+                parts.append(f"DEFAULT {default}")
+            if name == "status":
+                parts.append(
+                    "CHECK (status IN ('pending','approved','skipped',"
+                    "'filtered','applied','discarded'))")
+            if name == "ring":
+                parts.append(
+                    "CHECK (ring IN ('ring1','ring2','ring3',"
+                    "'unknown','stale'))")
+            if name == "decided_by":
+                parts.append(
+                    "CHECK (decided_by IS NULL OR decided_by IN "
+                    "('user','automation'))")
+            definitions.append(" ".join(parts))
+        columns = ", ".join(f'"{row[1]}"' for row in info)
+        self._conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            self._conn.execute("ALTER TABLE jobs RENAME TO jobs_pre_v4")
+            self._conn.execute(
+                f"CREATE TABLE jobs ({', '.join(definitions)})")
+            self._conn.execute(
+                f"INSERT INTO jobs ({columns}) "
+                f"SELECT {columns} FROM jobs_pre_v4")
+            self._conn.execute("DROP TABLE jobs_pre_v4")
+            self._conn.execute(
+                "CREATE UNIQUE INDEX IF NOT EXISTS "
+                "idx_jobs_canonical_url ON jobs(canonical_url)")
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_status_ring "
+                "ON jobs(status, ring)")
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_jobs_company_title "
+                "ON jobs(lower(company), lower(title))")
+        finally:
+            self._conn.execute("PRAGMA foreign_keys = ON")
 
     def close(self) -> None:
         with self._lock:
@@ -678,6 +772,49 @@ class Store:
             raise ValueError("submit_mode must be 'packet_review' or 'auto'")
         self.set_setting("submit_mode", normalised)
 
+    # Automatic applications preset. Ships OFF; seeding writes the
+    # OFF default once and never turns it on. Only the user's own
+    # Settings action (or user-only tool) writes enabled=True, and
+    # the pipeline validator checks the shape before it is stored
+    # through those paths.
+    AUTOMATIC_APPLICATIONS_DEFAULT = {
+        "enabled": False,
+        "fit_threshold": 80,
+        "rings": ["ring1", "ring2"],
+        "allowed_eligibility": [
+            "home_country", "region", "nigeria", "emea_africa",
+            "worldwide", "relocation_sponsorship"],
+        "require_whitelist_match": False,
+        "whitelist": [],
+        "blacklist": [],
+        "salary_floor_amount": None,
+        "salary_floor_currency": "",
+        "salary_floor_period": "",
+        "allowed_countries": [],
+        "blocked_countries": [],
+        "daily_limit": 20,
+        "enabled_at": None,
+        "enabled_by": None,
+    }
+
+    def get_automatic_applications(self) -> dict:
+        stored = self.get_setting("automatic_applications", None)
+        merged = dict(self.AUTOMATIC_APPLICATIONS_DEFAULT)
+        if isinstance(stored, dict):
+            merged.update(stored)
+        merged["enabled"] = merged.get("enabled") is True
+        return merged
+
+    def set_automatic_applications(self, settings: dict) -> dict:
+        if not isinstance(settings, dict):
+            raise ValueError("automatic applications settings "
+                             "must be an object")
+        merged = dict(self.AUTOMATIC_APPLICATIONS_DEFAULT)
+        merged.update(settings)
+        merged["enabled"] = merged.get("enabled") is True
+        self.set_setting("automatic_applications", merged)
+        return merged
+
     # -- seeds ---------------------------------------------------------
     def seed_defaults(self) -> None:
         """Insert shipped defaults that are missing. Never overwrites."""
@@ -689,6 +826,11 @@ class Store:
             self.set_setting("keyword_blacklist", [])
         if self.get_setting("submit_mode") is None:
             self.set_setting("submit_mode", "packet_review")
+        if self.get_setting("automatic_applications") is None:
+            # OFF by default, always. Nobody enables it for the user.
+            self.set_setting(
+                "automatic_applications",
+                dict(self.AUTOMATIC_APPLICATIONS_DEFAULT))
         with self._lock:
             self._conn.executemany(
                 "INSERT OR IGNORE INTO salary_benchmark"
@@ -825,8 +967,10 @@ class Store:
         """Insert a job, or merge into the existing row on dedupe.
 
         Dedupe is by canonical URL first, then company plus title.
-        Merging never overwrites a decision the user already made:
-        an approved, skipped, or applied role keeps its status.
+        Merging never overwrites a decision already made: an
+        approved, skipped, applied, or discarded role keeps its
+        status. A discarded needs-handoff role found again by a
+        later hunt merges into its record; it never resurrects.
         Returns a SaveResult: the id as an int, with ``.merged`` set.
         """
         data = self._prepare_job(job)
@@ -865,8 +1009,11 @@ class Store:
             for column, value in data.items():
                 if value is None or value == "":
                     continue
-                if column in ("status", "decided_at", "decided_by") and \
-                        existing["status"] in ("approved", "skipped", "applied"):
+                if column in ("status", "decided_at", "decided_by",
+                              "workflow_stage", "discard_reason",
+                              "discarded_at") and \
+                        existing["status"] in ("approved", "skipped",
+                                               "applied", "discarded"):
                     continue
                 if existing[column] != value:
                     updates[column] = value
@@ -923,6 +1070,17 @@ class Store:
             job_id, data.get("status"),
             data.get("decided_by", current.get("decided_by")),
         )
+        if current.get("status") == "discarded" and (
+                data.get("status") not in (None, "discarded")
+                or data.get("workflow_stage") not in (None, "discarded")):
+            self.add_event(
+                "discarded_resurrection_refused",
+                f"Job {job_id} is discarded (needs handoff) and "
+                "cannot return to an active queue.",
+                job_id=job_id)
+            raise PermissionError(
+                "discarded needs-handoff roles never return to an "
+                "active queue and are never resubmitted")
         if not data:
             return current
         with self._lock:
@@ -1011,8 +1169,18 @@ class Store:
             raise ValueError(f"unknown job status: {status!r}")
         if decided_by is not None and decided_by not in DECIDERS:
             raise ValueError("decided_by must be 'user' or 'automation'")
-        if self.get_job(job_id) is None:
+        current = self.get_job(job_id)
+        if current is None:
             raise KeyError(f"no job with id {job_id}")
+        if current.get("status") == "discarded" and status != "discarded":
+            self.add_event(
+                "discarded_resurrection_refused",
+                f"Job {job_id} is discarded (needs handoff); "
+                f"status change to {status} refused.",
+                job_id=job_id)
+            raise PermissionError(
+                "discarded needs-handoff roles never return to an "
+                "active queue and are never resubmitted")
         self._guard_approval(job_id, status, decided_by)
         now = _now()
         with self._lock:
@@ -1023,6 +1191,101 @@ class Store:
             )
             self._conn.commit()
         self.add_event("job_status", f"Job {job_id} set to {status}.", job_id=job_id)
+        return self.get_job(job_id)
+
+    def discard_job(self, job_id: int, reason: str = "",
+                    source: str = "handoff") -> dict:
+        """Discard a needs-handoff role. Record and reason stay.
+
+        Out of every active queue, never resubmitted, never counted
+        in sitting totals. Idempotent: the first reason stands. The
+        event carries the digest line so the next digest names it.
+        """
+        current = self.get_job(job_id)
+        if current is None:
+            raise KeyError(f"no job with id {job_id}")
+        if current.get("status") == "discarded":
+            return current
+        reason_text = str(reason or "").strip() or "needs handoff"
+        now = _now()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET status = 'discarded', "
+                "workflow_stage = 'discarded', discard_reason = ?, "
+                "discard_source = ?, discarded_at = ?, "
+                "submission_outcome = 'discarded_handoff', "
+                "blocked_reason = ?, latest_word = ?, "
+                "latest_word_date = ?, updated_at = ? WHERE id = ?",
+                (reason_text, source, now, reason_text,
+                 f"Discarded, needs handoff: {reason_text}",
+                 now[:10], now, job_id),
+            )
+            self._conn.commit()
+        title = current.get("title") or "role"
+        company = current.get("company") or ""
+        where = f"{title} at {company}" if company else title
+        self.add_event(
+            "handoff_discarded",
+            f"Discarded (needs handoff): {where}. "
+            f"Reason: {reason_text}",
+            job_id=job_id,
+            metadata={"reason": reason_text, "source": source,
+                      "discarded_at": now})
+        return self.get_job(job_id)
+
+    def approve_job_automatic(self, job_id: int, audit: dict) -> dict:
+        """Approve one role under the user's automatic preset.
+
+        The only approval path besides the user's own click. Needs
+        the toggle ON in Settings and an audit record whose
+        parameter-match proof passed every parameter; the audit
+        event is written here so no auto-approval exists without
+        its proof in the log.
+        """
+        current = self.get_job(job_id)
+        if current is None:
+            raise KeyError(f"no job with id {job_id}")
+        if current.get("status") == "discarded":
+            raise PermissionError(
+                "discarded needs-handoff roles are never approved "
+                "or resubmitted")
+        if not self.get_automatic_applications().get("enabled"):
+            self.add_event(
+                "approval_refused",
+                "Automatic approval refused: the automatic-"
+                "applications toggle is OFF.",
+                job_id=job_id)
+            raise PermissionError(
+                "automatic applications are OFF; only the user "
+                "can approve a role")
+        proof = (audit or {}).get("parameter_match") or []
+        if not proof or not all(
+                isinstance(p, dict) and p.get("passed") is True
+                for p in proof):
+            raise PermissionError(
+                "automatic approval needs parameter-match proof "
+                "with every parameter passed")
+        now = _now()
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET status = 'approved', "
+                "workflow_stage = 'approved', decided_by = "
+                "'automation', decided_at = ?, updated_at = ? "
+                "WHERE id = ?",
+                (now, now, job_id),
+            )
+            self._conn.commit()
+        self.add_event(
+            "automatic_application_approved",
+            str((audit or {}).get("message")
+                or f"Auto-approved job {job_id} under the user's "
+                   "automatic-applications preset."),
+            job_id=job_id,
+            metadata={"approval_basis": (audit or {}).get(
+                          "approval_basis",
+                          "user_preset_automatic_applications"),
+                      "parameter_match": proof,
+                      "preset": (audit or {}).get("preset")})
         return self.get_job(job_id)
 
     # -- packets -------------------------------------------------------
@@ -1061,9 +1324,11 @@ class Store:
         # Materials approval is the user's, except Auto mode where the
         # workflow auto-approves materials after role approval.
         if data.get("status") == "approved" and data.get("decided_by") == "automation" \
-                and self.get_submit_mode() != "auto":
+                and self.get_submit_mode() != "auto" \
+                and not self.get_automatic_applications().get("enabled"):
             raise PermissionError(
-                "automation cannot approve a packet outside Auto mode"
+                "automation cannot approve a packet outside Auto "
+                "mode or the user's automatic-applications preset"
             )
 
     def save_packet(self, packet: dict) -> int:
@@ -1453,6 +1718,13 @@ class Store:
                     self._conn.execute(f"DELETE FROM {table}")
                 self._conn.commit()
             for key, value in (bundle.get("settings") or {}).items():
+                if key == "automatic_applications" and isinstance(
+                        value, dict):
+                    # The preset travels; the ON state does not.
+                    # Nobody enables automatic applications for the
+                    # user, not even an import of their own bundle.
+                    value = {**value, "enabled": False,
+                             "enabled_at": None, "enabled_by": None}
                 self.set_setting(key, value)
             counts["settings"] = len(bundle.get("settings") or {})
 
@@ -1475,8 +1747,16 @@ class Store:
                     # restore the bundle's status when it was approved.
                     if payload.get("status") == "approved":
                         current = self.get_job(int(result))
-                        if current and current["status"] != "approved":
+                        if current and current["status"] not in (
+                                "approved", "discarded"):
                             self.set_job_status(int(result), "approved", decided_by="user")
+                    if payload.get("status") == "discarded":
+                        current = self.get_job(int(result))
+                        if current and current["status"] != "discarded":
+                            self.discard_job(
+                                int(result),
+                                payload.get("discard_reason")
+                                or "needs handoff")
             counts["jobs"] = len(bundle.get("jobs") or [])
 
             packet_id_map: dict[Any, int] = {}

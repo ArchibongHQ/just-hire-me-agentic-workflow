@@ -124,7 +124,7 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-42 tools: one per action in `../ACTION-API.md` (29 workflow actions,
+46 tools: one per action in `../ACTION-API.md` (33 workflow actions,
 6 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).
@@ -139,16 +139,20 @@ snake_case; the server also accepts the action spellings
 | `save_scan_results` | `savescanresults` | Email-scan roles; no date means ring `unknown` |
 | `save_job_description` | `savejobdescription` | Full text + real posting date earns the ring |
 | `save_external_apply_link` | `saveexternalapplylink` | External URL validated non-LinkedIn, or not-found |
-| `drive_workflow` | `driveworkflow` | Watchdog, tailor at least 15 (cursor), send at least 15, 5 workers at most |
+| `drive_workflow` | `driveworkflow` | Watchdog, preset auto-approve when the toggle is ON, tailor at least 15 (cursor), send at least 15, 5 workers at most |
+| `get_automatic_applications` | `getautomaticaapplications` | Read the toggle and preset; ships OFF |
+| `evaluate_automatic_application` | `evaluateautomaticaapplication` | Read-only preset evaluation with parameter match proof |
+| `discard_handoff_role` | `discardhandoffrole` | Discard a needs-handoff role with its reason; never resubmitted |
+| `set_automatic_applications` | `setautomaticaapplications` | **User-only**: toggle and preset parameters; nobody enables it for the user |
 | `run_automation_cycle` | `runautomationcycle` | Full pass, one-line summary |
 | `prepare_packet` | `preparepacket` | Deterministic add-only stub, no LLM call |
 | `save_packet` | `savepacket` | Agent-supplied packet, same reviewer fields |
 | `submit_all_ready` | `submitallready` | Checklist per role, at least 15 sends per pass via runner, 5 workers at most |
 | `request_submission` | `requestsubmission` | One role; checklist hard fail names the items |
 | `check_stuck_submissions` | `checkstucksubmissions` | Over 4 hours: failed + one queued retry |
-| `save_submission_result` | `savesubmissionresult` | Confirmation wording, or exact block reason |
+| `save_submission_result` | `savesubmissionresult` | Confirmation wording, exact block reason, or a handoff outcome that discards the role |
 | `refresh_application_status` | `refreshapplicationstatus` | Honest not-configured without an email lane |
-| `send_heartbeat` | `sendheartbeat` | Builds and logs the digest; sends nothing itself |
+| `send_heartbeat` | `sendheartbeat` | Builds and logs the digest, naming discarded roles with reasons; sends nothing itself |
 | `update_profile` | `updateprofile` | Contact, master resume, mode, keyword lists, answers |
 | `import_resume_file` | `importresumefile` | Text, `.txt`/`.md`/`.docx`; PDF gets an honest error |
 | `set_application_details` | `setapplicationdetails` | Method + proof link; applied only with proof |

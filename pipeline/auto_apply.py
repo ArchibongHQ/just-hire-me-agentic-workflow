@@ -1,0 +1,432 @@
+"""Automatic applications toggle and preset parameters (v0.4.6).
+
+One Settings toggle, DEFAULT OFF. Nobody enables it for the user:
+only the user's own action in Settings (or the user-only MCP tool)
+turns it on, and turning it off is always allowed.
+
+- OFF: the manual approval guard is unchanged. Automation approves
+  nothing, tailors nothing unapproved, submits nothing unapproved.
+- ON: a role that fits every preset parameter the user set (fit
+  threshold, rings, eligibility, whitelist/blacklist, salary floor,
+  country rules) is auto-tailored and applied without per-role
+  approval. The preset is the approval, recorded when the user
+  turned the toggle on. It is never inferred from behaviour.
+
+What the toggle never waives, ON or OFF: submission caps (per site
+per hour and the preset daily limit), the 16-item pre-submission
+checklist, LinkedIn hunt-only, no duplicates, the CAPTCHA stop (a
+handoff outcome, which discards the role), country-restricted
+eligibility, and the discarded-role guard.
+
+Every auto-approval carries an audit record with the parameter
+match proof: each parameter, what the preset required, what the
+role showed, and that it passed. An approval without that proof
+does not exist.
+
+Pure functions over plain dicts. No network, no state.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+
+from .consent import checklist_verdict, is_linkedin_url
+from .handoff_discard import is_discarded
+
+SETTING_KEY = "automatic_applications"
+
+RINGS = ("ring1", "ring2", "ring3", "unknown", "stale")
+ELIGIBILITY_TAGS = (
+    "home_country", "region", "nigeria", "emea_africa", "worldwide",
+    "relocation_sponsorship", "country_restricted", "unclear",
+)
+# Eligibility tags an automatic application may use by default.
+# country_restricted and unclear are never defaults; a user who
+# wants them must name them, and country_restricted still hard-fails
+# the checklist, so naming it changes nothing at send time.
+DEFAULT_ELIGIBILITY = (
+    "home_country", "region", "nigeria", "emea_africa", "worldwide",
+    "relocation_sponsorship",
+)
+DEFAULT_RINGS = ("ring1", "ring2")
+DEFAULT_FIT_THRESHOLD = 80.0
+DEFAULT_DAILY_LIMIT = 20
+MAX_DAILY_LIMIT = 100
+HOST_CAP_PER_HOUR = 5
+
+
+def _str_list(value, name):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        value = [part for part in
+                 (p.strip() for p in value.replace("\n", ",").split(","))
+                 if part]
+    if not isinstance(value, (list, tuple)):
+        raise ValueError(f"{name} must be a list of strings")
+    return [str(v).strip() for v in value if str(v).strip()]
+
+
+@dataclass
+class AutomaticApplications:
+    """The preset. Disabled until the user turns it on."""
+
+    enabled: bool = False
+    fit_threshold: float = DEFAULT_FIT_THRESHOLD
+    rings: tuple = DEFAULT_RINGS
+    allowed_eligibility: tuple = DEFAULT_ELIGIBILITY
+    require_whitelist_match: bool = False
+    whitelist: tuple = ()
+    blacklist: tuple = ()
+    salary_floor_amount: float | None = None
+    salary_floor_currency: str = ""
+    salary_floor_period: str = ""
+    allowed_countries: tuple = ()
+    blocked_countries: tuple = ()
+    daily_limit: int = DEFAULT_DAILY_LIMIT
+    enabled_at: str | None = None
+    enabled_by: str | None = None
+
+    def __post_init__(self):
+        self.enabled = self.enabled is True
+        self.fit_threshold = float(self.fit_threshold)
+        if not 0 <= self.fit_threshold <= 100:
+            raise ValueError("fit_threshold must be between 0 and 100")
+        self.rings = tuple(r.lower() for r in _str_list(self.rings, "rings"))
+        bad = [r for r in self.rings if r not in RINGS]
+        if bad:
+            raise ValueError(f"unknown rings: {bad} (expected {RINGS})")
+        if self.enabled and not self.rings:
+            raise ValueError("automatic applications need at least one ring")
+        self.allowed_eligibility = tuple(
+            t.lower().replace("-", "_").replace(" ", "_")
+            for t in _str_list(self.allowed_eligibility,
+                               "allowed_eligibility"))
+        bad = [t for t in self.allowed_eligibility
+               if t not in ELIGIBILITY_TAGS]
+        if bad:
+            raise ValueError(f"unknown eligibility tags: {bad}")
+        self.require_whitelist_match = self.require_whitelist_match is True
+        self.whitelist = tuple(_str_list(self.whitelist, "whitelist"))
+        self.blacklist = tuple(_str_list(self.blacklist, "blacklist"))
+        if self.salary_floor_amount is not None:
+            self.salary_floor_amount = float(self.salary_floor_amount)
+            if self.salary_floor_amount < 0:
+                raise ValueError("salary_floor_amount cannot be negative")
+            if self.salary_floor_amount == 0:
+                self.salary_floor_amount = None
+        self.salary_floor_currency = str(
+            self.salary_floor_currency or "").strip().upper()
+        self.salary_floor_period = str(
+            self.salary_floor_period or "").strip().lower()
+        if self.salary_floor_amount is not None and (
+                not self.salary_floor_currency
+                or not self.salary_floor_period):
+            raise ValueError(
+                "a salary floor needs its currency and period, so it "
+                "is never compared against the wrong money")
+        self.allowed_countries = tuple(
+            c for c in _str_list(self.allowed_countries, "allowed_countries"))
+        self.blocked_countries = tuple(
+            c for c in _str_list(self.blocked_countries, "blocked_countries"))
+        self.daily_limit = int(self.daily_limit)
+        if not 1 <= self.daily_limit <= MAX_DAILY_LIMIT:
+            raise ValueError(
+                f"daily_limit must be between 1 and {MAX_DAILY_LIMIT}")
+
+    @classmethod
+    def from_dict(cls, data) -> "AutomaticApplications":
+        """Build from stored settings. Missing data means OFF."""
+        data = dict(data or {})
+        aliases = {
+            "fit_min": "fit_threshold", "min_fit": "fit_threshold",
+            "eligibility": "allowed_eligibility",
+            "salary_floor": "salary_floor_amount",
+        }
+        for old, new in aliases.items():
+            if old in data and new not in data:
+                data[new] = data.pop(old)
+            else:
+                data.pop(old, None)
+        known = set(cls.__dataclass_fields__)
+        unknown = sorted(set(data) - known)
+        if unknown:
+            raise ValueError(
+                f"unknown automatic-applications settings: {unknown}")
+        return cls(**data)
+
+    def to_dict(self) -> dict:
+        return {
+            "enabled": self.enabled,
+            "fit_threshold": self.fit_threshold,
+            "rings": list(self.rings),
+            "allowed_eligibility": list(self.allowed_eligibility),
+            "require_whitelist_match": self.require_whitelist_match,
+            "whitelist": list(self.whitelist),
+            "blacklist": list(self.blacklist),
+            "salary_floor_amount": self.salary_floor_amount,
+            "salary_floor_currency": self.salary_floor_currency,
+            "salary_floor_period": self.salary_floor_period,
+            "allowed_countries": list(self.allowed_countries),
+            "blocked_countries": list(self.blocked_countries),
+            "daily_limit": self.daily_limit,
+            "enabled_at": self.enabled_at,
+            "enabled_by": self.enabled_by,
+        }
+
+    def turned_on(self, *, at=None) -> "AutomaticApplications":
+        """Copy with the toggle ON. Callers gate this on the user."""
+        data = self.to_dict()
+        data["enabled"] = True
+        data["enabled_at"] = at or datetime.now(timezone.utc).isoformat()
+        data["enabled_by"] = "user"
+        return AutomaticApplications.from_dict(data)
+
+    def turned_off(self) -> "AutomaticApplications":
+        data = self.to_dict()
+        data["enabled"] = False
+        data["enabled_at"] = None
+        data["enabled_by"] = None
+        return AutomaticApplications.from_dict(data)
+
+
+def default_settings() -> dict:
+    """What a fresh install ships: OFF, with editable preset values."""
+    return AutomaticApplications().to_dict()
+
+
+def _first(job, *keys):
+    for key in keys:
+        value = job.get(key)
+        if value not in (None, ""):
+            return value
+    return None
+
+
+def _keyword_hit(job, keywords):
+    haystack = " ".join(str(_first(job, k) or "") for k in (
+        "title", "role", "company", "job_description", "description",
+        "location")).casefold()
+    for keyword in keywords:
+        if keyword and keyword.casefold() in haystack:
+            return keyword
+    return None
+
+
+@dataclass
+class AutoApplyDecision:
+    auto_approved: bool
+    reasons: list = field(default_factory=list)
+    parameter_match: list = field(default_factory=list)
+    approval_basis: str = "none"
+
+    def to_dict(self) -> dict:
+        return {
+            "auto_approved": self.auto_approved,
+            "reasons": list(self.reasons),
+            "parameter_match": list(self.parameter_match),
+            "approval_basis": self.approval_basis,
+        }
+
+
+def evaluate_automatic_application(settings, job, *, checklist=None,
+                                   submissions_today=0,
+                                   host_starts_last_hour=0,
+                                   duplicate=False,
+                                   captcha_present=False):
+    """Decide whether the preset auto-approves ``job`` right now.
+
+    ``settings`` is an AutomaticApplications or its dict form.
+    ``checklist``, when supplied, must pass all 16 items; callers
+    that evaluate before tailoring omit it and the send path still
+    runs the full checklist. Every parameter checked lands in
+    ``parameter_match`` as proof, pass or fail.
+    """
+    preset = (settings if isinstance(settings, AutomaticApplications)
+              else AutomaticApplications.from_dict(settings))
+    job = dict(job or {})
+    reasons = []
+    proof = []
+
+    def check(parameter, required, actual, passed, reason=None):
+        proof.append({"parameter": parameter, "required": required,
+                      "actual": actual, "passed": bool(passed)})
+        if not passed and reason:
+            reasons.append(reason)
+        return bool(passed)
+
+    check("toggle", "on", "on" if preset.enabled else "off",
+          preset.enabled, "automatic_applications_off")
+
+    if is_discarded(job):
+        check("not_discarded", "active record", "discarded", False,
+              "discarded_needs_handoff_never_resubmitted")
+
+    fit = _first(job, "fit_score", "fit")
+    try:
+        fit_value = float(fit) if fit is not None else None
+    except (TypeError, ValueError):
+        fit_value = None
+    check("fit_threshold", f">= {preset.fit_threshold:g}",
+          fit_value,
+          fit_value is not None and fit_value >= preset.fit_threshold,
+          "fit_score_missing" if fit_value is None else
+          f"fit_below_threshold:{fit_value:g}<{preset.fit_threshold:g}")
+
+    ring = str(_first(job, "ring") or "unknown").lower()
+    check("rings", list(preset.rings), ring, ring in preset.rings,
+          f"ring_not_in_preset:{ring}")
+
+    eligibility = str(_first(job, "eligibility", "eligibility_tag")
+                      or "").lower().replace("-", "_").replace(" ", "_")
+    check("eligibility", list(preset.allowed_eligibility),
+          eligibility or None,
+          bool(eligibility) and eligibility in preset.allowed_eligibility
+          and eligibility != "country_restricted",
+          "eligibility_missing" if not eligibility else
+          f"eligibility_not_in_preset:{eligibility}")
+
+    black_hit = _first(job, "blacklist_match", "blacklist_keyword") \
+        or _keyword_hit(job, preset.blacklist)
+    check("blacklist", "no match", black_hit, not black_hit,
+          f"blacklisted:{black_hit}")
+
+    white_hit = _first(job, "whitelist_match", "whitelist_keyword") \
+        or _keyword_hit(job, preset.whitelist)
+    if preset.require_whitelist_match:
+        check("whitelist", "match required", white_hit, bool(white_hit),
+              "whitelist_match_required")
+    else:
+        check("whitelist", "match not required", white_hit, True)
+
+    if preset.salary_floor_amount is not None:
+        posted_max = _first(job, "salary_max", "salary_min")
+        currency = str(_first(job, "salary_currency") or "").upper()
+        period = str(_first(job, "salary_period") or "").lower()
+        if posted_max is None:
+            # No posted range: the salary benchmark picking rule
+            # answers, and the floor is checked there. Not a pass
+            # invented from nothing; the proof says so.
+            check("salary_floor",
+                  f">= {preset.salary_floor_amount:g} "
+                  f"{preset.salary_floor_currency}/"
+                  f"{preset.salary_floor_period}",
+                  "not posted; benchmark picking rule applies", True)
+        elif currency != preset.salary_floor_currency or \
+                period != preset.salary_floor_period:
+            check("salary_floor",
+                  f"{preset.salary_floor_currency}/"
+                  f"{preset.salary_floor_period}",
+                  f"{currency or 'unknown'}/{period or 'unknown'}",
+                  False, "salary_floor_currency_or_period_mismatch")
+        else:
+            check("salary_floor",
+                  f">= {preset.salary_floor_amount:g} "
+                  f"{preset.salary_floor_currency}/"
+                  f"{preset.salary_floor_period}",
+                  float(posted_max),
+                  float(posted_max) >= preset.salary_floor_amount,
+                  "posted_salary_below_floor")
+
+    country = str(_first(job, "country", "location_country") or "").strip()
+    blocked_hit = next(
+        (c for c in preset.blocked_countries
+         if country and c.casefold() == country.casefold()), None)
+    check("blocked_countries", list(preset.blocked_countries),
+          country or None, not blocked_hit,
+          f"country_blocked:{blocked_hit}")
+    if preset.allowed_countries:
+        allowed_hit = next(
+            (c for c in preset.allowed_countries
+             if country and c.casefold() == country.casefold()), None)
+        check("allowed_countries", list(preset.allowed_countries),
+              country or None, bool(allowed_hit),
+              "country_not_in_preset" if country
+              else "country_unknown_preset_requires_country")
+
+    url = _first(job, "apply_url", "external_apply_url", "job_url", "url")
+    check("linkedin_hunt_only", "external apply page", url,
+          not is_linkedin_url(url), "linkedin_hunt_only")
+    check("no_duplicate", "no duplicate application",
+          bool(duplicate or job.get("duplicate")),
+          not (duplicate or job.get("duplicate")),
+          "duplicate_application")
+    check("captcha", "no CAPTCHA", bool(captcha_present),
+          not captcha_present, "captcha_stop_handoff_discard")
+    check("daily_limit", f"< {preset.daily_limit} today",
+          int(submissions_today),
+          int(submissions_today) < preset.daily_limit,
+          "daily_limit_reached")
+    check("host_cap", f"< {HOST_CAP_PER_HOUR} starts/hour/site",
+          int(host_starts_last_hour),
+          int(host_starts_last_hour) < HOST_CAP_PER_HOUR,
+          "host_cap_reached")
+
+    if checklist is not None:
+        ok, checklist_reasons = checklist_verdict(checklist)
+        if not ok:
+            # The board checklist uses its own item names. Sixteen
+            # items, every one passed, satisfies the same rule.
+            items = checklist.get("items") if isinstance(
+                checklist, dict) else checklist
+            if isinstance(items, (list, tuple)) and len(items) == 16 \
+                    and all(isinstance(i, dict) and i.get("passed") is True
+                            for i in items):
+                ok, checklist_reasons = True, []
+        check("checklist_16", "all 16 passed",
+              "all passed" if ok else checklist_reasons, ok)
+        if not ok:
+            reasons.extend(checklist_reasons)
+
+    approved = not reasons
+    return AutoApplyDecision(
+        auto_approved=approved,
+        reasons=reasons,
+        parameter_match=proof,
+        approval_basis="user_preset_automatic_applications"
+        if approved else "none",
+    )
+
+
+def build_audit_record(decision, job, settings, *, at=None) -> dict:
+    """Audit record for one auto-approval, with parameter proof.
+
+    Refuses to build one for a decision that did not approve: the
+    audit log must never show an approval that never happened.
+    """
+    if isinstance(decision, dict):
+        approved = decision.get("auto_approved") is True
+        proof = decision.get("parameter_match") or []
+        basis = decision.get("approval_basis")
+    else:
+        approved = decision.auto_approved
+        proof = decision.parameter_match
+        basis = decision.approval_basis
+    if not approved:
+        raise ValueError(
+            "no audit record for a refused automatic application")
+    if not proof or not all(p.get("passed") for p in proof):
+        raise ValueError(
+            "auto-approval audit needs parameter match proof with "
+            "every parameter passed")
+    preset = (settings if isinstance(settings, AutomaticApplications)
+              else AutomaticApplications.from_dict(settings))
+    job = dict(job or {})
+    return {
+        "type": "automatic_application_approved",
+        "job_id": job.get("id"),
+        "title": job.get("title") or job.get("role"),
+        "company": job.get("company"),
+        "approval_basis": basis or "user_preset_automatic_applications",
+        "decided_by": "user_preset",
+        "preset": preset.to_dict(),
+        "parameter_match": list(proof),
+        "at": at or datetime.now(timezone.utc).isoformat(),
+        "message": (
+            f"Auto-approved job {job.get('id')} "
+            f"({job.get('title') or job.get('role') or 'role'} at "
+            f"{job.get('company') or 'company'}) under the user's "
+            "automatic-applications preset. Parameter match proof "
+            "recorded."),
+    }

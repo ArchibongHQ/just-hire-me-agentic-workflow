@@ -27,7 +27,9 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
   (Ring 1 and Ring 2 only; manual browse and blacklisted roles are
   never bulk-approved).
 - **Pipeline**: awaiting tailoring, ready, checklist-blocked,
-  needs-your-hand, and applied counts. Packet cards show ATS score,
+  blocked, applied, and discarded (needs handoff) counts. Discarded
+  roles show their reason, sit out of every active count, and offer
+  no approve action. Packet cards show ATS score,
   the requirement-evidence map, the "Removed from master: nothing"
   diff proof, checklist results, and the salary pick with its source.
 - **Providers**: capability table with connect links and free
@@ -43,7 +45,9 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
 - **Tracker**: every role in one scrollable detailed table (connections, cover letter, resume variant/upload/form, salary range, status pill, latest word, contact, SHADE, priority, flag, plus fit, ring, ATS, eligibility, source, follow-up), editable human fields, CSV and JSON export with every column.
 - **Settings**: profile and master resume, keyword whitelist and
   blacklist, packet mode (approve each, or Auto after role approval),
-  hunt times and timezone, screening answer bank, and the salary
+  automatic applications (toggle OFF by default, confirm tick to
+  turn on, preset parameters editable), hunt times and timezone,
+  screening answer bank, and the salary
   benchmark table, with the market percentile benchmark card beside
   floor-target-stretch (own-corpus only on page render, so opening
   Settings spends no provider quota). The benchmark ships as an
@@ -57,8 +61,8 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
   memory; the cookie holds only a random session id.
 - If `JAW_USER_TOKEN` is not set, every change is refused: the same
   rule the MCP server applies to user-only tools. Automation that
-  reaches this UI without the token cannot approve anything, and
-  refusals are logged as events.
+  reaches this UI without the token cannot approve anything or turn
+  automatic applications on, and refusals are logged as events.
 
 ## Tests
 

@@ -18,6 +18,12 @@ Safety model, same as the MCP layer:
 - Approve All covers the auto-queue only (Ring 1 and Ring 2 roles
   awaiting approval, never blacklisted). Manual browse is never
   bulk-approved; each such role moves one at a time.
+- Automatic applications is a Settings toggle, OFF by default.
+  Only the unlocked user can turn it on, with a confirm tick, and
+  set its preset parameters. Nobody enables it for the user.
+- Needs-handoff roles are discarded, not parked: Pipeline shows
+  them in their own Discarded section with the reason, out of
+  every active count, and they offer no approve action.
 - The Providers page is read-only and spends nothing: capability
   probe, Top 10 strong fits and best paying tables from stored jobs,
   the corpus salary benchmark card, exec cards, and outreach drafts.
@@ -219,7 +225,7 @@ def stage(job):
     value = str(job.get("workflow_stage") or "")
     if value in ("awaiting_approval", "manual_browse", "approved",
                  "ready_to_submit", "submitting", "blocked", "failed",
-                 "skipped", "filtered", "applied"):
+                 "skipped", "filtered", "applied", "discarded"):
         return value
     status = str(job.get("status") or "pending")
     if status == "pending":
@@ -384,18 +390,20 @@ class App:
         for packet in packets:
             by_job.setdefault(packet["job_id"], []).append(packet)
         buckets = {"awaiting_tailoring": [], "ready": [],
-                   "checklist_blocked": [], "needs_handoff": [],
-                   "applied": []}
+                   "checklist_blocked": [], "blocked": [],
+                   "applied": [], "discarded": []}
         for job in jobs:
             st = stage(job)
             job_packets = by_job.get(job["id"], [])
             latest = job_packets[-1] if job_packets else None
             checklist = self.store.latest_checklist(latest["id"]) \
                 if latest else None
-            if st == "applied":
+            if st == "discarded" or job.get("status") == "discarded":
+                buckets["discarded"].append(job)
+            elif st == "applied":
                 buckets["applied"].append(job)
             elif st in ("blocked", "failed") or job.get("blocked_reason"):
-                buckets["needs_handoff"].append(job)
+                buckets["blocked"].append(job)
             elif checklist and not checklist["all_passed"]:
                 buckets["checklist_blocked"].append(job)
             elif st in ("ready_to_submit", "submitting") or latest:
@@ -404,11 +412,16 @@ class App:
                 buckets["awaiting_tailoring"].append(job)
         labels = {"awaiting_tailoring": "Awaiting tailoring",
                   "ready": "Ready", "checklist_blocked": "Checklist blocked",
-                  "needs_handoff": "Blocked", "applied": "Applied"}
+                  "blocked": "Blocked", "applied": "Applied",
+                  "discarded": "Discarded (needs handoff)"}
         counts = "".join(
             f'<div class="count"><b>{len(buckets[k])}</b>{labels[k]}</div>'
             for k in labels)
         body = [f"<h2>Pipeline</h2><div class=\"counts\">{counts}</div>",
+                '<p class="meta">Discarded needs-handoff roles are '
+                'out of every active queue and never counted in '
+                'sitting totals. Their records stay below with the '
+                'reason; they are never resubmitted.</p>',
                 self.throughput_card(buckets, packets)]
         for key, label in labels.items():
             if not buckets[key]:
@@ -450,7 +463,12 @@ class App:
 
     def pipeline_card(self, handler, job, packets):
         parts = [self.job_card(handler, job, actions=False)[:-6]]  # strip </div>
-        if job.get("blocked_reason"):
+        if job.get("status") == "discarded" or stage(job) == "discarded":
+            parts.append(
+                f'<div class="meta">Discarded, needs handoff: '
+                f'{esc(job.get("discard_reason") or job.get("blocked_reason"))}'
+                '</div>')
+        elif job.get("blocked_reason"):
             parts.append(f'<div class="meta">Blocked: '
                          f'{esc(job["blocked_reason"])}</div>')
         if job.get("confirmation_text"):
@@ -967,6 +985,25 @@ class App:
                     for f in ("floor", "target", "stretch"))
                 + "</tr>")
         mode = store.get_submit_mode()
+        preset = {}
+        getter = getattr(store, "get_automatic_applications", None)
+        if callable(getter):
+            preset = getter() or {}
+        else:
+            preset = store.get_setting("automatic_applications", {}) or {}
+        preset_on = preset.get("enabled") is True
+        ring_boxes = "".join(
+            f'<label><input type="checkbox" name="rings" value="{r}"'
+            f'{" checked" if r in (preset.get("rings") or ["ring1", "ring2"]) else ""}>'
+            f' {r}</label> '
+            for r in ("ring1", "ring2", "ring3", "unknown"))
+        elig_boxes = "".join(
+            f'<label><input type="checkbox" name="allowed_eligibility" '
+            f'value="{tag}"'
+            f'{" checked" if tag in (preset.get("allowed_eligibility") or []) else ""}>'
+            f' {esc(ELIGIBILITY_LABELS.get(tag, tag))}</label> '
+            for tag in ("home_country", "region", "worldwide",
+                        "relocation_sponsorship", "unclear"))
         body = f"""
 <h2>Settings</h2>
 <div class="card"><h3>Profile</h3>
@@ -1011,6 +1048,53 @@ Auto, packets approve themselves after I approve the role</option>
  placeholder="e.g. Africa/Lagos">
 <br><button>Save</button></form></div>
 
+<div class="card"><h3>Automatic applications</h3>
+<div class="meta">One toggle, OFF by default. Nobody enables it for
+you. When ON, roles that fit every preset parameter below are
+auto-tailored and applied without per-role approval, and every
+auto-approval is audit-logged with its parameter match proof.
+Caps, the 16-item checklist, LinkedIn hunt-only, no duplicates and
+the CAPTCHA stop still apply. A needs-handoff outcome discards the
+role with its reason. When OFF, you approve every role yourself,
+exactly as before. Currently: <b>{"ON" if preset_on else "OFF"}</b>.</div>
+<form method="post" action="/settings/automatic-applications">
+<input type="hidden" name="csrf" value="{csrf}">
+<label><input type="checkbox" name="enabled" value="1"
+{"checked" if preset_on else ""}> Automatic applications ON</label>
+<label><input type="checkbox" name="confirm_enable" value="1">
+I understand fitting roles will be applied without per-role
+approval (required to turn ON)</label>
+<label>Fit threshold (0 to 100)</label>
+<input name="fit_threshold" value="{esc(preset.get('fit_threshold', 80))}"
+ inputmode="decimal">
+<label>Rings allowed</label><div>{ring_boxes}</div>
+<label>Eligibility allowed</label><div>{elig_boxes}</div>
+<label><input type="checkbox" name="require_whitelist_match" value="1"
+{"checked" if preset.get('require_whitelist_match') else ""}>
+Require a whitelist match (keyword lists above; blacklist always
+blocks)</label>
+<label>Salary floor amount (blank means no floor)</label>
+<input name="salary_floor_amount"
+ value="{esc(preset.get('salary_floor_amount') or '')}" inputmode="decimal">
+<label>Salary floor currency</label>
+<input name="salary_floor_currency"
+ value="{esc(preset.get('salary_floor_currency') or '')}"
+ placeholder="e.g. USD">
+<label>Salary floor period</label>
+<input name="salary_floor_period"
+ value="{esc(preset.get('salary_floor_period') or '')}"
+ placeholder="month or year">
+<label>Allowed countries (comma separated, blank means any)</label>
+<input name="allowed_countries"
+ value="{esc(', '.join(preset.get('allowed_countries') or []))}">
+<label>Blocked countries (comma separated)</label>
+<input name="blocked_countries"
+ value="{esc(', '.join(preset.get('blocked_countries') or []))}">
+<label>Daily limit for automatic applications</label>
+<input name="daily_limit" value="{esc(preset.get('daily_limit', 20))}"
+ inputmode="numeric">
+<br><button>Save automatic applications</button></form></div>
+
 <div class="card"><h3>Screening answer bank</h3>
 <div class="meta">One answer per line, as: question topic = your true
 answer. Agents use these word for word and never guess a knockout
@@ -1041,6 +1125,10 @@ you would accept.</div>
 
     # -- actions ------------------------------------------------------
     def approve_job(self, job):
+        if job.get("status") == "discarded" or stage(job) == "discarded":
+            raise ValueError(
+                "Discarded needs-handoff roles never return to an "
+                "active queue and are never resubmitted.")
         if job.get("blacklist_match"):
             raise ValueError("Blacklisted roles never approve. Remove the "
                              "blacklist keyword first.")
@@ -1048,6 +1136,89 @@ you would accept.</div>
         self.store.update_job(job["id"], workflow_stage="approved")
         self.store.add_event("user_approved", f"User approved job "
                              f"{job['id']}.", job_id=job["id"])
+
+    def save_automatic_applications(self, form):
+        """User-only by the unlock gate in handle_post.
+
+        Turning ON needs the confirm tick as well as the toggle, so
+        a stray click never enables automatic applications.
+        """
+        import importlib.util
+        import types
+        root = Path(__file__).resolve().parent.parent
+        package = sys.modules.get("jaw_pipeline")
+        if package is None:
+            package = types.ModuleType("jaw_pipeline")
+            package.__path__ = [str(root / "pipeline")]
+            sys.modules["jaw_pipeline"] = package
+        if "jaw_pipeline.auto_apply" not in sys.modules:
+            spec = importlib.util.spec_from_file_location(
+                "jaw_pipeline.auto_apply",
+                root / "pipeline" / "auto_apply.py")
+            module = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = module
+            spec.loader.exec_module(module)
+        auto_apply = sys.modules["jaw_pipeline.auto_apply"]
+        enabled = form.get("enabled", [""])[0] == "1"
+        current = {}
+        getter = getattr(self.store, "get_automatic_applications", None)
+        if callable(getter):
+            current = getter() or {}
+        if enabled and current.get("enabled") is not True and \
+                form.get("confirm_enable", [""])[0] != "1":
+            raise ValueError(
+                "Tick the confirm box to turn automatic "
+                "applications ON. Nothing was changed.")
+        def number(name, cast=float):
+            raw = form.get(name, [""])[0].strip()
+            if not raw:
+                return None
+            try:
+                return cast(raw)
+            except ValueError:
+                raise ValueError(f"{name} must be a number.")
+        split = lambda name: [part.strip() for part in
+                              form.get(name, [""])[0].split(",")
+                              if part.strip()]
+        data = {
+            "enabled": enabled,
+            "fit_threshold": number("fit_threshold") or 80,
+            "rings": form.get("rings", []),
+            "allowed_eligibility": form.get("allowed_eligibility", []),
+            "require_whitelist_match":
+                form.get("require_whitelist_match", [""])[0] == "1",
+            "whitelist": current.get("whitelist") or [],
+            "blacklist": current.get("blacklist") or [],
+            "salary_floor_amount": number("salary_floor_amount"),
+            "salary_floor_currency":
+                form.get("salary_floor_currency", [""])[0].strip(),
+            "salary_floor_period":
+                form.get("salary_floor_period", [""])[0].strip(),
+            "allowed_countries": split("allowed_countries"),
+            "blocked_countries": split("blocked_countries"),
+            "daily_limit": number("daily_limit", int) or 20,
+            "enabled_at": current.get("enabled_at"),
+            "enabled_by": current.get("enabled_by"),
+        }
+        try:
+            preset = auto_apply.AutomaticApplications.from_dict(data)
+        except ValueError as exc:
+            raise ValueError(
+                f"Automatic applications settings refused: {exc}")
+        if preset.enabled and current.get("enabled") is not True:
+            preset = preset.turned_on()
+        if not preset.enabled:
+            preset = preset.turned_off()
+        stored = preset.to_dict()
+        self.store.set_setting("automatic_applications", stored)
+        self.store.add_event(
+            "automatic_applications_setting",
+            "automatic applications turned "
+            + ("ON by the user in Settings" if preset.enabled
+               else "OFF by the user in Settings"),
+            metadata={"automatic_applications": stored})
+        state = "ON" if preset.enabled else "OFF"
+        return f"/settings?ok=Automatic+applications+{state}."
 
     def handle_post(self, handler, path, form):
         """Return (redirect_path) after handling, or raise ValueError."""
@@ -1191,6 +1362,8 @@ you would accept.</div>
             self.store.set_setting("timezone",
                                    form.get("timezone", [""])[0])
             return "/settings?ok=Mode+and+hunt+times+saved."
+        if path == "/settings/automatic-applications":
+            return self.save_automatic_applications(form)
         if path == "/settings/answers":
             bank = {}
             for line in form.get("answer_bank", [""])[0].splitlines():

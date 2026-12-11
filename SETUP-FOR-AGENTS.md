@@ -27,7 +27,9 @@ RULEBOOK.md, the rulebook wins. Tell your user about the clash.
 4. **Never invent personal data.** Not a name, email, phone, salary floor,
    keyword list, timezone, or hunt time. If the user has not said it,
    you do not have it. Ask.
-5. **Approval stays with the user.** You never approve a role or a packet.
+5. **Approval stays with the user.** You never approve a role or a
+   packet, and you never turn automatic applications on for the
+   user. The toggle ships OFF; only the user switches it on.
    Not during setup, not to "test the flow", not ever. The conformance
    harness tests the refusal with fictional data. That is the only test.
 6. **Reduced function is stated, never hidden.** If your platform lacks
@@ -284,9 +286,12 @@ Ask exactly:
 
 > "Two approval modes. Packet-review: you approve every role, then
 > approve each tailored packet before it sends. Auto: you approve every
-> role, and packets then send without a second approval. Role approval
-> is always yours in both modes; automation never approves a role.
-> Which mode do you want? Packet-review is the safe start."
+> role, and packets then send without a second approval. Separately,
+> automatic applications is a Settings toggle that ships OFF: if you
+> turn it on yourself and set preset parameters, fitting roles are
+> auto-tailored and applied with an audit record for each. I will
+> never turn it on for you. Which packet mode do you want?
+> Packet-review is the safe start, with automatic applications OFF."
 
 Save the choice. Never switch it yourself, later or ever.
 

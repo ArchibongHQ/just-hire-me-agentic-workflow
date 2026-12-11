@@ -11,9 +11,12 @@ This module is the single counting rule both surfaces share:
 
 - Every ready packet lands in exactly one bucket, so the buckets sum
   to the ready total. Only ``submittable_now`` headlines as ready.
-- Checklist-blocked packets split by stage (ready vs needs-handoff),
-  and the heal queue covers both stages. A count must never name a
-  queue the healer does not actually visit.
+- Needs-handoff roles are discarded, not parked (addendum): they
+  leave every active queue, the heal queue no longer visits them,
+  and sitting totals never count them. A role still sitting at the
+  needs-handoff stage is counted once as a handoff-discard
+  candidate, so the board can discard it with its reason. A count
+  must never name a queue the healer does not actually visit.
 - Caps-deferred ETA uses the real cap, 5 starts per hour per site,
   never the pass batch capacity (15 per 10 minutes reads as 90/h and
   was the old, wrong ETA basis). ``cap_frees_at`` is when the oldest
@@ -35,10 +38,12 @@ import math
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
+from .handoff_discard import is_discarded, sitting_totals
+
 HOST_CAP_PER_HOUR = 5
 
 READY_STAGES = ("packet_approved", "packet_ready")
-HEAL_STAGES = READY_STAGES + ("needs_handoff",)
+HEAL_STAGES = READY_STAGES  # handoff discards; never healed
 
 # Failed checklist keys that mean "waits on the user", not the healer.
 KNOCKOUT_KEYS = ("knockout", "screening", "knockout_preflight")
@@ -109,11 +114,12 @@ def _bucket(items, now, why):
 
 
 def heal_candidates(jobs, packets):
-    """Blocked, unsent packets the healer must visit, both stages.
+    """Blocked, unsent packets the healer must visit, ready stage.
 
     A packet counts when its checklist failed and its job is at a
-    ready stage or needs-handoff. Submitted and applied work is
-    history and is never rewritten.
+    ready stage. Needs-handoff work is discarded, not healed.
+    Submitted, applied and discarded work is history and is never
+    rewritten.
     """
     job_by_id = {j.get("id"): j for j in jobs or []}
     out = []
@@ -128,7 +134,8 @@ def heal_candidates(jobs, packets):
             continue
         if job.get("workflowStage") not in HEAL_STAGES:
             continue
-        if job.get("status") == "applied":
+        if job.get("status") in ("applied", "discarded") \
+                or is_discarded(job):
             continue
         out.append({"job": job, "packet": packet,
                     "stage": job.get("workflowStage")})
@@ -173,7 +180,8 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
 
     ready = [j for j in jobs
              if j.get("workflowStage") == "packet_approved"
-             and j.get("status") == "approved"]
+             and j.get("status") == "approved"
+             and not is_discarded(j)]
     buckets = {name: [] for name in (
         "submittable_now", "caps_deferred", "knockout_awaiting_review",
         "writing_or_eligibility", "duplicate_blocked",
@@ -220,12 +228,17 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
 
     blocked = heal_candidates(jobs, packets)
     blocked_ready = [b for b in blocked if b["stage"] in READY_STAGES]
-    blocked_handoff = [b for b in blocked
-                       if b["stage"] == "needs_handoff"]
+    # Still parked at needs-handoff: discard candidates, counted
+    # once here and nowhere in the active queues.
+    handoff_candidates = [
+        j for j in jobs
+        if j.get("workflowStage") == "needs_handoff"
+        and not is_discarded(j)]
+    discarded_jobs = [j for j in jobs if is_discarded(j)]
 
     applied_today = 0
     for job in jobs:
-        if job.get("status") != "applied":
+        if job.get("status") != "applied" or is_discarded(job):
             continue
         applied_at = _parse_dt(job.get("appliedAt")
                                 or job.get("applied_at")
@@ -235,8 +248,11 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
             applied_today += 1
 
     submitting = [j for j in jobs
-                  if j.get("workflowStage") == "submitting"]
-    claimed = [j for j in jobs if j.get("claimedNow") or j.get("claimed")]
+                  if j.get("workflowStage") == "submitting"
+                  and not is_discarded(j)]
+    claimed = [j for j in jobs
+               if (j.get("claimedNow") or j.get("claimed"))
+               and not is_discarded(j)]
     in_flight_ids = {j.get("id") for j in submitting + claimed}
 
     why = {
@@ -270,24 +286,44 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
         "checklist_blocked": {
             "total": len(blocked),
             "ready_stage": len(blocked_ready),
-            "needs_handoff_stage": len(blocked_handoff),
-            "why": "Split by stage so the total never double counts "
-                   "against the ready queue.",
+            "needs_handoff_stage": len(handoff_candidates),
+            "why": "Ready-stage blocked packets heal. Needs-handoff "
+                   "roles discard with their reason; they are not "
+                   "checklist-blocked work waiting on anyone.",
         },
         "heal_queue": {
             "total": len(blocked),
             "ready_stage": len(blocked_ready),
-            "needs_handoff_stage": len(blocked_handoff),
-            "covers": "ready and needs-handoff stages",
-            "why": "Heal visits every blocked unsent packet, "
-                   "including needs-handoff. The count names only "
-                   "what the healer actually checks.",
+            "needs_handoff_stage": 0,
+            "covers": "ready stage only; needs-handoff discards",
+            "why": "Heal visits blocked unsent packets at the ready "
+                   "stage. Needs-handoff roles are discarded, not "
+                   "healed or parked.",
         },
+        "handoff_discard": {
+            "total": len(handoff_candidates),
+            "job_ids": [j.get("id") for j in handoff_candidates],
+            "why": "Roles still at needs-handoff. Discard each with "
+                   "its reason; out of every active queue, never "
+                   "resubmitted, named in the digest.",
+        },
+        "discarded": {
+            "total": len(discarded_jobs),
+            "job_ids": [j.get("id") for j in discarded_jobs],
+            "why": "Discarded needs-handoff records, kept with "
+                   "their reasons. Never counted in sitting totals.",
+        },
+        "sitting_totals": sitting_totals([
+            {**j, "workflow_stage": j.get("workflowStage")
+             or j.get("workflow_stage")} for j in jobs]),
         "movement": {
             "applied_today": applied_today,
             "attempts_started_today": attempts_started_today,
-            "applied_total": sum(1 for j in jobs
-                                 if j.get("status") == "applied"),
+            "applied_total": sum(
+                1 for j in jobs
+                if j.get("status") == "applied"
+                and not is_discarded(j)),
+            "discarded_total": len(discarded_jobs),
             "in_flight": len(in_flight_ids),
             "submitting": len(submitting),
             "claimed_now": len(claimed),

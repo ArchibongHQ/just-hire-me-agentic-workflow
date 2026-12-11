@@ -1,7 +1,7 @@
 """Test stub for the sibling jaw_state package.
 
 Mirrors the real interface and vocabulary (job statuses
-pending/approved/skipped/filtered/applied, rings ring1/ring2/ring3/
+pending/approved/skipped/filtered/applied/discarded, rings ring1/ring2/ring3/
 unknown/stale, packet statuses ready/approved/submitted/rejected) so
 server tests can run before ../state/ exists, or with
 JAW_TEST_USE_STUB=1. In-memory only; the path argument is accepted and
@@ -10,8 +10,10 @@ ignored. The real store is preferred whenever it is present.
 import copy
 import itertools
 import json
+from datetime import datetime, timezone
 
-JOB_STATUSES = ("pending", "approved", "skipped", "filtered", "applied")
+JOB_STATUSES = ("pending", "approved", "skipped", "filtered", "applied",
+                "discarded")
 PACKET_STATUSES = ("ready", "approved", "submitted", "rejected")
 
 
@@ -38,6 +40,8 @@ class Store:
                                  ["Associate Product Manager"])
         self.settings.setdefault("keyword_blacklist", [])
         self.settings.setdefault("submit_mode", "packet_review")
+        self.settings.setdefault("automatic_applications",
+                                 {"enabled": False})
 
     def get_setting(self, key, default=None):
         return copy.deepcopy(self.settings.get(key, default))
@@ -85,8 +89,9 @@ class Store:
         for key, value in data.items():
             if value in (None, "") or key == "id":
                 continue
-            if key in ("status", "decided_by") and existing["status"] in (
-                    "approved", "skipped", "applied"):
+            if key in ("status", "decided_by", "workflow_stage") \
+                    and existing["status"] in (
+                        "approved", "skipped", "applied", "discarded"):
                 continue
             existing[key] = value
         return existing["id"]
@@ -118,6 +123,10 @@ class Store:
         if fields.get("status") is not None \
                 and fields["status"] not in JOB_STATUSES:
             raise ValueError(f"unknown job status: {fields['status']!r}")
+        if row.get("status") == "discarded" and (
+                fields.get("status") not in (None, "discarded")
+                or fields.get("workflow_stage") not in (None, "discarded")):
+            raise PermissionError("discarded roles never return")
         row.update({k: v for k, v in fields.items() if k != "id"})
         return copy.deepcopy(row)
 
@@ -127,6 +136,8 @@ class Store:
         row = self.jobs.get(job_id) or self.jobs.get(int(job_id))
         if row is None:
             raise KeyError(f"no job with id {job_id}")
+        if row.get("status") == "discarded" and status != "discarded":
+            raise PermissionError("discarded roles never return")
         if status == "approved" and decided_by != "user":
             self.add_event("approval_refused",
                            "Automation approval refused.", job_id=job_id)
@@ -135,6 +146,53 @@ class Store:
         row["decided_by"] = decided_by
         self.add_event("job_status", f"Job {job_id} set to {status}.",
                        job_id=job_id)
+        return copy.deepcopy(row)
+
+    def get_automatic_applications(self):
+        stored = self.get_setting("automatic_applications", {}) or {}
+        return {"enabled": stored.get("enabled") is True, **stored}
+
+    def set_automatic_applications(self, settings):
+        self.set_setting("automatic_applications", dict(settings))
+        return dict(settings)
+
+    def discard_job(self, job_id, reason="", source="handoff"):
+        row = self.jobs.get(job_id) or self.jobs.get(int(job_id))
+        if row is None:
+            raise KeyError(f"no job with id {job_id}")
+        if row.get("status") == "discarded":
+            return copy.deepcopy(row)
+        reason = str(reason or "needs handoff")
+        row.update(status="discarded", workflow_stage="discarded",
+                   discard_reason=reason, discard_source=source,
+                   discarded_at=datetime.now(timezone.utc).isoformat(),
+                   submission_outcome="discarded_handoff",
+                   blocked_reason=reason,
+                   latest_word=f"Discarded, needs handoff: {reason}")
+        self.add_event(
+            "handoff_discarded",
+            f"Discarded (needs handoff): {row.get('title')} at "
+            f"{row.get('company')}. Reason: {reason}",
+            job_id=job_id, metadata={"reason": reason})
+        return copy.deepcopy(row)
+
+    def approve_job_automatic(self, job_id, audit):
+        row = self.jobs.get(job_id) or self.jobs.get(int(job_id))
+        if row is None:
+            raise KeyError(f"no job with id {job_id}")
+        if row.get("status") == "discarded":
+            raise PermissionError("discarded roles never approve")
+        if not self.get_automatic_applications().get("enabled"):
+            raise PermissionError("automatic applications are OFF")
+        proof = (audit or {}).get("parameter_match") or []
+        if not proof or not all(p.get("passed") is True for p in proof):
+            raise PermissionError("parameter-match proof required")
+        row.update(status="approved", workflow_stage="approved",
+                   decided_by="automation")
+        self.add_event("automatic_application_approved",
+                       (audit or {}).get("message", "auto-approved"),
+                       job_id=job_id,
+                       metadata={"parameter_match": proof})
         return copy.deepcopy(row)
 
     # packets --------------------------------------------------------------
@@ -150,7 +208,8 @@ class Store:
             raise ValueError(f"unknown packet status: {data['status']!r}")
         if data.get("status") == "approved" \
                 and data.get("decided_by") == "automation" \
-                and self.get_setting("submit_mode") != "auto":
+                and self.get_setting("submit_mode") != "auto" \
+                and not self.get_automatic_applications().get("enabled"):
             raise PermissionError(
                 "automation cannot approve a packet outside Auto mode")
         if data.get("id") is not None:
@@ -214,8 +273,10 @@ class Store:
         return copy.deepcopy(self.checklists.get(packet_id))
 
     def add_event(self, type, message, job_id=None, metadata=None):
-        self.events.append({"type": type, "message": message,
-                            "job_id": job_id})
+        self.events.append({
+            "type": type, "message": message, "job_id": job_id,
+            "metadata": metadata or {},
+            "created_at": datetime.now(timezone.utc).isoformat()})
         return len(self.events)
 
     def list_events(self, limit=50, job_id=None):

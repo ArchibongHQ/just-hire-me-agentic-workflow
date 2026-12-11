@@ -240,6 +240,17 @@ class TestDigestDashboard(unittest.TestCase):
                 template="Pending: $pending_roles ($unknown stays)"))
         self.assertIn("Pending: 1", custom["text"])
 
+    def test_digest_names_discarded_handoff_roles(self):
+        gone = dict(JOB, id=9, status="discarded",
+                    workflow_stage="discarded",
+                    discard_reason="CAPTCHA stop")
+        out = digest.build_digest([JOB, gone], [],
+                                  digest.DigestConfig(per_day=1))
+        self.assertIn("Discarded (needs handoff)", out["text"])
+        self.assertIn("CAPTCHA stop", out["text"])
+        self.assertEqual(out["values"]["discarded_count"], 1)
+        self.assertEqual(out["values"]["pending_roles"], 1)
+
     def test_dashboard_journal_sources_panel(self):
         jobs = [JOB, dict(JOB, id=2, status="applied", fit_score=45,
                           applied_at="2026-01-14T10:00:00+00:00")]

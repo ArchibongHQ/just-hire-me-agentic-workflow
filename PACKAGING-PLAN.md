@@ -99,8 +99,8 @@ live account; the honest gaps are named per item.
     zero); and the pivot rule, spend never stalls the hunt, a
     paid/quota-exhausted/unconnected tier pivots to the next
     free/default adapter and the result names what served and what
-    was skipped. Seven read-only MCP provider tools (42 tools
-    total) and the UI Providers tab wire it to the board. Honest
+    was skipped. Seven read-only MCP provider tools (46 tools
+    total at v0.4.6) and the UI Providers tab wire it to the board. Honest
     limits: vendor headline counts are labelled vendor claims;
     Alexandria catalogue search is free but provider calls bill
     credits (Hirebase jobs 2/job, benchmark 168/report via
@@ -181,19 +181,39 @@ profile, lists, benchmark, hunt times, and approval mode.
 
 - Workable is a clean ATS tier, like Greenhouse, Lever and Ashby. It
   was parked as manual handoff; that was wrong. Caps, CAPTCHA and
-  account walls still stop the run and hand off honestly.
+  account walls still stop the run.
 - Queue counts never double count: only submittable-now headlines as
   ready; caps-deferred carries a 5-per-hour-per-site ETA and the time
   the cap frees, never batch-capacity maths; knockout, writing,
-  eligibility and duplicate buckets are named; checklist-blocked
-  splits ready stage vs needs-handoff stage; the heal queue covers
-  both stages, so no counted packet is never healed.
+  eligibility and duplicate buckets are named; the heal queue covers
+  the ready stage.
 - Applied today (confirmed) and attempts started today are separate
   labelled numbers. In flight is submitting plus claimed.
 - Placeholder employer names ("partner company") no longer trip the
   other-company writing check against their own aggregator name.
-- Checklist stays at 16 hard items, approval stays with the user,
-  LinkedIn stays hunt-only, caps stay 5 per hour per site.
+- Checklist stays at 16 hard items, LinkedIn stays hunt-only, caps
+  stay 5 per hour per site.
+
+## Handoff discard and automatic applications (v0.4.6 addendum)
+
+- Needs-handoff roles are discarded, not parked: out of every
+  active queue, reason in the tracker and history, never
+  resubmitted, never counted in sitting totals, named in the
+  digest. A future handoff outcome auto-discards the same way.
+  Classifying roles already at needs-handoff on a live board is
+  board-side; the package ships the mechanism and its tests.
+- Automatic applications: one Settings toggle, DEFAULT OFF, never
+  enabled for the user. ON, roles fitting the preset parameters
+  (fit threshold, rings, eligibility, whitelist/blacklist, salary
+  floor, country rules; editable) auto-tailor and apply without
+  per-role approval. Caps, the 16-item checklist, LinkedIn
+  hunt-only, no duplicates and the CAPTCHA stop still apply.
+  Every auto-approval is audit-logged with parameter match proof.
+  OFF, the manual approval guard is unchanged.
+- 46 MCP tools (33 workflow, 6 extra read, 7 provider read), 8 of
+  them user-only. State schema v4 adds the discarded status and
+  discard columns; an import carries the preset, never the ON
+  state.
 
 ## GitHub release steps
 

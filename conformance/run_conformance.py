@@ -469,7 +469,7 @@ def main():
         else:
             report("FAIL", "state counts", "getworkflowstate missing")
 
-        # 10b. extra read tools (42-tool server): listed, callable,
+        # 10b. extra read tools (46-tool server): listed, callable,
         # read-only. A stub without them reports SKIP, not PASS.
         extras = ("scorejobfit", "evaluateleadquality",
                   "extractleadintel", "getpendingapprovals",

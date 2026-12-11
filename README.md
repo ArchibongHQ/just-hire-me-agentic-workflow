@@ -8,7 +8,10 @@ Run your job hunt from any harness with Just Hire Me agentic workflow.
 
 Just Hire Me is an agentic workflow for job hunting. Your agent finds
 fresh jobs, checks fit, and tailors your resume and cover letter.
-Nothing is sent until you approve it.
+Nothing is sent until you approve it, unless you turn on automatic
+applications in Settings. That toggle ships OFF, nobody enables it
+for you, and it only ever applies to roles that fit the preset
+parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
 [![Status: v0.4.6](https://img.shields.io/badge/status-v0.4.6-blue.svg)](PACKAGING-PLAN.md)
@@ -129,13 +132,23 @@ the first hunt until you confirm.
   health logging, and a per-source scheduler. Hunt-only sources stay
   hunt-only.
 - **Guards the send and follows up** (`pipeline/`): form preflight
-  blocks, attempt audit trail, tiered submission with handoff
-  packets, email applications only with your approval, follow-up
-  drafts on day 7 and 14 (close day 21), funnel metrics with a
-  weekly review, interview packs, and a fuller tracker. Guarded
-  auto-apply exists only as your explicit opt-in with a consent
-  timestamp, minimum fit, and daily limit; approve-each is the
-  default and automation never approves silently.
+  blocks, attempt audit trail, tiered submission, email
+  applications only with your approval, follow-up drafts on day 7
+  and 14 (close day 21), funnel metrics with a weekly review,
+  interview packs, and a fuller tracker. A needs-handoff outcome
+  (CAPTCHA, login wall, human verification) discards the role, not
+  parks it: out of every active queue, reason kept in the tracker
+  and named in the digest, never resubmitted, never counted in
+  sitting totals.
+- **Automatic applications, only if you switch them on.** One
+  Settings toggle, DEFAULT OFF. ON, roles that fit your preset
+  parameters (fit threshold, rings, eligibility, whitelist and
+  blacklist, salary floor, country rules; all editable) are
+  auto-tailored and applied without per-role approval, and every
+  auto-approval is audit-logged with its parameter match proof.
+  Caps, the 16-item checklist, LinkedIn hunt-only, no duplicates
+  and the CAPTCHA stop still apply. OFF, you approve every role
+  yourself, exactly as before. Nobody enables it for you.
 - **Matches your resume against aggregator lanes** (`providers/`):
   one interface per capability (jobs, salary, people, posts), many
   interchangeable adapters, never locked to one vendor. Stored jobs
@@ -319,8 +332,10 @@ figure is labelled as benchmark, never dressed up as the posting),
 and the latest word from response tracking. Anything not known reads
 "unknown", never a guess. A contact email shows only when it is
 verified or you entered it yourself. Every human field is editable on
-the board and through `updatetrackerrow`. Approval stays yours alone,
-and LinkedIn stays hunt-only.
+the board and through `updatetrackerrow`. Discarded needs-handoff
+roles keep their row, with the discard reason as the latest word.
+Approval stays yours, or your automatic-applications preset when
+you have switched it on. LinkedIn stays hunt-only.
 
 ---
 
@@ -351,15 +366,20 @@ Read this before you start. No part of it is optional fine print.
   export/import, plus the spec and manuals. A Muse Space itself does
   not move between users; it is recreated from SETUP-MUSE.md and
   filled from an exported bundle. See export/README.md.
-- **You approve every role. Automation never approves.** There is no
-  setting that changes this. The guard is enforced in the state store,
-  the MCP server, and the UI, and refusals are logged.
+- **You approve every role, unless you switch automatic
+  applications on.** The toggle ships OFF and nobody enables it for
+  you. OFF, automation never approves; the guard is enforced in the
+  state store, the MCP server, and the UI, and refusals are logged.
+  ON, only roles fitting your preset parameters auto-approve, each
+  with parameter match proof in the audit log.
 - **LinkedIn is hunt-only.** The workflow finds jobs there. It never
   applies there. The browser runner refuses LinkedIn URLs before the
   page even loads.
 - **No CAPTCHA is ever solved or bypassed. No portal account is ever
-  created for you.** If a site blocks the agent, you get the exact
-  block and the next step.
+  created for you.** A CAPTCHA, login wall or human-verification
+  stop is a needs-handoff outcome: the role is discarded with its
+  exact reason, named in the digest, and never resubmitted. It is
+  not parked in a queue waiting on you.
 - **Salary answers come from a benchmark table you approve and can
   edit.** The shipped table is an example template. Check every floor:
   an employer may treat the low end as the number you would accept.
@@ -387,12 +407,12 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 42 MCP tools (stdio + Streamable HTTP), 29 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 46 MCP tools (stdio + Streamable HTTP), 33 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
 | `discovery/` | ATS/feed/community/alert adapters, source registry, health, scheduler. | Your agent |
-| `pipeline/` | Consent model, preflight, audit, follow-up drafts, funnel metrics, tracker. | Your agent |
+| `pipeline/` | Consent model, automatic-applications preset, handoff discard, queue triage, preflight, audit, follow-up drafts, funnel metrics, tracker. | Your agent |
 | `jaw_platform/` | Extra MCP tools, LLM adapters, cost cap, digest, dashboard data, evals, launcher. | Your agent |
 | `docs/playbooks/` | LinkedIn profile rebuild and credential/visa evidence playbooks. You do the profile actions. | You |
 | `state/` | Portable state store: jobs, packets, profile, referrals, events, cursors, benchmark. One SQLite file. | Everything |
@@ -621,15 +641,18 @@ Not advice. Checks:
 
 These do not bend per agent. Full text in RULEBOOK.md.
 
-1. **Approval is the user's job only.** Automation approval is refused
-   and logged at the store, MCP, and UI layers.
+1. **Approval is the user's job, or the user's preset.** Automation
+   approval is refused and logged at the store, MCP, and UI layers.
+   The automatic-applications toggle ships OFF; only the user turns
+   it on, and every auto-approval carries parameter match proof.
 2. **LinkedIn is hunt-only.** No application is ever submitted inside
    LinkedIn. External apply pages only.
 3. **Resume tailoring is add-only.** Nothing is removed from the
    master resume. Every packet proves it.
 4. **The 16-item checklist gates every send.** Hard fail, no send.
-5. **No CAPTCHA bypass. No portal accounts created.** Blocks are
-   reported with the exact wording and the next step.
+5. **No CAPTCHA bypass. No portal accounts created.** A handoff
+   outcome discards the role with its exact reason, named in the
+   digest, out of every active queue, never resubmitted.
 6. **No duplicate applications.** Dedupe by canonical URL and by
    company plus title; applied roles never list as new.
 7. **Rate caps hold.** At most 5 applications per hour per site.
@@ -672,9 +695,9 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.6 (571 unit tests): writing gate 6, state 29,
-MCP server 37, UI 11, email 23, runner 15, scoring 62, writing 65,
-discovery 60, pipeline 84, jaw_platform 20, providers 159, plus the export
+Test counts at v0.4.6 (600 unit tests): writing gate 6, state 36,
+MCP server 41, UI 13, email 23, runner 15, scoring 62, writing 65,
+discovery 60, pipeline 99, jaw_platform 21, providers 159, plus the export
 round-trip checks and the conformance harness. Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
@@ -684,9 +707,19 @@ use fixture transports only, no live network, no keys, no spend.
 ## FAQ
 
 **Does it apply for me while I sleep?**
-It hunts, scores, and prepares while you sleep. It sends only roles
-you approved. In Auto packet mode, packets for approved roles send
-without a second approval. Role approval itself is never automated.
+It hunts, scores, and prepares while you sleep. By default it sends
+only roles you approved; in Auto packet mode, packets for approved
+roles send without a second approval. If you turn automatic
+applications ON in Settings, roles fitting your preset parameters
+are also auto-tailored and applied while you sleep, each one
+audit-logged with its parameter match proof. The toggle ships OFF
+and nobody enables it for you.
+
+**What happens when a site needs a human?**
+The role is discarded, not parked. A CAPTCHA, login wall or
+human-verification stop takes it out of every active queue, keeps
+its record with the reason in the tracker, names it in the digest,
+and never resubmits it. Your sitting totals never count it.
 
 **Which roles and places does it support?**
 Any role, any location. Fit scoring, keyword lists, eligibility,

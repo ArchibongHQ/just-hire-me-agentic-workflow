@@ -67,18 +67,40 @@ class ReadyBucketsTest(unittest.TestCase):
 
 
 class HealScopeTest(unittest.TestCase):
-    def test_heal_covers_needs_handoff_stage(self):
+    def test_needs_handoff_discards_not_heals(self):
+        # Addendum: needs-handoff roles are discarded, not parked.
+        # Heal covers the ready stage only; the handoff role counts
+        # once as a discard candidate, in no active queue.
         jobs = [job(1), job(2, stage="needs_handoff"),
                 job(3, stage="submitted", status="applied")]
         packets = [packet(1), packet(2), packet(3)]
         found = heal_candidates(jobs, packets)
-        self.assertEqual([f["job"]["id"] for f in found], [1, 2])
+        self.assertEqual([f["job"]["id"] for f in found], [1])
         out = triage_queues(jobs, packets, now=NOW)
-        self.assertEqual(out["checklist_blocked"]["total"], 2)
+        self.assertEqual(out["checklist_blocked"]["total"], 1)
         self.assertEqual(out["checklist_blocked"]["ready_stage"], 1)
         self.assertEqual(
             out["checklist_blocked"]["needs_handoff_stage"], 1)
-        self.assertEqual(out["heal_queue"]["total"], 2)
+        self.assertEqual(out["heal_queue"]["total"], 1)
+        self.assertEqual(out["handoff_discard"]["job_ids"], [2])
+        self.assertEqual(out["ready_total"], 1)
+
+    def test_discarded_excluded_from_every_total(self):
+        jobs = [job(1),
+                job(2, stage="discarded", status="discarded",
+                    discarded_at=NOW.isoformat(),
+                    discard_reason="captcha"),
+                job(3, stage="submitting", claimedNow=True,
+                    status="discarded")]
+        out = triage_queues(jobs, [packet(1), packet(2)], now=NOW,
+                            today="2026-12-11")
+        self.assertEqual(out["ready_total"], 1)
+        self.assertEqual(out["discarded"]["total"], 2)
+        self.assertEqual(out["movement"]["in_flight"], 0)
+        self.assertEqual(out["movement"]["discarded_total"], 2)
+        self.assertNotIn(2, out["sitting_totals"]["by_stage"].values())
+        self.assertEqual(
+            out["sitting_totals"]["discarded_total"], 2)
 
 
 class MovementTest(unittest.TestCase):

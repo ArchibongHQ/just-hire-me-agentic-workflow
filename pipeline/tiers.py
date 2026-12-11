@@ -5,14 +5,18 @@
   approved packet after preflight passes. Workable was parked as a
   manual handoff tier until v0.4.6; that was wrong, it routes like
   the other clean ATSs, with caps, CAPTCHA and account walls still
-  stopping the run and handing off honestly.
+  stopping the run; that handoff outcome discards the role.
 - conditional: known but fiddly (multi-step, account walls, custom
   widgets). Automation may try only with the user watching, and any
   preflight blocker upgrades it to handoff.
-- handoff: the user submits by hand with a prepared packet. LinkedIn,
-  unknown sites, CAPTCHA/auth/vision-only pages, and anything with a
-  preflight blocker land here. Handoff is a normal outcome, not a
-  failure.
+- handoff: a human would have to submit by hand. Unknown sites,
+  CAPTCHA/auth/vision-only pages, and anything with a preflight
+  blocker land here. A handoff submission outcome discards the role
+  (see handoff_discard): out of every active queue, reason kept in
+  the tracker and digest, never resubmitted, never parked. The
+  handoff packet below is the kept record, not a manual queue.
+  LinkedIn stays hunt-only: the hunt looks for the external apply
+  page; nothing is ever submitted inside LinkedIn.
 """
 
 from __future__ import annotations
@@ -89,7 +93,7 @@ def classify_submission(apply_url, *, ats_name=None,
 def build_handoff_packet(job: dict, *, packet_files=None, answers=None,
                          unknown_questions=None, checklist=None,
                          blockers=None, tier_decision=None) -> dict:
-    """Everything the user needs to submit by hand, in one packet.
+    """The kept record for a discarded needs-handoff role.
 
     Known answers are listed verbatim; unknown questions are named as
     unknown. Secrets are stripped. Returns {"packet": dict,
@@ -113,7 +117,8 @@ def build_handoff_packet(job: dict, *, packet_files=None, answers=None,
         f"{packet['company'] or 'company'}",
         "",
         f"- Apply page: {packet['apply_url'] or 'not recorded'}",
-        f"- Tier: {packet['tier']} (you submit this one by hand)",
+        f"- Tier: {packet['tier']} (needs handoff; role discarded, "
+        "record kept, never resubmitted)",
         "",
         "## Files to upload",
     ]

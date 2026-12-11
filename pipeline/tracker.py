@@ -127,14 +127,15 @@ STATUS_VOCABULARY = (
     "blocked_needs_user", "applied", "awaiting_response", "responded",
     "screening", "interview", "take_home", "final_interview", "offer",
     "accepted", "rejected", "withdrawn", "ghosted_presumed_closed",
-    "skipped",
+    "skipped", "discarded",
 )
 TERMINAL_STATUSES = {"accepted", "rejected", "withdrawn", "skipped",
-                     "filtered"}
+                     "filtered", "discarded"}
 # Legacy state-store statuses mapped onto the vocabulary.
 LEGACY_STATUS_MAP = {"pending": "pending_review", "approved": "approved",
                      "skipped": "skipped", "filtered": "filtered",
-                     "applied": "applied"}
+                     "applied": "applied", "discarded": "discarded",
+                     "needs_handoff": "discarded"}
 
 
 # Select values for the human-detail columns. Stored values are these
@@ -163,6 +164,8 @@ DISPLAY_STATUS = {
     "queued": "pending",
     "submitting": "pending",
     "blocked": "pending",
+    "discarded": "discarded",
+    "needs_handoff": "discarded",
     "blocked_needs_user": "pending",
     "failed": "pending",
     "applied": "sent",
@@ -188,7 +191,7 @@ DISPLAY_STATUS = {
 }
 DISPLAY_STATUS_VALUES = ("rejection", "sent", "phone call", "pending",
                          "interview", "offer", "withdrawn", "skipped",
-                         "filtered", "presumed closed")
+                         "filtered", "presumed closed", "discarded")
 
 
 def display_status_for(status, workflow_stage=None) -> str:
@@ -486,9 +489,12 @@ _TRANSITIONS = {
     "tailoring": {"packet_ready", "blocked_needs_user", "withdrawn"},
     "packet_ready": {"awaiting_approval", "queued", "withdrawn"},
     "awaiting_approval": {"queued", "packet_ready", "withdrawn"},
-    "queued": {"submitting", "blocked_needs_user", "withdrawn"},
-    "submitting": {"applied", "blocked_needs_user", "queued"},
-    "blocked_needs_user": {"queued", "applied", "withdrawn", "skipped"},
+    "queued": {"submitting", "blocked_needs_user", "withdrawn",
+               "discarded"},
+    "submitting": {"applied", "blocked_needs_user", "queued",
+                   "discarded"},
+    "blocked_needs_user": {"queued", "applied", "withdrawn", "skipped",
+                           "discarded"},
     "applied": {"awaiting_response", "responded", "screening",
                 "interview", "rejected", "ghosted_presumed_closed",
                 "withdrawn"},
