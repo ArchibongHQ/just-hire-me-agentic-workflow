@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Example Careers Feed</title>
+  <entry>
+    <id>urn:job:1</id>
+    <title>Example Labs: Platform Engineer</title>
+    <link rel="alternate" href="https://examplelabs.example.invalid/jobs/1"/>
+    <published>2026-12-02T09:00:00Z</published>
+    <updated>2026-12-11T09:00:00Z</updated>
+    <summary>Build the platform.</summary>
+    <author><name>Example Labs</name></author>
+  </entry>
+</feed>

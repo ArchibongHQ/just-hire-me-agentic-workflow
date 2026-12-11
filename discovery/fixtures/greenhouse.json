@@ -1,0 +1,40 @@
+{
+  "jobs": [
+    {
+      "id": 101,
+      "title": "Associate Product Manager",
+      "location": {
+        "name": "Remote - EMEA"
+      },
+      "absolute_url": "https://boards.greenhouse.io/examplefintech/jobs/101?gh_src=abc",
+      "first_published": "2026-12-08T09:00:00-05:00",
+      "updated_at": "2026-12-11T09:00:00-05:00",
+      "departments": [
+        {
+          "name": "Product"
+        }
+      ],
+      "requisition_id": "REQ-1",
+      "content": "&lt;p&gt;Build &lt;b&gt;payments&lt;/b&gt; products.&lt;/p&gt;"
+    },
+    {
+      "id": 102,
+      "title": "Backend Engineer",
+      "location": {
+        "name": "Lagos, Nigeria"
+      },
+      "absolute_url": "https://boards.greenhouse.io/examplefintech/jobs/102",
+      "first_published": "2026-12-10T12:00:00Z",
+      "updated_at": "2026-12-10T12:00:00Z",
+      "departments": [
+        {
+          "name": "Engineering"
+        }
+      ],
+      "content": "<p>APIs.</p>"
+    }
+  ],
+  "meta": {
+    "total": 2
+  }
+}

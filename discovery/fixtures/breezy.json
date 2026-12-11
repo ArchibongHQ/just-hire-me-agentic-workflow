@@ -1,0 +1,27 @@
+[
+  {
+    "id": "bz-1",
+    "friendly_id": "designer-1",
+    "name": "Product Designer",
+    "url": "https://example-studio.breezy.hr/p/designer-1",
+    "published_date": "2026-12-03T14:00:00Z",
+    "creation_date": "2026-11-30T14:00:00Z",
+    "department": {
+      "name": "Design"
+    },
+    "type": {
+      "name": "Full-Time"
+    },
+    "location": {
+      "city": "Cape Town",
+      "state": {
+        "name": "Western Cape"
+      },
+      "country": {
+        "name": "South Africa"
+      },
+      "is_remote": true
+    },
+    "description": "<p>Design it.</p>"
+  }
+]

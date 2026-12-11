@@ -1,0 +1,23 @@
+{
+  "total": 2,
+  "jobPostings": [
+    {
+      "title": "Operations Manager",
+      "externalPath": "/job/Lagos/Operations-Manager_R-100",
+      "locationsText": "Lagos, Nigeria",
+      "postedOn": "Posted 3 Days Ago",
+      "bulletFields": [
+        "R-100"
+      ]
+    },
+    {
+      "title": "Data Analyst",
+      "externalPath": "/job/Remote/Data-Analyst_R-101",
+      "locationsText": "Remote",
+      "postedOn": "Posted Today",
+      "bulletFields": [
+        "R-101"
+      ]
+    }
+  ]
+}

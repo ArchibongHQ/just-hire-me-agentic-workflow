@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Example Jobs Board</title>
+    <link>https://jobs.example.invalid/</link>
+    <item>
+      <title>Example Fintech Ltd: Associate Product Manager</title>
+      <link>https://jobs.example.invalid/posting/1?utm_source=feed</link>
+      <guid>posting-1</guid>
+      <pubDate>Wed, 10 Dec 2026 08:00:00 GMT</pubDate>
+      <description>&lt;p&gt;A product role.&lt;/p&gt;</description>
+      <category>Product</category>
+    </item>
+    <item>
+      <title>Backend Engineer at Sample Health Ltd</title>
+      <link>https://jobs.example.invalid/posting/2</link>
+      <guid>posting-2</guid>
+      <description>No date on this one.</description>
+    </item>
+  </channel>
+</rss>

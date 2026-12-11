@@ -1,0 +1,29 @@
+{
+  "content": [
+    {
+      "id": "74400001",
+      "name": "Customer Success Manager",
+      "company": {
+        "name": "Example Cloud Ltd",
+        "identifier": "ExampleCloud"
+      },
+      "location": {
+        "city": "Nairobi",
+        "region": "Nairobi County",
+        "country": "ke",
+        "remote": false
+      },
+      "releasedDate": "2026-12-07T10:00:00.000Z",
+      "department": {
+        "label": "Customer Success"
+      },
+      "function": {
+        "label": "Customer Support"
+      },
+      "typeOfEmployment": {
+        "label": "Full-time"
+      },
+      "ref": "https://api.smartrecruiters.com/v1/companies/ExampleCloud/postings/74400001"
+    }
+  ]
+}

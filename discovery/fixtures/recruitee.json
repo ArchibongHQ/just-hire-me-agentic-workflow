@@ -1,0 +1,28 @@
+{
+  "offers": [
+    {
+      "id": 55,
+      "slug": "qa-engineer",
+      "title": "QA Engineer",
+      "department": "Engineering",
+      "location": "Berlin, Germany",
+      "city": "Berlin",
+      "country": "Germany",
+      "remote": false,
+      "careers_url": "https://exampleware.recruitee.com/o/qa-engineer",
+      "careers_apply_url": "https://exampleware.recruitee.com/o/qa-engineer/c/new",
+      "published_at": "2026-12-05T09:00:00Z",
+      "created_at": "2026-12-01T09:00:00Z",
+      "employment_type_code": "full_time",
+      "status": "published",
+      "description": "<p>Test things.</p>"
+    },
+    {
+      "id": 56,
+      "slug": "draft-role",
+      "title": "Draft Role",
+      "status": "draft",
+      "careers_url": "https://exampleware.recruitee.com/o/draft-role"
+    }
+  ]
+}

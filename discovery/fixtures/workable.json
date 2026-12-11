@@ -1,0 +1,22 @@
+{
+  "jobs": [
+    {
+      "title": "Support Engineer",
+      "shortcode": "ABC123",
+      "department": "Support",
+      "location": {
+        "city": "Accra",
+        "state": "",
+        "country": "Ghana"
+      },
+      "telecommuting": true,
+      "url": "https://apply.workable.com/exampleops/j/ABC123/",
+      "application_url": "https://apply.workable.com/exampleops/j/ABC123/apply/",
+      "shortlink": "https://apply.workable.com/j/ABC123",
+      "published_on": "2026-12-06",
+      "created_at": "2026-11-20T09:00:00Z",
+      "employment_type": "Full-time",
+      "description": "<p>Help customers.</p>"
+    }
+  ]
+}
