@@ -95,6 +95,56 @@ Check: `tools/list` returns the ACTION-API tools. Name any missing tool.
 Do not work around a missing user-only guard in prompts. The guard lives
 in the server, or setup stops here.
 
+## Step 3b — Pause. Connect data providers (optional, never blocks)
+
+Provider connection is a generalised step, not a gate. The hunt
+runs on free defaults with zero accounts; each connected provider
+unlocks a better tier. Spend never stalls the hunt: a paid,
+quota-exhausted or unconnected provider pivots to the next
+free/default adapter, and results name the tier that served.
+
+1. Call `provider_capabilities`. Show your user the table: what is
+   connected, each missing provider's connect link, its free
+   allowance, and what it unlocks.
+2. Ask exactly:
+
+> "The hunt works with no data accounts: keyless feeds, your own
+> posting corpus, and stored jobs. Two free accounts add the most:
+> Hirebase (1,000 jobs + 5 salary benchmarks a month, no card) and
+> Hunter (50 email credits a month). Firecrawl is the
+> zero-new-accounts alternative: one key, 1,000 free credits a
+> month, reaching jobs, people and post providers through
+> Alexandria. Want to connect any of these now, or start free and
+> connect later? Never paste a key here — I will name where it goes
+> securely."
+
+3. For each provider the user chooses, give the connect link and
+   the environment variable name. The user creates the account and
+   stores the key through the secure path (vault / connect flow /
+   their own environment). You never receive, print, or store it:
+   - Hirebase: https://www.hirebase.org/pricing → `HIREBASE_API_KEY`
+   - Hunter: https://hunter.io/users/sign_up → `HUNTER_API_KEY`
+   - Firecrawl (plugin/jobtools route, one harness option):
+     https://alexandria.firecrawl.dev/go/jobtools →
+     `FIRECRAWL_API_KEY`
+   - Optional later: Apollo (`APOLLO_API_KEY`), Apify
+     (`APIFY_API_KEY`), BlitzAPI (`BLITZAPI_API_KEY`) — connect
+     links are in the capability table.
+4. Budget caps: paid spend defaults to zero and stays there unless
+   the user approves it. If they connect a credit provider
+   (Firecrawl), ask whether to set `JAW_PROVIDER_FREE_CREDIT_CAP`
+   (for example 100) so free-tier credits may be spent with
+   per-call reporting. Paid caps (`JAW_PROVIDER_PAID_CREDIT_CAP`,
+   `JAW_PROVIDER_PAID_CENT_CAP`) are set only on explicit approval.
+   Caps live in the server environment, never in a tool call.
+5. Re-run `provider_capabilities` and show what changed. A provider
+   the user skips is recorded as skipped, with its connect link
+   kept for later. Setup continues either way.
+
+Check: the capability table is shown, chosen providers read
+connected, skipped ones are named, and the budget caps are stated
+in plain numbers.
+
 ## Step 4 — Run the conformance harness
 
 ```bash
@@ -249,7 +299,7 @@ Start the board screens for the user (ui/README.md):
 - `JAW_DB_PATH=<the state database> JAW_USER_TOKEN=<set by the user>
   python3 ui/server.py`, then give the user the local address
   (default http://127.0.0.1:8766).
-- Show them Review, Pipeline, Referrals, Tracker, and Settings.
+- Show them Review, Pipeline, Providers, Referrals, Tracker, and Settings.
   Explain the unlock: reading is open, every change needs their
   token, and automation without the token cannot approve anything.
 - If the UI cannot run on their machine, say so plainly. Approvals
@@ -265,6 +315,9 @@ Report, in plain lines:
 - Conformance result: passes, fails, skips, and whether the real server
   or the stub was tested.
 - Profile, lists, benchmark, schedules, and mode as confirmed.
+- Providers connected and skipped (with connect links), and the
+  budget caps in plain numbers. Paid caps are zero unless the user
+  approved spend.
 - Anything missing, reduced, or unverified, named plainly.
 - Where state lives, and how the user exports it (`export/`).
 

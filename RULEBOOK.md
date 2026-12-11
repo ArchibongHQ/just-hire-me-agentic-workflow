@@ -156,6 +156,79 @@ Picking rule:
 - Track who, company, role, asked date, status, outcome.
   Referral status shows on the role card.
 
+## Provider lane (aggregators, benchmarks, execs)
+
+- One interface per capability (jobs, salary, people, posts), many
+  interchangeable adapters. The hunt is never locked to one vendor.
+- **Spend never stalls the hunt.** Anything that needs spend must
+  not affect the free flow of the workflow itself: a paid,
+  quota-exhausted, budget-refused or unconnected provider pivots
+  automatically to the next free/default adapter and the workflow
+  continues working. Stored/supplied data is the default lane;
+  provider tiers fill gaps cheapest adequate first.
+- Every provider result names the tier that served it, lists each
+  attempt, and tells the user plainly what was skipped and what
+  served instead. No silent downgrade, ever.
+- When no tier can serve, the answer is honest `unavailable` with
+  the tier and connect link named. Rows, figures, people, quotes
+  and emails are never faked or padded to fill a table.
+- **Budget zero paid by default.** Credit spend runs only inside a
+  free-tier cap the user set in the server environment, reported
+  per call. Paid credit/money caps default to zero and only the
+  user raises them, in the environment — never through a tool call
+  or a stored setting an agent can write.
+- Capability detection is step 1 and never blocks: probe connected
+  providers, show each missing provider's connect link, free
+  allowance and what it unlocks, then hunt with the tiers available.
+- Vendor headline counts (role/people totals on launch pages) are
+  vendor claims, labelled as such wherever they appear. They are
+  never repeated as verified fact.
+- Tables: Top-10 Strong Fits and Best-Paying dedupe by company +
+  title, skip recruiters/staffing and word-only title matches, and
+  say plainly when fewer than requested qualify. Best-Paying shows
+  currency per row, never converts at an invented rate, and flags
+  mixed currencies.
+- Salary benchmarks carry median, p25, p75, confidence and sample
+  size, with the tier named. A corpus benchmark states its sample
+  size and cold-start weakness. No sample size is invented.
+- Exec finding selects the hiring manager and their VP/C-level boss
+  (founder at a small company), with ownership confidence and
+  reasons shown. Recruiters, staffing staff and duplicates are
+  skipped; fewer than two is an honest answer.
+- Verified email only: a guessed-pattern address is never presented
+  as verified, whatever a provider claims alongside it. Each
+  waterfall attempt is named.
+- **Do-not-contact is a hard block** at selection, exec card, email
+  resolution and drafting. The card shows the flag and withholds
+  the address; no provider credit is spent on a blocked person.
+- Post research is 90 days, dated and linked. Company news is
+  labelled apart from the person's own words and never anchors a
+  draft. Nothing recent is stated plainly with the newest dated
+  item; not searched is never dressed up as "no posts".
+- Provider keys live in secure config / environment only. They are
+  never read from package files, logged, returned by a probe, or
+  pasted in chat. Public posts only; never the user's own social
+  session.
+
+## Outreach checklist (drafts only)
+
+Runs before any outreach draft is shown as ready. A failed item is
+named on the draft. There is no send path in the workflow: ready
+means ready for the user to approve and send themselves.
+
+1. **Quote verified** — a verbatim quote from the person's own
+   post, with its date and link. Company news does not count.
+   Missing quote, date or link refuses the draft.
+2. **Do-not-contact clear** — the person is not flagged. A flag
+   hard-blocks drafting, not just sending.
+3. **Email verified** — a verified work email from the waterfall.
+   Guessed patterns fail this item.
+4. **Drafts only** — the draft is marked draft, `sent` is false,
+   and it becomes ready only on the user's explicit approval.
+5. **Budget zero paid** — paid caps are zero; only free/default
+   lanes and capped free-tier credits may have run, with spend
+   reported.
+
 ## Pre-submission checklist (16 items)
 
 Runs before any send starts. Hard fail = no send. Failed items are named

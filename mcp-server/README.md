@@ -55,6 +55,10 @@ JAW_DB_PATH=/path/to/jaw.db JAW_USER_TOKEN='choose-a-long-secret' \
 | `JAW_PACKET_DIR` | Where resume/cover text files are written for the runner. Default: `packet-files/` beside `server.py`. |
 | `JAW_PLATFORM_PATH` | Folder containing the `jaw_platform` package, if not the package root beside `mcp-server/`. |
 | `JAW_ATS_ALLOW_NETWORK` | Set to `1` to let `ats_fetch` fetch a public ATS board over the network. Default off: it parses a supplied payload or returns `status: "unavailable"`. |
+| `JAW_PROVIDERS_PATH` | Folder containing the `providers` package, if not the package root beside `mcp-server/`. |
+| `FIRECRAWL_API_KEY` / `HIREBASE_API_KEY` / `HUNTER_API_KEY` / `APOLLO_API_KEY` / `APIFY_API_KEY` / `BLITZAPI_API_KEY` | Provider keys from secure config. Unset = that tier is skipped and the hunt pivots to free defaults. Never returned by any tool. |
+| `JAW_PROVIDER_FREE_CREDIT_CAP` | Cap on free-tier credit spend, reported per call. Default 0. |
+| `JAW_PROVIDER_PAID_CREDIT_CAP` / `JAW_PROVIDER_PAID_CENT_CAP` | Paid spend caps. Default 0; only the user sets them, here in the environment. |
 
 ## User-only tools and the token
 
@@ -120,9 +124,10 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-35 tools: one per action in `../ACTION-API.md` (29 workflow actions
-plus 6 read-only extras). Names are snake_case; the server also
-accepts the action spellings (`approveallroles`, etc.).
+42 tools: one per action in `../ACTION-API.md` (29 workflow actions,
+6 read-only extras, 7 read-only provider tools). Names are
+snake_case; the server also accepts the action spellings
+(`approveallroles`, etc.).
 
 | Tool | Action | Notes |
 |---|---|---|
@@ -161,10 +166,24 @@ accepts the action spellings (`approveallroles`, etc.).
 | `get_pending_approvals` | `getpendingapprovals` | Read-only roles/packets awaiting the user |
 | `get_tracker_summary` | `gettrackersummary` | Read-only funnel counts and response rate |
 | `ats_fetch` | `atsfetch` | Read-only public ATS board parse; no network unless `JAW_ATS_ALLOW_NETWORK=1`, else honest `unavailable` |
+| `provider_capabilities` | `providercapabilities` | Read-only probe: connected/missing, connect links, free allowances, budget caps. Calls no provider |
+| `top10_strong_fits` | `top10strongfits` | Read-only Top-10 Strong Fits table; stored jobs first, provider tiers fill gaps, tier named |
+| `best_paying_jobs` | `bestpayingjobs` | Read-only Best-Paying table; currency per row, mixed currencies flagged |
+| `salary_benchmark` | `salarybenchmark` | Read-only percentile benchmark; Hirebase → own corpus pivot, floor-target-stretch comparison |
+| `find_execs` | `findexecs` | Read-only exec finder: ownership confidence, verified-email waterfall, do-not-contact hard block |
+| `exec_posts` | `execposts` | Read-only 90-day post research; company news labelled apart |
+| `draft_exec_outreach` | `draftexecoutreach` | Quote-tied outreach draft. Draft only; nothing is sent, ever |
 
 The six extra tools delegate to `../jaw_platform/mcp_extras.py`. If
 that package is missing they return `status: "unavailable"` plainly;
-the other 29 tools keep working.
+the other tools keep working. The seven provider tools delegate to
+`../providers/service.py` the same way. Spend never stalls the
+hunt: stored/supplied data serves first, provider tiers fill gaps
+cheapest first, and a paid, quota-exhausted, budget-refused or
+unconnected tier pivots to the next free/default adapter. Every
+provider result names the tier that served it and what was skipped;
+when no tier can serve it returns `status: "unavailable"` with the
+connect link instead of faking a result.
 
 ## How the rules show up in code
 
