@@ -56,30 +56,36 @@ live account; the honest gaps are named per item.
    an account runs its script and records the result. See the status
    table in SETUP-AGENTS.md.
 
+7. **Local web UI — built.** `ui/` (Python standard library) serves the
+   board on the user's machine: Review, Pipeline, Referrals, Tracker,
+   Settings, mirroring the reference Space. Changes need the user
+   token; automation without it is refused and logged. Tests include
+   a non-PM role end to end. Screenshots in `docs/screenshots/` use
+   fictional demo data.
+8. **Role- and location-agnostic defaults.** The whitelist seed and
+   salary table ship as labelled examples; setup asks the user's role
+   family and region and replaces them. Eligibility tags are generic
+   (home country, region) with legacy aliases kept for old databases.
+   Regional boards are optional source examples any region can swap.
+
 Plus the front door: SETUP-FOR-AGENTS.md. A user gives the repo to their
 personal agent — Claude, Codex or any coding agent — and the agent sets
 the workflow up end to end, pausing to ask for the CV, email access,
 profile, lists, benchmark, hunt times, and approval mode.
 
-## GitHub release steps — awaiting approval
+## GitHub release steps
 
-Nothing is pushed. These steps wait for the owner's approval and a repo name.
+Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
+11 Dec 2026). Package lands by feature branch and pull request.
+The release itself is a manual owner step: the connector can read
+releases but cannot create one or upload assets.
 
-1. Owner picks the repo name and confirms public or private.
-2. Create the repo with README.md, a tailored .gitignore, and the MIT LICENSE.
-3. Clone it locally. Add this package. No personal data, no secrets,
-   no agent-brand mentions in prose or code.
-4. Feature branch, atomic signed commits, pull request into main.
-   Branch protection on main. Issues for the six build items above.
-5. Publish a GitHub Release with this package attached as a downloadable
-   archive. A release is distribution: anyone can download and install
-   from it without a login. Landing pages link to the release.
-6. No GitHub Pages, no deploy workflow. GitHub holds code and releases.
-   The running board stays in Muse.
+1. Releases → Draft a new release → tag `v0.2.0`.
+2. Attach `just-hire-me-agentic-workflow-v0.2.0.zip`.
+3. Publish. Anyone can then download and install without a login.
+4. Branch protection on main and a project board are also manual.
+5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.
 
 ## Decisions the owner still owes
 
-- Repo name.
-- Public push, yes or no, and when.
-- Licence confirm: MIT as shipped, or change before first release.
 - Per-agent install-test runs: who runs each family script, and when.

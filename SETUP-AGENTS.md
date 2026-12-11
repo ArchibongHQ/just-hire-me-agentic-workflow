@@ -193,6 +193,14 @@ is runnable today against the MCP server with fictional data:
 
 Agent-led setup for every family: SETUP-FOR-AGENTS.md.
 
+## The board, for every family
+
+Whichever agent drives the workflow, the user gets the same screens:
+`python3 ui/server.py` serves Review, Pipeline, Referrals, Tracker,
+and Settings locally against the same state store. Changes need the
+user token. See ui/README.md. This workflow is role- and
+location-agnostic; shipped defaults are examples setup replaces.
+
 ## Rules that do not bend per agent
 
 - User-only actions stay user-only, enforced in code or server,
