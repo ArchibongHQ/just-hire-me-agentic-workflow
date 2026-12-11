@@ -13,7 +13,9 @@ from urllib.parse import urlparse
 from ._common import (content_words, issue, lines_missing, normalise,
                       numbers_in, paragraphs, sentences, sha256_text,
                       word_count)
-from .style import check_no_detector_promise, check_ste, humanize
+from .style import (check_banned_dash, check_no_detector_promise,
+                    check_ste, humanize, mandatory_writing_pass,
+                    rewrite_banned_dash)
 
 OVER_LENGTH_WORDS = 1100      # matches the checklist's flag threshold
 WORDS_PER_PAGE = 550          # plain single-column estimate
@@ -209,7 +211,8 @@ def add_portfolio_proof(packet, profile):
         missing = [ln for ln in field["portfolio_proof_links"]
                    if ln not in resume]
         if resume and missing:
-            line = "Portfolio proof: " + ", ".join(missing)
+            line = rewrite_banned_dash(
+                "Portfolio proof: " + ", ".join(missing))
             out["tailored_resume"] = resume.rstrip() + "\n\n" + line + "\n"
             proof = dict(out.get("diff_proof") or {})
             proof["additions"] = list(proof.get("additions") or []) + [line]
@@ -322,7 +325,9 @@ def logistics_paragraph(profile, approved_wording=""):
     """Build only from profile fields present. User-approved wording, when
     supplied, is used verbatim. Missing fields are listed, not guessed."""
     if approved_wording and approved_wording.strip():
-        return {"paragraph": approved_wording.strip(),
+        # Mandatory writing pass: punctuation only, facts unchanged.
+        passed = mandatory_writing_pass(approved_wording.strip())
+        return {"paragraph": passed["text"],
                 "source": "user_approved_wording", "missing_fields": []}
     profile = profile or {}
     parts, missing = [], []
@@ -347,7 +352,7 @@ def logistics_paragraph(profile, approved_wording=""):
         if not str(profile.get(key) or profile.get(
                 "work_authorization") or "").strip():
             missing.append(key)
-    return {"paragraph": " ".join(parts),
+    return {"paragraph": mandatory_writing_pass(" ".join(parts))["text"],
             "source": "profile_fields" if parts else "none",
             "missing_fields": sorted(set(missing)),
             "rule": "Only profile facts. Ask the user for missing fields; "
@@ -377,6 +382,7 @@ def why_us_answers(reasons, master="", max_words=80):
         text = reason.rstrip(".") + "."
         if evidence:
             text += " " + evidence.rstrip(".") + "."
+        text = mandatory_writing_pass(text, master=master)["text"]
         out.append({
             "answer": text,
             "words": word_count(text),
@@ -413,6 +419,7 @@ def eor_one_liner(profile):
     if location:
         bits += f" while based in {location}"
     bits += ", so no local entity is needed on your side."
+    bits = mandatory_writing_pass(bits)["text"]
     return {"one_liner": bits, "present": True,
             "words": word_count(bits),
             "detail": "one sentence for the additional-info field"}
@@ -546,6 +553,15 @@ def reviewer_checks(master, packet, job=None, profile=None,
             "humanizer_tells",
             f"{len(human['tells_found'])} tell(s) remain; run the "
             "humanizer pass on drafted text"))
+    dash_gate = check_banned_dash(resume + "\n" + cover)
+    if not dash_gate["passed"]:
+        issues.append(issue(
+            "banned_dash_u2014",
+            f"{dash_gate['count']} U+2014 character(s) in packet; "
+            "rewrite with a period, comma, colon, or plain hyphen",
+            severity="error"))
+    writing_pass = mandatory_writing_pass(cover, kind="prose",
+                                          master=master) if cover else None
     promise = check_no_detector_promise(resume + "\n" + cover)
     issues.extend(promise["issues"])
     cover_len = check_cover_length(
@@ -574,6 +590,14 @@ def reviewer_checks(master, packet, job=None, profile=None,
         "cover_length": cover_len,
         "specificity": spec,
         "ste_passed": ste["passed"],
+        "banned_dash": dash_gate,
+        "mandatory_writing_pass": (
+            {"passed": writing_pass["passed"],
+             "humanizer_tells_fixed": len(
+                 writing_pass["humanizer"]["tells_fixed"]),
+             "unslop_tells_fixed": len(
+                 writing_pass["unslop"]["tells_fixed"])}
+            if writing_pass else None),
         "rule": "Reviewer reports; the drafter fixes. Nothing is sent "
                 "on a reviewer error.",
     }

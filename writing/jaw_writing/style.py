@@ -13,6 +13,9 @@ import re
 
 from ._common import content_words, issue, normalise, numbers_in, sentences, words
 
+# U+2014 is banned in repo files and generated writing, use and mention.
+BANNED_DASH_CHAR = chr(0x2014)
+
 # --------------------------------------------------------------------------
 # STE-pragmatic checker (Simplified Technical English, pragmatic subset)
 # --------------------------------------------------------------------------
@@ -190,15 +193,15 @@ PATTERN_GROUPS = {
     ],
 }
 
-_EM_DASH_LIMIT = 2          # per paragraph, beyond this it reads as a tell
 _RULE_OF_THREE = re.compile(r"\b\w+(?: \w+)?, \w+(?: \w+)?, and \w+", re.I)
 
 
 def voice_profile(sample):
     """Measure a user voice sample so its habits override pattern defaults.
 
-    A pattern the sample itself uses (contractions, em dashes, a stock
-    phrase) is treated as the user's voice, not a tell.
+    A pattern the sample itself uses (contractions, a stock phrase) is
+    treated as the user's voice, not a tell. The U+2014 ban is the one
+    exception: no voice sample overrides it.
     """
     sample = sample or ""
     sents = sentences(sample)
@@ -212,7 +215,7 @@ def voice_profile(sample):
                                      / len(sents), 1) if sents else 0),
         "uses_contractions": bool(re.search(r"\b\w+'(?:t|s|re|ve|ll|d)\b", low)),
         "uses_first_person": bool(re.search(r"\b(i|my|me)\b", low)),
-        "em_dashes": sample.count("—") + sample.count(" -- "),
+        "banned_dash_count": sample.count(BANNED_DASH_CHAR),
         "allowed_pattern_groups": allowed,
         "sample_words": len(sample.split()),
     }
@@ -230,6 +233,14 @@ def humanize(text, master=None, voice_sample=None):
     allowed = set(profile["allowed_pattern_groups"]) if profile else set()
     master_sents = {normalise(s) for s in sentences(master or "")}
     found, fixed, skipped = [], [], []
+    # Zero tolerance: U+2014 is rewritten before anything else, in
+    # master lines too. Punctuation changes, no detail is removed.
+    dash_count = (text or "").count(BANNED_DASH_CHAR)
+    if dash_count:
+        found.append({"group": "banned_dash_u2014", "count": dash_count})
+        fixed.append({"group": "banned_dash_u2014", "count": dash_count,
+                      "after": "period, comma, colon, or plain hyphen"})
+        text = rewrite_banned_dash(text or "")
 
     def process(chunk):
         if normalise(chunk) in master_sents:
@@ -270,13 +281,7 @@ def humanize(text, master=None, voice_sample=None):
         if not para.strip() or para.startswith("\n"):
             paragraphs_out.append(para)
             continue
-        # Em-dash / rule-of-three tells are counted, not auto-fixed.
-        if para.count("—") > _EM_DASH_LIMIT and "em_dash" not in allowed:
-            found.append({"group": "em_dash_overuse",
-                          "excerpt": para[:120]})
-            skipped.append({"group": "em_dash_overuse",
-                            "excerpt": para[:120],
-                            "reason": "punctuation choice; review by hand"})
+        # Rule-of-three tells are counted, not auto-fixed.
         if len(_RULE_OF_THREE.findall(para)) >= 3:
             found.append({"group": "rule_of_three_lists",
                           "excerpt": para[:120]})
@@ -288,9 +293,14 @@ def humanize(text, master=None, voice_sample=None):
     result = "".join(paragraphs_out)
     result = re.sub(r" {2,}", " ", result)
     result = re.sub(r"\s+([,.!?])", r"\1", result)
-    # Capitalise sentence starts left lower-case by a deletion.
-    result = re.sub(r"(^|[.!?]\s+)([a-z])",
+    # Capitalise sentence starts left lower-case by a deletion. A
+    # lower-case fragment stays as written.
+    result = re.sub(r"([.!?]\s+)([a-z])",
                     lambda m: m.group(1) + m.group(2).upper(), result)
+    if text.lstrip()[:1].isupper():
+        result = re.sub(r"^(\s*)([a-z])",
+                        lambda m: m.group(1) + m.group(2).upper(),
+                        result)
     assert numbers_in(result) == numbers_in(text), \
         "humanizer must never change a number"
     return {
@@ -302,6 +312,181 @@ def humanize(text, master=None, voice_sample=None):
         "detector_promise": None,   # see guard below; never promised
         "note": "Pattern cleanup only. No claim is made about any "
                 "detector or score.",
+    }
+
+
+# --------------------------------------------------------------------------
+# Banned dash character (U+2014): zero tolerance, use and mention
+# --------------------------------------------------------------------------
+# Standing rule: the U+2014 character never appears in repo files or in
+# anything the workflow generates. Sentences are rewritten with a period,
+# comma, colon, or plain hyphen. No voice sample overrides this rule.
+
+
+def check_banned_dash(text):
+    """Count U+2014 occurrences. Passed only at zero."""
+    count = (text or "").count(BANNED_DASH_CHAR)
+    return {
+        "passed": count == 0,
+        "count": count,
+        "rule": "U+2014 is banned in generated writing. Rewrite with a "
+                "period, comma, colon, or plain hyphen.",
+    }
+
+
+def rewrite_banned_dash(text):
+    """Rewrite every U+2014 with plain punctuation, keeping the grammar.
+
+    Paired dashes around an aside become paired commas. A dash before a
+    lower-case continuation becomes a comma. A dash before a capitalised
+    new sentence becomes a period. A dash at the end of a line becomes a
+    colon. A tight dash between words becomes a plain hyphen. A lone
+    dash used as a placeholder becomes a plain hyphen.
+    """
+    out_lines = []
+    for line in (text or "").split("\n"):
+        if BANNED_DASH_CHAR not in line:
+            out_lines.append(line)
+            continue
+        stripped = line.strip()
+        if stripped == BANNED_DASH_CHAR:
+            indent = line[:len(line) - len(line.lstrip())]
+            out_lines.append(indent + "-")
+            continue
+        if stripped.startswith("#"):
+            line = line.replace(" " + BANNED_DASH_CHAR + " ", ": ", 1)
+        line = re.sub(r"\s*" + BANNED_DASH_CHAR + r"\s*$", ":", line)
+        line = re.sub(r"^(\s*)" + BANNED_DASH_CHAR + r"\s+", r"\1", line)
+        while line.count(" " + BANNED_DASH_CHAR + " ") >= 2:
+            line = line.replace(" " + BANNED_DASH_CHAR + " ", ", ", 1)
+            line = line.replace(" " + BANNED_DASH_CHAR + " ", ", ", 1)
+
+        def _single(match):
+            nxt = match.group(1)
+            if nxt.isupper():
+                return ". " + nxt
+            return ", " + nxt
+
+        line = re.sub(r"\s+" + BANNED_DASH_CHAR + r"\s+(\S)", _single, line)
+        line = re.sub(r"(?<=\w)" + BANNED_DASH_CHAR + r"(?=\w)", "-", line)
+        line = line.replace(BANNED_DASH_CHAR, ",")
+        line = re.sub(r",\s*,", ",", line)
+        line = re.sub(r"\s+,", ",", line)
+        out_lines.append(line)
+    return "\n".join(out_lines)
+
+
+# --------------------------------------------------------------------------
+# Unslop copy pass (interface and outreach copy discipline)
+# --------------------------------------------------------------------------
+# Copy rules only: no hype words, no emoji used as icons or decoration,
+# no greeting headlines, no exclamation marks in interface text, short
+# labels without trailing periods. Facts, names, and numbers survive.
+
+UNSLOP_HYPE_WORDS = [
+    "supercharge", "supercharged", "seamless", "seamlessly", "unlock",
+    "magic", "magical", "revolutionize", "revolutionise",
+    "game-changing", "game changing", "cutting-edge", "world-class",
+    "best-in-class", "state-of-the-art", "groundbreaking", "delve",
+    "leverage", "synergy", "robust", "vibrant", "exciting",
+]
+
+_EMOJI_RE = re.compile(
+    "[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u2728]")
+
+
+def unslop_copy(text, surface="prose"):
+    """Apply unslop copy rules. Returns cleaned text plus a report.
+
+    ``surface`` is "ui" for interface text (labels, headings, digests)
+    or "prose" for letters and outreach. Interface text also loses
+    exclamation marks and trailing periods on short labels. Prose keeps
+    its sentence punctuation. Hype words and decorative emoji go in
+    both. Nothing here invents or drops a fact.
+    """
+    original = text or ""
+    out = original
+    found, fixed = [], []
+    emoji = _EMOJI_RE.findall(out)
+    if emoji:
+        found.append({"group": "emoji_decoration", "count": len(emoji)})
+        out = _EMOJI_RE.sub("", out)
+        out = re.sub(r"[ \t]{2,}", " ", out)
+        fixed.append({"group": "emoji_decoration", "count": len(emoji)})
+    for word in UNSLOP_HYPE_WORDS:
+        pattern = (r"(?<![a-z])" + re.escape(word)
+                   + r"(?:s|es|ed|ing)?(?![a-z])")
+        hits = re.findall(pattern, out, re.I)
+        if hits:
+            found.append({"group": "hype_word", "word": word,
+                          "count": len(hits)})
+            out = re.sub(pattern + r"\s*", "", out, flags=re.I)
+            fixed.append({"group": "hype_word", "word": word,
+                          "count": len(hits)})
+    greeting = re.match(r"\s*(?:welcome back|hello there|hi there)\b[^.\n]*[.!]?\s*\n?",
+                        out, re.I)
+    if greeting and surface == "ui":
+        found.append({"group": "greeting_headline"})
+        out = out[greeting.end():]
+        fixed.append({"group": "greeting_headline"})
+    if surface == "ui":
+        if "!" in out:
+            found.append({"group": "exclamation_in_interface",
+                          "count": out.count("!")})
+            out = out.replace("!!", ".").replace("!", ".")
+            fixed.append({"group": "exclamation_in_interface"})
+        lines = []
+        for line in out.split("\n"):
+            if line.strip() and len(line.split()) <= 6 \
+                    and line.rstrip().endswith(".") \
+                    and not re.search(r"\d\.$", line.rstrip()):
+                line = line.rstrip()[:-1]
+            lines.append(line)
+        out = "\n".join(lines)
+    out = re.sub(r"[ \t]+([,.!?])", r"\1", out)
+    out = re.sub(r" {2,}", " ", out)
+    # Capitalise sentence starts, but keep a lower-case fragment as
+    # written (log summaries, labels) unless a hype word was cut from
+    # a capitalised start.
+    out = re.sub(r"([.!?]\s+)([a-z])",
+                 lambda m: m.group(1) + m.group(2).upper(), out)
+    if original.lstrip()[:1].isupper():
+        out = re.sub(r"^(\s*)([a-z])",
+                     lambda m: m.group(1) + m.group(2).upper(), out)
+    assert numbers_in(out) == numbers_in(original), \
+        "unslop copy pass must never change a number"
+    return {"text": out.strip("\n") if surface == "ui" else out,
+            "tells_found": found, "tells_fixed": fixed,
+            "surface": surface}
+
+
+def mandatory_writing_pass(text, kind="prose", master=None,
+                           voice_sample=None):
+    """The mandatory gate for anything the workflow writes or sends.
+
+    Order: banned-dash rewrite, humanizer pattern pass, unslop copy
+    pass, banned-dash verification. ``kind`` is "ui" for interface and
+    digest text, "prose" for packets, outreach, and follow-ups. The
+    result is passed only when U+2014 count is zero. Callers that send
+    or submit must refuse on a failed result.
+    """
+    surface = "ui" if kind in ("ui", "digest", "interface") else "prose"
+    step1 = rewrite_banned_dash(text or "")
+    human = humanize(step1, master=master, voice_sample=voice_sample)
+    unslopped = unslop_copy(human["text"], surface=surface)
+    final = rewrite_banned_dash(unslopped["text"])
+    gate = check_banned_dash(final)
+    return {
+        "text": final,
+        "passed": gate["passed"],
+        "banned_dash": gate,
+        "humanizer": {k: human[k] for k in
+                      ("tells_found", "tells_fixed", "tells_not_fixed")},
+        "unslop": {k: unslopped[k] for k in ("tells_found", "tells_fixed")},
+        "kind": kind,
+        "rule": "Humanizer plus unslop run on every packet, outreach "
+                "draft, follow-up, digest, and submission text. "
+                "U+2014 count must be zero before anything is sent.",
     }
 
 
