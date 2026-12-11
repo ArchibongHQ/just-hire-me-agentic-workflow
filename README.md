@@ -11,7 +11,7 @@ fresh jobs, checks fit, and tailors your resume and cover letter.
 Nothing is sent until you approve it.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.4.3](https://img.shields.io/badge/status-v0.4.3-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.4.4](https://img.shields.io/badge/status-v0.4.4-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -664,9 +664,9 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.3 (528 unit tests): writing gate 6, state 29,
-MCP server 37, UI 11, email 23, runner 13, scoring 62, writing 41,
-discovery 60, pipeline 67, jaw_platform 20, providers 159, plus the export
+Test counts at v0.4.4 (551 unit tests): writing gate 6, state 29,
+MCP server 37, UI 11, email 23, runner 15, scoring 62, writing 58,
+discovery 60, pipeline 71, jaw_platform 20, providers 159, plus the export
 round-trip checks and the conformance harness. Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
