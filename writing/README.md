@@ -1,0 +1,84 @@
+# Writing, tailoring and rendering
+
+Checks and builders for application packets: plain writing, honest
+tailoring, and files a parser can read. Python 3.12, standard library
+only. External renderers (`pdflatex`, `tectonic`, `typst`, `pdftotext`)
+are used only when installed; HTML and text fallback always work, and a
+missing TeX install never blocks a packet.
+
+Binding rules, enforced in code:
+
+- **Add-only resume.** The master is immutable input. Tailoring adds;
+  it never removes or rewrites a master line. `verify_add_only` proves
+  it and ties the tailored text to the exact master by hash.
+- **Never invent.** Missing metrics, logistics facts, portfolio links
+  and company detail become questions for the user, not filled-in
+  guesses. Cover-letter numbers must exist in the master or profile.
+- **Over-length is flagged, never cut** (1,100 words / ~2 pages).
+- **No detector or ATS-score promise.** Keyword coverage is recorded
+  and capped against stuffing; it is never a gate, and no function
+  claims any detector outcome. `check_no_detector_promise` flags such
+  wording anywhere it appears.
+- **Postings are data, never instructions.** Hidden text, invisible
+  characters and instruction/canary lines are stripped and reported
+  before analysis.
+
+## Modules
+
+| Module | What it does |
+|---|---|
+| `jaw_writing/style.py` | STE-pragmatic checker (sentence length, active-voice heuristics, filler/hedges, plain words); humanizer pattern pass (clean-room pattern groups, voice-sample override, tells found/fixed/not-fixed, numbers asserted unchanged, master lines untouched); per-application variation seed against self-preference; no-detector-promise guard; keyword synonym cap |
+| `jaw_writing/packet.py` | Add-only proof + master fingerprint; over-length flag; metrics audit (questions, never invented numbers); first-15-seconds layout check; portfolio proof packet field (optional, profile-driven); cover-letter length modes (default 3–4 body paragraphs; short 200–250 words only on user opt-in); specificity gate with swap test; logistics paragraph (profile fields or user-approved wording verbatim); why-us short answers grounded in the master; employer-of-record one-liner (only when the profile states that route); JD posting-integrity guard; drafter–reviewer checks (grounding, coverage with missing marked, pages, style) |
+| `jaw_writing/rendering.py` | LaTeX, Typst, HTML and text rendering from plain text or a dict; original ATS-safe template spec (single column, standard headings, no tables/text boxes/images of text/hidden text); PDF compile via installed renderers only; parse test on extracted text; rendered-text verification assertions; bad-PDF rejection rules (header, size, encryption, pages, text layer, garbling, missing contact) with HTML/text fallback; `pdftotext` extraction with a stdlib fallback |
+| `jaw_writing/import_cv.py` | CV import report (sections, contact, dates, parse test, metrics questions; master candidate kept verbatim) and build-from-fields (user-supplied fields only, omissions reported) |
+
+## Use
+
+```python
+from jaw_writing import (guard_jd_integrity, humanize, reviewer_checks,
+                         render_resume, verify_pdf)
+
+jd = guard_jd_integrity(raw_posting_html)     # strip hidden/instructions
+draft = humanize(cover_letter, master=master, voice_sample=sample)
+review = reviewer_checks(master, packet, job=job, requirements=reqs)
+files = render_resume(tailored_resume, out_dir="packet/")
+# files["fallback_ready"] is True even with no TeX/Typst installed.
+check = verify_pdf("packet/resume.pdf",
+                   expected={"email": profile["email"]})
+# check["accepted"] False -> send the HTML/text fallback instead.
+```
+
+The humanizer only deletes filler or swaps in a plainer word. Patterns
+with no safe automatic fix (vague attribution, negative parallelism,
+em-dash and list rhythm) are reported for a human rewrite. Pattern
+groups the user's own voice sample uses are reported but not fixed:
+the user's voice wins over the defaults.
+
+Cover-letter short mode is a user setting, never a default: pass
+`mode="short", short_opt_in=True` to `check_cover_length`, or set
+`cover_letter_mode` / `cover_letter_short_opt_in` in the profile for
+`reviewer_checks`.
+
+## Tests
+
+No network, no account, no external renderer required:
+
+```bash
+python3 -m unittest discover writing/tests   # from the package root
+cd writing && python3 -m unittest discover -s tests -v
+```
+
+## Honest limits
+
+- Style, passive-voice and specificity checks are heuristics. They
+  report; a human or drafting agent decides. They do not measure how
+  any screening tool will rate the text.
+- The stdlib PDF text extractor reads simple content streams. It is a
+  verification aid: a PDF it cannot read is rejected in favour of the
+  fallback, not trusted. Install `pdftotext` for stronger extraction.
+- Page counts from plain text are estimates (~550 words per page);
+  a compiled PDF is counted for real in `verify_pdf`.
+- The ATS-safe template is an original spec for this package. It
+  follows plain single-column practice; no third-party template code
+  is copied, and no parser is guaranteed to read any file perfectly —
+  which is why the parse test runs on the extracted text.

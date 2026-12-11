@@ -1,0 +1,101 @@
+"""Writing, tailoring and rendering checks for job-application packets.
+
+Python standard library only. External renderers (pdflatex, tectonic,
+typst, pdftotext) are used only when installed; HTML/text fallback
+always works. Agent-neutral: any coding agent or plain script can
+import this package. MIT licence; see the package root LICENSE.
+
+Binding rules: add-only resume (master lines never removed or
+rewritten), never invent (gaps are questions for the user), over-length
+flagged never cut, and no detector or ATS-score promise is ever made.
+"""
+
+from .import_cv import build_cv, detect_sections, import_cv_report
+from .packet import (
+    add_portfolio_proof,
+    audit_metrics,
+    check_cover_length,
+    check_first_15_seconds,
+    check_over_length,
+    check_specificity,
+    eor_one_liner,
+    estimate_pages,
+    guard_jd_integrity,
+    logistics_paragraph,
+    master_fingerprint,
+    portfolio_proof_field,
+    reviewer_checks,
+    verify_add_only,
+    why_us_answers,
+)
+from .rendering import (
+    ATS_TEMPLATE_SPEC,
+    available_tools,
+    extract_pdf_text,
+    parse_test,
+    pdf_page_count,
+    render_html,
+    render_latex,
+    render_resume,
+    render_text,
+    render_typst,
+    verify_pdf,
+    verify_rendered_text,
+)
+from .style import (
+    DETECTOR_DISCLAIMER,
+    PATTERN_GROUPS,
+    check_keyword_synonym_cap,
+    check_no_detector_promise,
+    check_ste,
+    humanize,
+    pick_variant,
+    variation_plan,
+    variation_seed,
+    voice_profile,
+)
+
+__all__ = [
+    "ATS_TEMPLATE_SPEC",
+    "DETECTOR_DISCLAIMER",
+    "PATTERN_GROUPS",
+    "add_portfolio_proof",
+    "audit_metrics",
+    "available_tools",
+    "build_cv",
+    "check_cover_length",
+    "check_first_15_seconds",
+    "check_keyword_synonym_cap",
+    "check_no_detector_promise",
+    "check_over_length",
+    "check_specificity",
+    "check_ste",
+    "detect_sections",
+    "eor_one_liner",
+    "estimate_pages",
+    "extract_pdf_text",
+    "guard_jd_integrity",
+    "humanize",
+    "import_cv_report",
+    "logistics_paragraph",
+    "master_fingerprint",
+    "parse_test",
+    "pdf_page_count",
+    "pick_variant",
+    "portfolio_proof_field",
+    "render_html",
+    "render_latex",
+    "render_resume",
+    "render_text",
+    "render_typst",
+    "reviewer_checks",
+    "variation_plan",
+    "variation_seed",
+    "verify_add_only",
+    "verify_pdf",
+    "verify_rendered_text",
+    "voice_profile",
+    "why_us_answers",
+]
+
+__version__ = "0.1.0"
