@@ -22,6 +22,68 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
+class _MaterialisedCursor:
+    """Rows fetched under the store lock, safe to read in any thread."""
+
+    def __init__(self, rows, lastrowid, rowcount):
+        self._rows = list(rows)
+        self.lastrowid = lastrowid
+        self.rowcount = rowcount
+
+    def fetchone(self):
+        return self._rows.pop(0) if self._rows else None
+
+    def fetchall(self):
+        rows, self._rows = self._rows, []
+        return rows
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+
+class _LockedConnection:
+    """Serialise every SQLite call. Parallel pipeline workers share
+    one store; an unlocked read racing a write raises sqlite misuse
+    errors and drops items. Materialising rows under the lock keeps
+    reads and writes atomic without serialising the workers."""
+
+    def __init__(self, conn, lock):
+        self._conn = conn
+        self._lock = lock
+
+    @property
+    def row_factory(self):
+        return self._conn.row_factory
+
+    @row_factory.setter
+    def row_factory(self, value):
+        self._conn.row_factory = value
+
+    def execute(self, sql, parameters=()):
+        with self._lock:
+            cursor = self._conn.execute(sql, parameters)
+            return _MaterialisedCursor(cursor.fetchall(),
+                                       cursor.lastrowid, cursor.rowcount)
+
+    def executemany(self, sql, parameters):
+        with self._lock:
+            cursor = self._conn.executemany(sql, parameters)
+            return _MaterialisedCursor([], cursor.lastrowid,
+                                       cursor.rowcount)
+
+    def executescript(self, sql):
+        with self._lock:
+            return self._conn.executescript(sql)
+
+    def commit(self):
+        with self._lock:
+            self._conn.commit()
+
+    def close(self):
+        with self._lock:
+            self._conn.close()
+
+
 __all__ = [
     "Store",
     "SaveResult",
@@ -481,8 +543,9 @@ class Store:
             Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
             self.path = str(Path(self.path).expanduser())
         self._lock = threading.RLock()
-        self._conn = sqlite3.connect(self.path, check_same_thread=False)
-        self._conn.row_factory = sqlite3.Row
+        raw = sqlite3.connect(self.path, check_same_thread=False)
+        raw.row_factory = sqlite3.Row
+        self._conn = _LockedConnection(raw, self._lock)
         self._conn.execute("PRAGMA foreign_keys = ON")
         self._conn.execute("PRAGMA journal_mode = WAL")
         self.init_db()
