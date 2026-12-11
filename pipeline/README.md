@@ -64,7 +64,7 @@ Revoking is always allowed and needs no token:
 | `preflight.py` | Form-snapshot blocker detection (required/sensitive/CAPTCHA/auth/vision-only/consent checkbox/salary/upload) and positive-text-only confirmation proof |
 | `audit.py` | Append-only, hash-chained attempt trail (JSONL), secret stripping, daily submission count, SQL shape spec |
 | `locking.py` | Per-user serialization: thread lock + cross-process file lock, owner-only release, stale reclaim |
-| `email_apply.py` | Email application draft builder; SMTP send only with user approval + timestamp + token (mockable factory) |
+| `email_apply.py` | Email application draft builder: body is the full cover letter from the writing builder, subject "Application: <Role> - <Name>" unless the job description dictates one; SMTP send only with user approval + timestamp + token, and refuses a body that fails the cover-letter structure gate (mockable factory) |
 | `tiers.py` | Clean/conditional/handoff tier table by ATS host, blocker upgrade to handoff, handoff packet (dict + markdown) |
 | `receipts.py` | Screenshot receipt helper + spec: image plus JSON sidecar, failure recorded, never raised |
 | `guards.py` | Actuator guards: dangerous-click regex, SSRF guard, monotonic deadline, DOM-ready check |
@@ -72,7 +72,7 @@ Revoking is always allowed and needs no token:
 | `followup.py` | Day 7/14 nudges and day 21 close proposal, interview thank-you drafts, drafts only, never sendable as-is |
 | `metrics.py` | Funnel aggregation (rates are `None` on zero denominator) and weekly review report |
 | `interview.py` | Interview pack from supplied facts only ("Not provided" gaps) and take-home guardrails |
-| `tracker.py` | Tracker field expansion spec, full status vocabulary + transitions, legacy status mapping, next-action suggester |
+| `tracker.py` | Detailed tracker fields, status vocabulary + transitions, display-status pills, display-row builder (connections, cover letter, resume variant/upload/form, salary range, latest word, contact, SHADE), next-action suggester |
 | `inbox.py` | Status proposals from email evidence with verbatim citation; applied only for user-approved proposal ids |
 | `export_notion.py` | Notion-ready CSV/JSON export + property schema. Live sync is not configured: it needs the user's own token in a separate adapter |
 

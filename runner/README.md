@@ -86,6 +86,14 @@ with `store=`. Without a store, it keeps its own
   wording is recorded. The runner never bypasses a CAPTCHA, never
   creates an account, and never enters credentials.
 - The pre-submission checklist must pass before anything starts.
+- A readable cover letter (text supplied directly or a .txt/.md
+  packet file) must meet the mandatory cover-letter structure:
+  header contact and date, company and position lines, greeting,
+  opening naming role and company, win paragraphs, closing thanks
+  with reiterated interest and an interview invite, Sincerely
+  sign-off, and Resume Encl. A pitch fragment is refused before
+  navigation. A PDF cover letter is gated by the checklist writing
+  item upstream, which runs the same check on the letter text.
   No checklist result means no submission.
 - A job already submitted is refused, by job id or apply URL.
 - At most 5 submissions per hour per site. Timestamps persist in

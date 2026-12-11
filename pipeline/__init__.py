@@ -37,6 +37,7 @@ from .receipts import capture_receipt, receipt_path, validate_receipt_file
 from .retry import MAX_RETRIES, decide_retry
 from .checklist_checks import (
     anti_sameness, apply_route, banned_phrases_precise,
+    cover_letter_structure,
     clean_legacy_packet, contact_match, resume_removed, self_heal_plan,
     writing_check,
 )
@@ -46,9 +47,11 @@ from .throughput import (
 )
 from .tiers import TIER_TABLE, build_handoff_packet, classify_submission
 from .tracker import (
-    STATUS_VOCABULARY, TRACKER_FIELDS, can_transition, expand_tracker_row,
-    is_valid_status, normalise_status, suggest_next_action,
-    validate_tracker_row,
+    COVER_LETTER_MODES, DISPLAY_STATUS, DISPLAY_STATUS_VALUES,
+    RESUME_FORM_VALUES, RESUME_UPLOAD_VALUES, STATUS_VOCABULARY,
+    TRACKER_FIELDS, build_display_row, can_transition,
+    display_status_for, expand_tracker_row, is_valid_status,
+    normalise_status, suggest_next_action, validate_tracker_row,
 )
 
 __version__ = "0.1.0"
@@ -74,12 +77,16 @@ __all__ = [
     "MAX_RETRIES", "decide_retry",
     "TIER_TABLE", "build_handoff_packet", "classify_submission",
     "STATUS_VOCABULARY", "TRACKER_FIELDS", "can_transition",
+    "COVER_LETTER_MODES", "DISPLAY_STATUS", "DISPLAY_STATUS_VALUES",
+    "RESUME_FORM_VALUES", "RESUME_UPLOAD_VALUES", "build_display_row",
+    "display_status_for",
     "expand_tracker_row", "is_valid_status", "normalise_status",
     "suggest_next_action", "validate_tracker_row",
     "BATCH_SIZE", "CADENCE_MINUTES", "MAX_WORKERS",
     "SCHEDULER_DEFAULTS", "ClaimRegistry", "PassCursor",
     "queue_metrics", "run_pass",
     "anti_sameness", "apply_route", "banned_phrases_precise",
+    "cover_letter_structure",
     "clean_legacy_packet", "contact_match", "resume_removed",
     "self_heal_plan", "writing_check",
 ]

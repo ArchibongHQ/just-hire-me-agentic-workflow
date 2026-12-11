@@ -152,6 +152,59 @@ class UiTest(unittest.TestCase):
         rows = json.loads(json_text)
         self.assertTrue(any(r["title"] == "Registered Nurse"
                             for r in rows))
+        header = csv_text.splitlines()[0]
+        for column in ("connections", "cover_letter", "resume_upload",
+                       "resume_variant", "resume_form_filled",
+                       "salary_range", "display_status", "latest_word",
+                       "latest_word_date", "contact_name",
+                       "contact_email", "shade", "priority", "flag",
+                       "date_posted", "industry", "role_family"):
+            self.assertIn(column, header)
+            self.assertIn(column, rows[0])
+
+    def test_tracker_detailed_columns_and_edit(self):
+        status, _, page = self.client.request("GET", "/tracker")
+        self.assertEqual(status, 200)
+        for label in ("Position", "Company", "Industry", "Role",
+                      "Location", "Date Posted", "Date Applied",
+                      "Connections?", "Cover Letter", "Resume upload?",
+                      "Resume variant", "Resume Form?", "Salary Range",
+                      "Notes", "Status", "Latest word", "Contact 1",
+                      "SHADE", "Priority", "Flag", "Fit", "Ring", "ATS",
+                      "Eligibility", "Source", "Follow-up"):
+            self.assertIn(label, page)
+        self.assertIn('class="pill pending"', page)
+        self.assertIn("tailored packet", page)
+        # Verified exec email shows; unverified one never does.
+        self.assertIn("nurse.manager@example.com", page)
+        job_id = self.ids["nurse"]
+        self.unlock()
+        _, _, page = self.client.request("GET", "/tracker")
+        status, location, _ = self.client.request(
+            "POST", f"/tracker/{job_id}",
+            {"csrf": csrf_of(page), "location": "Toronto, Canada",
+             "work_mode": "On-site", "industry": "Healthcare",
+             "role_family": "Nursing", "connections": "Ref A",
+             "cover_letter_mode": "website",
+             "resume_variant": "simple", "resume_upload": "yes",
+             "resume_form_filled": "Indeed",
+             "latest_word": "Phone screen booked",
+             "latest_word_date": "2026-12-10",
+             "contact_name": "Ref A",
+             "contact_email": "ref@example.com",
+             "shade": "Hiring froze, then reopened.",
+             "priority": "high", "flag": "referral pending",
+             "follow_up_date": "2026-12-14", "notes": "Warm intro."})
+        self.assertEqual(status, 303)
+        self.assertIn("saved", location)
+        job = self.store.get_job(job_id)
+        self.assertEqual(job["shade"], "Hiring froze, then reopened.")
+        self.assertEqual(job["resume_form_filled"], "Indeed")
+        self.assertEqual(job["priority"], "high")
+        status, _, csv_text = self.client.request(
+            "GET", "/tracker/export.csv")
+        self.assertIn("Hiring froze, then reopened.", csv_text)
+        self.assertIn("Phone screen booked", csv_text)
 
     def test_settings_save_requires_token_then_works(self):
         _, _, page = self.client.request("GET", "/settings")

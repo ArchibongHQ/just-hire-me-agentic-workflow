@@ -100,7 +100,7 @@ environment only and default to zero paid spend.
 | `updateprofile` | Save profile: contact details, master resume text, submit mode, target companies, keyword lists, answer bank, salary benchmark. | profile fields |
 | `importresumefile` | Import an uploaded resume file (PDF, Word, plain text). Extracts text, parses contact details and a clean master resume. Nothing invented; missing fields stay empty. | file |
 | `setapplicationdetails` | Record how an application was sent and the proof link. Can mark a role applied when a real confirmation exists. | role id, method, proof link |
-| `updatetrackerrow` | Edit tracker fields: notes, follow-up date, salary, industry, role family, work mode, location. | role id, fields |
+| `updatetrackerrow` | Edit tracker fields: notes, follow-up date, salary, industry, role family, work mode, location, connections, cover letter mode (yes/no/website/no option/unknown), resume variant, resume upload, resume form (yes/no/Indeed/unknown), latest word and date, contact name, contact email (verified or user-entered only, never guessed), SHADE, priority, flag. | role id, fields |
 
 ## Rules every caller obeys
 

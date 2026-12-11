@@ -1,6 +1,7 @@
 -- Final schema snapshot. The canonical definition lives in
 -- jaw_state/store.py as versioned migrations; this file is for reading.
 -- Regenerate after a migration change; do not edit by hand.
+-- Schema version 3 (tracker human-detail columns on jobs).
 
 CREATE TABLE checklist_results (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -52,7 +53,8 @@ CREATE TABLE jobs (
     workflow_stage TEXT,
     eligibility TEXT
         CHECK (eligibility IS NULL OR eligibility IN
-            ('nigeria','emea_africa','worldwide','relocation_sponsorship',
+            ('home_country','region','nigeria','emea_africa','worldwide',
+             'relocation_sponsorship',
              'country_restricted','unclear')),
     eligibility_note TEXT,
     whitelist_match TEXT,
@@ -86,7 +88,7 @@ CREATE TABLE jobs (
     proof_url TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-);
+, connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT);
 
 CREATE TABLE packets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

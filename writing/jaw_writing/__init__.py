@@ -10,6 +10,15 @@ rewritten), never invent (gaps are questions for the user), over-length
 flagged never cut, and no detector or ATS-score promise is ever made.
 """
 
+from .cover_letter import (
+    COVER_LETTER_MAX_WORDS,
+    build_cover_letter,
+    check_cover_letter_spelling,
+    check_cover_letter_structure,
+    cover_letter_body_paragraphs,
+    cover_letter_subject,
+    render_cover_letter,
+)
 from .import_cv import build_cv, detect_sections, import_cv_report
 from .packet import (
     add_portfolio_proof,
@@ -63,14 +72,20 @@ from .style import (
 __all__ = [
     "ATS_TEMPLATE_SPEC",
     "BANNED_DASH_CHAR",
+    "COVER_LETTER_MAX_WORDS",
     "DETECTOR_DISCLAIMER",
     "PATTERN_GROUPS",
     "add_portfolio_proof",
     "audit_metrics",
     "available_tools",
+    "build_cover_letter",
     "build_cv",
     "check_banned_dash",
     "check_cover_length",
+    "check_cover_letter_spelling",
+    "check_cover_letter_structure",
+    "cover_letter_body_paragraphs",
+    "cover_letter_subject",
     "check_first_15_seconds",
     "check_keyword_synonym_cap",
     "check_no_detector_promise",
@@ -91,6 +106,7 @@ __all__ = [
     "pdf_page_count",
     "pick_variant",
     "portfolio_proof_field",
+    "render_cover_letter",
     "render_html",
     "render_latex",
     "render_resume",

@@ -20,7 +20,8 @@ from pipeline.inbox import (  # noqa: E402
 from pipeline.interview import evaluate_take_home, generate_interview_pack  # noqa: E402
 from pipeline.metrics import funnel_metrics, weekly_review  # noqa: E402
 from pipeline.tracker import (  # noqa: E402
-    STATUS_VOCABULARY, TRACKER_FIELDS, can_transition, expand_tracker_row,
+    DISPLAY_STATUS, STATUS_VOCABULARY, TRACKER_FIELDS, build_display_row,
+    can_transition, display_status_for, expand_tracker_row,
     suggest_next_action, validate_tracker_row,
 )
 
@@ -181,6 +182,126 @@ class TrackerTests(unittest.TestCase):
             ["next_action"])
 
 
+
+class DisplayRowTests(unittest.TestCase):
+    def test_display_status_mapping(self):
+        cases = {
+            "applied": "sent", "awaiting_response": "sent",
+            "screening": "phone call", "rejected": "rejection",
+            "pending_review": "pending", "approved": "pending",
+            "tailoring": "pending", "packet_ready": "pending",
+            "interview": "interview", "final_interview": "interview",
+            "offer": "offer", "accepted": "offer",
+        }
+        for status, pill in cases.items():
+            self.assertEqual(display_status_for(status), pill, status)
+            self.assertEqual(DISPLAY_STATUS[status], pill, status)
+        self.assertEqual(
+            display_status_for("pending", "awaiting_approval"),
+            "pending")
+
+    def test_field_set_covers_screenshot_columns(self):
+        names = {f["name"] for f in TRACKER_FIELDS}
+        for expected in (
+                "title", "company", "industry", "role_family",
+                "location", "date_posted", "applied_at", "connections",
+                "cover_letter", "resume_upload", "resume_variant",
+                "resume_form_filled", "salary_range", "notes",
+                "display_status", "latest_word", "latest_word_date",
+                "contact_name", "contact_email", "shade", "priority",
+                "flag", "fit_score", "ring", "ats_score", "eligibility",
+                "source", "follow_up_date"):
+            self.assertIn(expected, names)
+
+    def test_build_display_row_fills_from_packet_and_people(self):
+        job = {"id": 1, "title": "Analyst", "company": "Example Co",
+               "status": "applied", "applied_at": "2026-12-01",
+               "date_posted": "2026-11-28", "location": "Remote",
+               "application_method": "external_form",
+               "salary_min": 90000, "salary_max": 110000,
+               "salary_currency": "USD", "salary_period": "year",
+               "confirmation_text": "Application received",
+               "shade": "Referred after the team froze hiring.",
+               "priority": "high", "flag": "referral pending"}
+        packet = {"id": 3, "cover_letter": "Dear team",
+                  "tailored_resume": "CV text", "ats_score": 86}
+        row = build_display_row(
+            job, packet=packet,
+            referrals=[{"person_name": "Ref A"}],
+            exec_contacts=[
+                {"name": "Exec B", "email": "b@example.com",
+                 "email_verified": True},
+                {"name": "Exec C", "email": "c@example.com"}])
+        self.assertEqual(row["connections"],
+                         ["Ref A", "Exec B", "Exec C"])
+        self.assertEqual(row["cover_letter"], "website")
+        self.assertEqual(row["cover_letter_mode"], "website")
+        self.assertEqual(row["resume_variant"],
+                         "tailored packet v3 (ATS 86)")
+        self.assertEqual(row["resume_upload"], "yes")
+        self.assertEqual(row["resume_form_filled"], "yes")
+        self.assertEqual(row["salary_range"],
+                         "USD 90,000 to 110,000 / year")
+        self.assertEqual(row["display_status"], "sent")
+        self.assertEqual(row["latest_word"], "Application confirmed")
+        self.assertEqual(row["latest_word_date"], "2026-12-01")
+        self.assertEqual(row["contact_email"], "b@example.com")
+        self.assertEqual(row["industry"], "unknown")
+        self.assertEqual(row["role_family"], "unknown")
+        self.assertEqual(row["shade"],
+                         "Referred after the team froze hiring.")
+        self.assertEqual(validate_tracker_row(row), [])
+
+    def test_build_display_row_never_guesses(self):
+        row = build_display_row(
+            {"id": 2, "title": "Analyst", "company": "Example Co",
+             "status": "pending_review"},
+            exec_contacts=[{"name": "Exec C",
+                            "email": "c@example.com"}])
+        self.assertEqual(row["cover_letter"], "unknown")
+        self.assertEqual(row["resume_variant"], "unknown")
+        self.assertEqual(row["resume_upload"], "unknown")
+        self.assertEqual(row["resume_form_filled"], "unknown")
+        self.assertEqual(row["salary_range"], "unknown")
+        self.assertEqual(row["contact_name"], "Exec C")
+        self.assertEqual(row["contact_email"], "")
+        self.assertEqual(row["display_status"], "pending")
+
+    def test_indeed_and_benchmark_and_latest_word(self):
+        job = {"id": 3, "status": "rejected",
+               "applied_at": "2026-12-01",
+               "application_method": "indeed",
+               "responded_at": "2026-12-09",
+               "salary_answer": 95000,
+               "salary_answer_currency": "USD",
+               "salary_answer_source": "Benchmark: US / Mid"}
+        packet = {"id": 4, "cover_letter": "",
+                  "tailored_resume": "CV", "ats_score": 70}
+        row = build_display_row(job, packet=packet)
+        self.assertEqual(row["cover_letter"], "no")
+        self.assertEqual(row["resume_upload"], "no")
+        self.assertEqual(row["resume_form_filled"], "Indeed")
+        self.assertEqual(row["salary_range"], "Benchmark: USD 95,000")
+        self.assertEqual(row["latest_word"], "Rejection received")
+        self.assertEqual(row["latest_word_date"], "2026-12-09")
+        self.assertEqual(row["display_status"], "rejection")
+        bench = build_display_row(
+            {"id": 4, "status": "applied"},
+            benchmark={"floor": 80000, "target": 95000,
+                       "stretch": 110000, "currency": "USD",
+                       "period": "year"})
+        self.assertEqual(bench["salary_range"],
+                         "Benchmark: USD 80,000 to 110,000 / year")
+
+    def test_validation_rejects_bad_selects(self):
+        problems = validate_tracker_row({
+            "status": "applied", "cover_letter": "maybe",
+            "resume_upload": "sort of", "resume_form_filled": "glassdoor",
+            "display_status": "vibes", "priority": "urgent",
+            "contact_email": "not-an-email",
+            "latest_word_date": "next week"})
+        self.assertEqual(len(problems), 7)
+
 class InboxTests(unittest.TestCase):
     EVIDENCE = [
         {"kind": "interview_invite", "company": "Example Co",
@@ -242,6 +363,13 @@ class NotionExportTests(unittest.TestCase):
         self.assertEqual(export["property_schema"]["applied_at"]["type"],
                          "date")
         self.assertIn("not_configured", export["live_sync"])
+        for column in ("location", "date_posted", "cover_letter",
+                       "resume_variant", "resume_upload",
+                       "resume_form_filled", "salary_range",
+                       "display_status", "latest_word", "contact_name",
+                       "contact_email", "shade", "priority", "flag"):
+            self.assertIn(column, rows[0])
+            self.assertIn(column, payload["records"][0])
 
     def test_write_files(self):
         with tempfile.TemporaryDirectory() as tmp:

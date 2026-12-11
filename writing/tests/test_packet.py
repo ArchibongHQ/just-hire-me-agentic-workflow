@@ -32,14 +32,28 @@ Education
 BSc Statistics, Example University, 2019
 """
 
-COVER = """I am applying for the Data Analyst role at Example Ltd. Your
+COVER = """Candidate Name
+candidate@example.com | +100 555 0100
+11 December 2026
+Company: Example Ltd
+Position: Data Analyst
+
+Dear Hiring Manager,
+
+I am applying for the Data Analyst role at Example Ltd. Your
 payments dashboard work is the kind of problem I solve.
 
 I led a team of 6 and cut report time by 42% in 2025. I built SQL
 dashboards used by 300 staff each week.
 
-I would welcome a short call about how this fits Example Ltd.
-Thank you for reading.
+Thank you for considering my application. I remain keen on the
+Data Analyst role at Example Ltd, and I would welcome an interview
+to discuss how my experience fits your team.
+
+Sincerely,
+Candidate Name
+
+Resume Encl.
 """
 
 

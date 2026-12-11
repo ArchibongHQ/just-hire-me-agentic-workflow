@@ -13,6 +13,8 @@ from urllib.parse import urlparse
 from ._common import (content_words, issue, lines_missing, normalise,
                       numbers_in, paragraphs, sentences, sha256_text,
                       word_count)
+from .cover_letter import (check_cover_letter_structure,
+                           cover_letter_body_paragraphs)
 from .style import (check_banned_dash, check_no_detector_promise,
                     check_ste, humanize, mandatory_writing_pass,
                     rewrite_banned_dash)
@@ -231,24 +233,16 @@ _SIGNOFF = re.compile(r"^(kind regards|best regards|regards|sincerely|"
 
 
 def _body_paragraphs(letter):
-    paras = paragraphs(letter)
-    body = []
-    for i, para in enumerate(paras):
-        first = para.splitlines()[0].strip()
-        if i == 0 and _GREETING.match(first) and len(para.split()) <= 8:
-            continue
-        if _SIGNOFF.match(first) and len(para.split()) <= 10:
-            continue
-        if len(para.split()) <= 4 and i == len(paras) - 1:
-            continue          # signature name line
-        body.append(para)
-    return body
+    # Header contact and date lines, company and position lines,
+    # greeting, sign-off, signature, and enclosure never count.
+    return cover_letter_body_paragraphs(letter)
 
 
 def check_cover_length(letter, mode="standard", short_opt_in=False):
-    """Default: 3-4 body paragraphs. Greeting, sign-off, and signature
-    lines are not body paragraphs and do not count; this is the same
-    rule checklist item 5 enforces. Short mode: 200-250 words, and only
+    """Default: 3-4 body paragraphs. Header, company and position
+    lines, greeting, sign-off, signature, and enclosure are not body
+    paragraphs and do not count; this is the same rule checklist
+    item 5 enforces. One page at most either way. Short mode: 200-250 words, and only
     when the user opted in; otherwise the default rule still applies."""
     mode = (mode or "standard").lower()
     body = _body_paragraphs(letter)
@@ -263,10 +257,11 @@ def check_cover_length(letter, mode="standard", short_opt_in=False):
         return {"passed": ok, "mode": "short", "words": words,
                 "paragraphs": len(body),
                 "detail": f"{words} words (short mode target 200-250)"}
-    ok = 3 <= len(body) <= 4
+    ok = 3 <= len(body) <= 4 and words <= 450
     return {"passed": ok, "mode": "standard", "words": words,
             "paragraphs": len(body),
-            "detail": f"{len(body)} body paragraphs (default rule: 3-4)"}
+            "detail": f"{len(body)} body paragraphs (default rule: 3-4); "
+                      f"{words} words (one page at most, 450)"}
 
 
 def check_specificity(letter, company="", title="", master="",
@@ -290,12 +285,15 @@ def check_specificity(letter, company="", title="", master="",
     add("role_named", bool(title) and title.lower() in low,
         f"role '{title or 'not supplied'}' named")
     master_numbers = set(numbers_in(master))
-    letter_numbers = set(numbers_in(letter))
+    # Header contact details and the date are not claims; grounded
+    # specifics are judged on the body paragraphs only.
+    body_text = "\n\n".join(_body_paragraphs(letter))
+    letter_numbers = set(numbers_in(body_text))
     grounded = sorted(master_numbers & letter_numbers)
     master_lines = [ln.strip(" -*•") for ln in (master or "").splitlines()
                     if len(ln.strip()) > 20]
     named_work = [ln for ln in master_lines
-                  if len(content_words(ln) & content_words(letter)) >= 4]
+                  if len(content_words(ln) & content_words(body_text)) >= 4]
     specifics = len(grounded) + (1 if named_work else 0)
     add("grounded_specifics", specifics >= 2 or len(named_work) >= 2,
         f"grounded numbers: {grounded or 'none'}; master lines echoed: "
@@ -521,7 +519,9 @@ def reviewer_checks(master, packet, job=None, profile=None,
                             severity="error"))
     master_numbers = set(numbers_in(master)) | set(
         numbers_in(" ".join(str(v) for v in profile.values())))
-    ungrounded = sorted(set(numbers_in(cover)) - master_numbers)
+    # Header contact details and the letter date are not claims.
+    cover_body = "\n\n".join(_body_paragraphs(cover))
+    ungrounded = sorted(set(numbers_in(cover_body)) - master_numbers)
     if ungrounded:
         issues.append(issue(
             "ungrounded_numbers",
@@ -569,6 +569,17 @@ def reviewer_checks(master, packet, job=None, profile=None,
         short_opt_in=bool(profile.get("cover_letter_short_opt_in")))
     if cover and not cover_len["passed"]:
         issues.append(issue("cover_length", cover_len["detail"]))
+    structure = check_cover_letter_structure(
+        cover, company=str(job.get("company") or ""),
+        title=str(job.get("title") or job.get("role") or ""),
+        salary_asked=bool(job.get("salary_asked")
+                          or packet.get("salary_asked")))
+    if cover and not structure["passed"]:
+        issues.append(issue(
+            "cover_letter_structure",
+            structure["detail"] + "; rebuild the full letter with "
+            "build_cover_letter, a pitch fragment never sends",
+            severity="error"))
     spec = check_specificity(
         cover, company=str(job.get("company") or ""),
         title=str(job.get("title") or ""), master=master,
@@ -588,6 +599,7 @@ def reviewer_checks(master, packet, job=None, profile=None,
                      "missing_marked_not_hidden": len(missing_marked)},
         "ungrounded_numbers": ungrounded,
         "cover_length": cover_len,
+        "cover_structure": structure,
         "specificity": spec,
         "ste_passed": ste["passed"],
         "banned_dash": dash_gate,

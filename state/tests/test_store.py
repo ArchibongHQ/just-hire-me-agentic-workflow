@@ -401,5 +401,99 @@ class TestExportImport(StoreTestCase):
             bundle["settings"]["profile"]["nested"]["city"], "Lagos")
 
 
+
+class TestTrackerDetailMigration(StoreTestCase):
+    def test_v3_columns_present_and_editable(self):
+        job_id = self.store.save_job(self.make_job())
+        job = self.store.get_job(int(job_id))
+        for column in ("connections", "cover_letter_mode",
+                       "resume_variant", "resume_upload",
+                       "resume_form_filled", "latest_word",
+                       "latest_word_date", "contact_name",
+                       "contact_email", "shade", "priority", "flag"):
+            self.assertIn(column, job)
+        updated = self.store.update_job(
+            int(job_id), connections=["Ref A", "Exec B"],
+            cover_letter_mode="no option", resume_variant="light",
+            resume_upload="yes", resume_form_filled="indeed",
+            latest_word="Phone screen booked",
+            latest_word_date="2026-12-10", contact_name="Ref A",
+            contact_email="ref@example.com",
+            shade="Hiring froze, then reopened.", priority="high",
+            flag="referral pending")
+        self.assertEqual(updated["connections"], "Ref A; Exec B")
+        self.assertEqual(updated["cover_letter_mode"], "no option")
+        self.assertEqual(updated["resume_form_filled"], "Indeed")
+        self.assertEqual(updated["shade"],
+                         "Hiring froze, then reopened.")
+        self.assertEqual(updated["priority"], "high")
+
+    def test_v3_validation(self):
+        job_id = self.store.save_job(self.make_job())
+        for fields in ({"cover_letter_mode": "maybe"},
+                       {"resume_upload": "sort of"},
+                       {"resume_form_filled": "glassdoor"},
+                       {"priority": "urgent"},
+                       {"contact_email": "not-an-email"}):
+            with self.assertRaises(ValueError, msg=str(fields)):
+                self.store.update_job(int(job_id), **fields)
+        cleared = self.store.update_job(int(job_id), priority="")
+        self.assertIsNone(cleared["priority"])
+
+    def test_existing_v2_database_migrates_and_backfills(self):
+        # Build a v2-shaped database by hand, then open it: migration
+        # v3 must add the columns and backfill from packet/referral.
+        import sqlite3
+        from jaw_state.store import _SCHEMA_V1, _SCHEMA_V2
+        path = str(Path(self.tmp.name) / "old.db")
+        conn = sqlite3.connect(path)
+        conn.executescript(_SCHEMA_V1)
+        conn.executescript(_SCHEMA_V2)
+        conn.execute("INSERT INTO schema_migrations VALUES (1, 'x')")
+        conn.execute("INSERT INTO schema_migrations VALUES (2, 'x')")
+        conn.execute(
+            "INSERT INTO jobs(company, title, status, applied_at, "
+            "application_method, confirmation_text, created_at, "
+            "updated_at) VALUES ('Acme', 'PM', 'applied', "
+            "'2026-12-01', 'indeed', 'Received', 'x', 'x')")
+        conn.execute(
+            "INSERT INTO packets(job_id, tailored_resume, "
+            "cover_letter, ats_score, status, created_at, updated_at) "
+            "VALUES (1, 'CV', 'Dear team', 80, 'submitted', 'x', 'x')")
+        conn.execute(
+            "INSERT INTO referrals(job_id, person_name, company, "
+            "created_at, updated_at) VALUES (1, 'Ref A', 'Acme', "
+            "'x', 'x')")
+        conn.commit()
+        conn.close()
+        store = Store(path)
+        try:
+            self.assertEqual(store.init_db(), 3)
+            job = store.get_job(1)
+            self.assertEqual(job["connections"], "Ref A")
+            self.assertEqual(job["contact_name"], "Ref A")
+            self.assertIsNone(job["contact_email"])
+            self.assertEqual(job["cover_letter_mode"], "website")
+            self.assertEqual(job["resume_variant"],
+                             "tailored packet v1 (ATS 80)")
+            self.assertEqual(job["resume_upload"], "no")
+            self.assertEqual(job["resume_form_filled"], "Indeed")
+            self.assertEqual(job["latest_word"],
+                             "Application confirmed")
+            self.assertEqual(job["latest_word_date"], "2026-12-01")
+            self.assertEqual(job["priority"], "normal")
+            # Reopening is clean and keeps user edits.
+            store.update_job(1, shade="Real story.")
+        finally:
+            store.close()
+        store = Store(path)
+        try:
+            self.assertEqual(store.get_job(1)["shade"], "Real story.")
+            counts = store.backfill_tracker_details()
+            self.assertEqual(counts["jobs"], 1)
+            self.assertEqual(store.get_job(1)["shade"], "Real story.")
+        finally:
+            store.close()
+
 if __name__ == "__main__":
     unittest.main()

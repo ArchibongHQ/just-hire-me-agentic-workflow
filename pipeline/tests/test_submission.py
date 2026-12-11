@@ -115,13 +115,57 @@ class EmailTests(unittest.TestCase):
     def test_draft_builder(self):
         with tempfile.TemporaryDirectory() as tmp:
             draft = self.draft(tmp)
-            self.assertEqual(draft.subject, "Application for Analyst: "
-                                            "Example Candidate")
+            self.assertEqual(draft.subject,
+                             "Application: Analyst - Example Candidate")
             self.assertIn("Example Co", draft.body)
+            # The body is the full cover letter, never a fragment.
+            for needle in ("Dear Hiring Manager,", "Company: Example Co",
+                           "Position: Analyst", "Thank you",
+                           "interview", "Sincerely,", "Resume Encl."):
+                self.assertIn(needle, draft.body)
+            self.assertTrue(draft.cover_letter_check["passed"],
+                            draft.cover_letter_check)
             self.assertTrue(draft.requires_user_approval)
             self.assertFalse(draft.approved_by_user)
             with self.assertRaises(ValueError):
                 build_email_draft({"apply_email": "not-an-email"}, {})
+
+    def test_fragment_cover_text_is_wrapped_and_jd_subject_kept(self):
+        fragment = ("I rebuilt a marketplace dispatch and pricing "
+                    "engine that cut late deliveries by a fifth.\n\n"
+                    "Peter Example\npeter@example.com")
+        draft = build_email_draft(
+            {"title": "Product Manager", "company": "OmniRetail",
+             "apply_email": "jobs@omniretail.example",
+             "jd_subject": "PM application ref 7"},
+            {"full_name": "Peter Example",
+             "email": "peter@example.com"},
+            cover_letter_text=fragment, date_value="2026-12-11")
+        self.assertEqual(draft.subject, "PM application ref 7")
+        self.assertIn("Dear Hiring Manager,", draft.body)
+        self.assertIn("11 December 2026", draft.body)
+        self.assertIn("Sincerely,", draft.body)
+        self.assertTrue(draft.cover_letter_check["passed"])
+
+    def test_send_refuses_fragment_body(self):
+        FakeSmtp.instances = []
+        with tempfile.TemporaryDirectory() as tmp:
+            draft = self.draft(tmp)
+            draft.body = ("I rebuilt a marketplace dispatch and "
+                          "pricing engine.\n\nExample Candidate\n"
+                          "candidate@example.com")
+            draft.approved_by_user = True
+            draft.approved_at = "2026-12-11T12:00:00+00:00"
+            config = SmtpConfig(host="smtp.example.com",
+                                username="candidate@example.com")
+            with self.assertRaises(EmailSendRefused) as caught:
+                send_email_draft(
+                    draft, config, user_token=TOKEN,
+                    expected_token_hash=hash_token(TOKEN),
+                    smtp_factory=lambda cfg: FakeSmtp(cfg))
+            self.assertIn("cover letter structure failed",
+                          str(caught.exception))
+            self.assertEqual(FakeSmtp.instances, [])
 
     def test_send_gated_by_approval_and_token_mock_smtp(self):
         FakeSmtp.instances = []

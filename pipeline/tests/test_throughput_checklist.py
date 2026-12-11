@@ -112,12 +112,67 @@ class ChecklistPrecisionTests(unittest.TestCase):
         self.assertTrue(cc.apply_route(
             "https://boards.greenhouse.io/acme/jobs/1")["passed"])
 
+    COMPLIANT_COVER = (
+        "Example Candidate\n"
+        "candidate@example.com | +100 555 0100\n"
+        "11 December 2026\n"
+        "Company: Acme\n"
+        "Position: Product Manager\n\n"
+        "Dear Hiring Manager,\n\n"
+        "I am applying for the Product Manager role at Acme. The "
+        "role excites me because the work matches my record.\n\n"
+        "I built the payments roadmap at Acme and cut failed "
+        "payments by a fifth.\n\n"
+        "Thank you for considering my application. I remain keen "
+        "on the Product Manager role at Acme, and I would welcome "
+        "an interview to discuss the fit.\n\n"
+        "Sincerely,\nExample Candidate\n\n"
+        "Resume Encl.")
+
     def test_writing_ignores_master_only_banned_phrase(self):
-        cover = "Dear team,\n\nI built the payments roadmap at Acme.\n\nRegards"
+        cover = self.COMPLIANT_COVER
         resume = "Passionate about payments. Led roadmap work for years."
-        self.assertTrue(cc.writing_check(cover, resume, BANNED)["passed"])
-        bad = "Dear team,\n\nI am passionate about this role.\n\nRegards"
-        self.assertFalse(cc.writing_check(bad, resume, BANNED)["passed"])
+        result = cc.writing_check(cover, resume, BANNED,
+                                  company="Acme",
+                                  title="Product Manager")
+        self.assertTrue(result["passed"], result["detail"])
+        bad = cover.replace("I built the payments roadmap",
+                            "I am passionate about the payments roadmap")
+        self.assertFalse(cc.writing_check(
+            bad, resume, BANNED, company="Acme",
+            title="Product Manager")["passed"])
+
+    def test_writing_item_hard_fails_pitch_fragment(self):
+        # The defective body: pitch first, name and contact last, no
+        # greeting, header, date, closing, thanks, invite, sign-off.
+        fragment = (
+            "I rebuilt a marketplace dispatch and pricing engine "
+            "that cut late deliveries by a fifth.\n\n"
+            "Peter Example\npeter@example.com")
+        result = cc.writing_check(fragment, "resume", BANNED,
+                                  company="OmniRetail",
+                                  title="Product Manager")
+        self.assertFalse(result["passed"])
+        for failure in ("greeting", "date_present", "closing_thanks",
+                        "interview_invite", "sign_off_sincerely"):
+            self.assertIn(failure, result["structure_failures"])
+        self.assertIn("pitch fragment", result["detail"])
+
+    def test_writing_item_salary_and_length_gates(self):
+        cover = self.COMPLIANT_COVER.replace(
+            "Thank you for considering",
+            "My salary expectation is firm. Thank you for considering")
+        result = cc.writing_check(cover, "resume", BANNED,
+                                  company="Acme",
+                                  title="Product Manager")
+        self.assertFalse(result["passed"])
+        self.assertIn("no_salary_unless_asked",
+                      result["structure_failures"])
+        asked = cc.writing_check(cover, "resume", BANNED,
+                                 company="Acme",
+                                 title="Product Manager",
+                                 salary_asked=True)
+        self.assertTrue(asked["passed"], asked["detail"])
 
     def test_writing_banned_dash_fails_anywhere(self):
         cover = "Dear team,\n\nRoadmap " + chr(0x2014) + " payments.\n\nRegards"
