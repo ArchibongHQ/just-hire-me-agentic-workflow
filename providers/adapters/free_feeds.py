@@ -1,0 +1,550 @@
+"""Keyless free-feed job adapters: Himalayas, RemoteOK, Arbeitnow.
+
+The zero-cost filler lane. All three feeds are public JSON endpoints
+that need no key; they lean remote and have no city-level on-site
+depth, so they widen a hunt rather than replace the primary lane.
+Every row names its provider and the ``free_feeds`` tier.
+
+Attribution terms (binding -- keep the source link on every row):
+
+* **Himalayas** -- link back to himalayas.app, name Himalayas as the
+  source, and send Apply to the feed's ``applicationLink``. Do not
+  resubmit its jobs to other job boards or aggregators.
+* **RemoteOK** -- link back to the Remote OK job URL with a followed
+  (not ``nofollow``) link and name Remote OK as the source. Do not
+  use its logo.
+* **Arbeitnow** -- free public API, link back appreciated; do not
+  abuse it (one page per hunt). Its listing ``url`` is kept as
+  ``source_url`` for attribution; ``apply_url`` is that URL plus
+  ``/apply``, which redirects to the employer's ATS.
+
+Salary and apply URL are mapped wherever the feed states them.
+Arbeitnow states no salary, so its rows carry ``salary_* = None`` --
+never invented. RemoteOK salaries are USD. Himalayas salary periods
+are annualised (JobRow carries no period field).
+
+Feeds return broad recent listings, so rows are filtered client-side
+against the query: title relevance (a query title's words mostly
+present, not a single shared word), posting age within ``days`` when
+a date is stated, and remote-only when the query asks for it.
+
+Transport is injectable: ``transport(method, url, headers, body)``
+returning a parsed JSON payload (dict/list) or raw bytes/str. Tests
+pass a fake; the default uses ``urllib``. Parsing is pure and
+fixture-tested offline; no test touches the network.
+"""
+
+from __future__ import annotations
+
+import inspect
+import json
+import re
+import unicodedata
+import urllib.error
+import urllib.parse
+import urllib.request
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+
+try:  # Sibling-owned foundation; fall back to a local mirror.
+    from ..base import JobRow  # type: ignore
+except Exception:  # pragma: no cover - exercised until base lands
+    try:
+        from providers.base import JobRow  # type: ignore
+    except Exception:
+
+        @dataclass
+        class JobRow:  # type: ignore[no-redef]
+            title: str = ""
+            company: str = ""
+            location: str | None = None
+            remote: bool = False
+            salary_min: float | None = None
+            salary_max: float | None = None
+            salary_currency: str | None = None
+            date_posted: str | None = None
+            apply_url: str | None = None
+            source_url: str | None = None
+            provider: str = ""
+            tier: str = ""
+            is_recruiter: bool = False
+
+
+
+try:
+    from ..jobs import JobQuery  # type: ignore
+except Exception:
+    try:
+        from providers.jobs import JobQuery  # type: ignore
+    except Exception:  # pragma: no cover - local mirror
+
+        @dataclass
+        class JobQuery:  # type: ignore[no-redef]
+            titles: list = field(default_factory=list)
+            city: str | None = None
+            country_code: str | None = None
+            remote: bool = False
+            days: int = 30
+            sort: str = "fit"
+            limit: int = 30
+
+
+TIER = "free_feeds"  # registry tier
+
+ATTRIBUTION = {
+    "himalayas": {
+        "name": "Himalayas",
+        "url": "https://himalayas.app",
+        "terms": ("Link back to himalayas.app and name Himalayas as "
+                  "the source; send Apply to applicationLink; do not "
+                  "resubmit jobs to other boards or aggregators."),
+    },
+    "remoteok": {
+        "name": "Remote OK",
+        "url": "https://remoteok.com",
+        "terms": ("Link back to the Remote OK job URL with a "
+                  "followed (not nofollow) link and name Remote OK "
+                  "as the source; do not use its logo."),
+    },
+    "arbeitnow": {
+        "name": "Arbeitnow",
+        "url": "https://www.arbeitnow.com",
+        "terms": ("Free public API; link back to the Arbeitnow "
+                  "listing and do not abuse the endpoint."),
+    },
+}
+
+HIMALAYAS_SEARCH_URL = "https://himalayas.app/jobs/api/search"
+REMOTEOK_API_URL = "https://remoteok.com/api"
+ARBEITNOW_API_URL = "https://www.arbeitnow.com/api/job-board-api"
+
+_PERIOD_MULTIPLIERS = {
+    "yearly": 1, "year": 1, "annual": 1, "annually": 1,
+    "monthly": 12, "month": 12,
+    "weekly": 52, "week": 52,
+    "daily": 260, "day": 260,
+    "hourly": 2080, "hour": 2080,
+}
+
+# Words that carry no role signal on their own; a title sharing only
+# one of these with the query is not a match.
+# Seniority and filler only. Role nouns (manager, analyst...) stay
+# signal, so "Product Designer" does not match a "Product Manager"
+# hunt on the single shared word "product".
+_GENERIC_WORDS = {
+    "senior", "junior", "lead", "principal", "staff", "head",
+    "chief", "intern", "trainee", "remote",
+    "the", "and", "for", "of", "a", "an",
+}
+
+
+class FreeFeedError(RuntimeError):
+    """A free-feed request failed (HTTP error or bad payload)."""
+
+
+def make_row(**kwargs):
+    """Build a JobRow, tolerating field drift in base.py."""
+    params = inspect.signature(JobRow).parameters
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD
+           for p in params.values()):
+        return JobRow(**kwargs)
+    return JobRow(**{k: v for k, v in kwargs.items() if k in params})
+
+
+def _get(obj, name, default=None):
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def coerce_query(query):
+    if query is None:
+        query = {}
+    titles = _get(query, "titles") or _get(query, "title") or []
+    if isinstance(titles, str):
+        titles = [titles]
+    return {
+        "titles": [str(t).strip() for t in titles if str(t).strip()],
+        "city": _get(query, "city"),
+        "country_code": (_get(query, "country_code")
+                         or _get(query, "country")),
+        "remote": bool(_get(query, "remote", False)),
+        "days": _get(query, "days", 30),
+        "sort": str(_get(query, "sort", "relevance") or "relevance"),
+        "limit": _get(query, "limit"),
+    }
+
+
+def _tokens(text):
+    text = unicodedata.normalize("NFKD", str(text or ""))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return [t for t in re.split(r"[^a-z0-9+#]+", text.lower()) if t]
+
+
+def title_matches(title, query_titles):
+    """True when a feed title is relevant to a query title.
+
+    Relevant means most of a query title's signal words are present
+    (all of them, or all but one for longer titles). Sharing a single
+    generic word -- "Manager" in "Project Manager" for a "Product
+    Manager" hunt -- is not a match. No query titles means no filter.
+    """
+    if not query_titles:
+        return True
+    title_tokens = set(_tokens(title))
+    for query_title in query_titles:
+        signal = [t for t in _tokens(query_title)
+                  if t not in _GENERIC_WORDS]
+        if not signal:
+            signal = _tokens(query_title)
+        if not signal:
+            continue
+        present = sum(1 for t in signal if t in title_tokens)
+        needed = len(signal) if len(signal) <= 2 else len(signal) - 1
+        if present >= needed and present > 0:
+            return True
+    return False
+
+
+def _num(value):
+    if value is None or value == "":
+        return None
+    try:
+        number = float(str(value).replace(",", "").replace("$", ""))
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+def _annualised(low, high, period):
+    multiplier = _PERIOD_MULTIPLIERS.get(
+        str(period or "yearly").strip().lower(), 1)
+    if low is not None:
+        low *= multiplier
+    if high is not None:
+        high *= multiplier
+    if low is not None and high is not None and low > high:
+        low, high = high, low
+    return low, high
+
+
+def _iso_date(value):
+    """Normalise epoch seconds / ISO strings to YYYY-MM-DD or None."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)) or (
+            isinstance(value, str) and value.strip().isdigit()
+            and len(value.strip()) >= 9):
+        try:
+            moment = datetime.fromtimestamp(float(value),
+                                            tz=timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+        return moment.date().isoformat()
+    text = str(value).strip()
+    match = re.match(r"(\d{4}-\d{2}-\d{2})", text)
+    return match.group(1) if match else None
+
+
+def _payload_items(payload, *keys):
+    if isinstance(payload, (bytes, bytearray)):
+        payload = payload.decode("utf-8", errors="replace")
+    if isinstance(payload, str):
+        payload = json.loads(payload) if payload.strip() else {}
+    if isinstance(payload, list):
+        return payload
+    if isinstance(payload, dict):
+        for key in keys:
+            if isinstance(payload.get(key), list):
+                return payload[key]
+    return []
+
+
+def _filter_rows(rows, query, now=None):
+    """Client-side title / age / remote filter, then the limit cap."""
+    q = coerce_query(query)
+    now = now or datetime.now(timezone.utc)
+    kept = []
+    for row in rows:
+        if not title_matches(_get(row, "title"), q["titles"]):
+            continue
+        if q["remote"] and not _get(row, "remote"):
+            continue
+        if q["days"] is not None and _get(row, "date_posted"):
+            try:
+                posted = datetime.fromisoformat(
+                    str(_get(row, "date_posted"))[:10]).replace(
+                        tzinfo=timezone.utc)
+            except ValueError:
+                posted = None
+            if posted is not None and posted < now - timedelta(
+                    days=int(q["days"])):
+                continue
+        kept.append(row)
+    if q["limit"] is not None:
+        kept = kept[:int(q["limit"])]
+    return kept
+
+
+# ------------------------------------------------------------------
+# Himalayas
+# ------------------------------------------------------------------
+
+def build_himalayas_url(query=None):
+    q = coerce_query(query)
+    params = {}
+    if q["titles"]:
+        params["q"] = q["titles"][0]
+    if q["country_code"]:
+        params["country"] = str(q["country_code"]).strip().upper()
+    params["limit"] = "20"  # feed caps at 20 per request
+    return f"{HIMALAYAS_SEARCH_URL}?{urllib.parse.urlencode(params)}"
+
+
+def parse_himalayas(payload):
+    rows = []
+    for item in _payload_items(payload, "jobs", "data", "results"):
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        company = str(item.get("companyName") or item.get("company")
+                      or "").strip()
+        if not title and not company:
+            continue
+        salary = item.get("salary") if isinstance(
+            item.get("salary"), dict) else {}
+        low = _num(item.get("minSalary", salary.get("min")))
+        high = _num(item.get("maxSalary", salary.get("max")))
+        low, high = _annualised(
+            low, high,
+            item.get("salaryPeriod") or salary.get("period"))
+        currency = item.get("currency") or salary.get("currency")
+        restrictions = (item.get("locationRestrictions")
+                        or item.get("locations") or [])
+        if isinstance(restrictions, list) and restrictions:
+            location = "Remote (" + ", ".join(
+                str(r) for r in restrictions) + ")"
+        else:
+            location = "Remote"
+        apply_url = (item.get("applicationLink")
+                     or item.get("applicationUrl")
+                     or item.get("apply_url"))
+        source_url = (item.get("guid") or item.get("url")
+                      or apply_url)
+        rows.append(make_row(
+            title=title, company=company, location=location,
+            remote=True, salary_min=low, salary_max=high,
+            salary_currency=(str(currency).upper()
+                             if currency and (low or high) else None),
+            date_posted=_iso_date(item.get("pubDate")
+                                  or item.get("publishedAt")
+                                  or item.get("date_posted")),
+            apply_url=str(apply_url) if apply_url else None,
+            source_url=str(source_url) if source_url else None,
+            provider="himalayas", tier=TIER, is_recruiter=False))
+    return rows
+
+
+# ------------------------------------------------------------------
+# RemoteOK
+# ------------------------------------------------------------------
+
+def build_remoteok_url(query=None):
+    return REMOTEOK_API_URL
+
+
+def parse_remoteok(payload):
+    rows = []
+    for item in _payload_items(payload, "jobs", "data"):
+        # First array element is the legal/attribution notice.
+        if not isinstance(item, dict) or not (
+                item.get("position") or item.get("title")):
+            continue
+        title = str(item.get("position") or item.get("title")
+                    or "").strip()
+        company = str(item.get("company") or "").strip()
+        low, high = _annualised(_num(item.get("salary_min")),
+                                _num(item.get("salary_max")), "yearly")
+        location = str(item.get("location") or "").strip() or "Remote"
+        apply_url = item.get("apply_url") or item.get("url")
+        source_url = item.get("url") or apply_url
+        rows.append(make_row(
+            title=title, company=company, location=location,
+            remote=True, salary_min=low, salary_max=high,
+            salary_currency="USD" if (low or high) else None,
+            date_posted=_iso_date(item.get("date")
+                                  or item.get("epoch")),
+            apply_url=str(apply_url) if apply_url else None,
+            source_url=str(source_url) if source_url else None,
+            provider="remoteok", tier=TIER, is_recruiter=False))
+    return rows
+
+
+# ------------------------------------------------------------------
+# Arbeitnow
+# ------------------------------------------------------------------
+
+def build_arbeitnow_url(query=None, page=1):
+    params = {"page": str(int(page))}
+    return f"{ARBEITNOW_API_URL}?{urllib.parse.urlencode(params)}"
+
+
+def parse_arbeitnow(payload):
+    rows = []
+    for item in _payload_items(payload, "data", "jobs", "results"):
+        if not isinstance(item, dict):
+            continue
+        title = str(item.get("title") or "").strip()
+        company = str(item.get("company_name") or item.get("company")
+                      or "").strip()
+        if not title and not company:
+            continue
+        # No salary field in this feed; map it only if ever stated.
+        low, high = _annualised(_num(item.get("salary_min")),
+                                _num(item.get("salary_max")),
+                                item.get("salary_period"))
+        currency = item.get("salary_currency")
+        source_url = item.get("url")
+        apply_url = item.get("apply_url") or (
+            str(source_url).rstrip("/") + "/apply"
+            if source_url else None)
+        location = str(item.get("location") or "").strip() or None
+        remote = bool(item.get("remote"))
+        if remote and not location:
+            location = "Remote"
+        rows.append(make_row(
+            title=title, company=company, location=location,
+            remote=remote, salary_min=low, salary_max=high,
+            salary_currency=(str(currency).upper()
+                             if currency and (low or high) else None),
+            date_posted=_iso_date(item.get("created_at")
+                                  or item.get("date_posted")),
+            apply_url=str(apply_url) if apply_url else None,
+            source_url=str(source_url) if source_url else None,
+            provider="arbeitnow", tier=TIER, is_recruiter=False))
+    return rows
+
+
+# ------------------------------------------------------------------
+# Adapters
+# ------------------------------------------------------------------
+
+def default_transport(method, url, headers, body):
+    """Stdlib urllib transport. Returns the parsed JSON payload."""
+    request = urllib.request.Request(url, headers=headers,
+                                     method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            text = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        raise FreeFeedError(
+            f"free feed returned HTTP {exc.code} for {url}") from exc
+    except urllib.error.URLError as exc:
+        raise FreeFeedError(
+            f"free feed request failed for {url}: {exc.reason}") \
+            from exc
+    try:
+        return json.loads(text) if text.strip() else {}
+    except json.JSONDecodeError as exc:
+        raise FreeFeedError(
+            f"free feed returned invalid JSON for {url}") from exc
+
+
+_HEADERS = {"Accept": "application/json",
+            "User-Agent": "just-hire-me/0.4 (+free-feed adapter)"}
+
+
+class _FeedAdapter:
+    provider_id = ""
+    tier = TIER
+    cost_rank = 0  # registry waterfall order: cheapest first
+    attribution = None
+
+    def __init__(self, transport=None):
+        self.transport = transport or default_transport
+        self.attribution = ATTRIBUTION.get(self.provider_id)
+
+    def is_connected(self):
+        return True  # keyless
+
+    def _fetch(self, url):
+        return self.transport("GET", url, dict(_HEADERS), None)
+
+
+class HimalayasAdapter(_FeedAdapter):
+    provider_id = "himalayas"
+
+    def search(self, query=None, now=None):
+        payload = self._fetch(build_himalayas_url(query))
+        return _filter_rows(parse_himalayas(payload), query, now=now)
+
+
+class RemoteOKAdapter(_FeedAdapter):
+    provider_id = "remoteok"
+
+    def search(self, query=None, now=None):
+        payload = self._fetch(build_remoteok_url(query))
+        return _filter_rows(parse_remoteok(payload), query, now=now)
+
+
+class ArbeitnowAdapter(_FeedAdapter):
+    provider_id = "arbeitnow"
+
+    def search(self, query=None, now=None):
+        payload = self._fetch(build_arbeitnow_url(query))
+        return _filter_rows(parse_arbeitnow(payload), query, now=now)
+
+
+class FreeFeedsAdapter:
+    """All three keyless feeds as one lane.
+
+    One feed failing does not sink the lane: its error is recorded
+    in ``last_errors`` (provider id -> message) and the other feeds'
+    rows are returned.
+    """
+
+    provider_id = "free_feeds"
+    tier = TIER
+    cost_rank = 0
+    attribution = ATTRIBUTION
+
+    def __init__(self, transport=None, adapters=None):
+        self.adapters = adapters or [
+            HimalayasAdapter(transport=transport),
+            RemoteOKAdapter(transport=transport),
+            ArbeitnowAdapter(transport=transport),
+        ]
+        self.last_errors = {}
+
+    def is_connected(self):
+        return True  # keyless
+
+    def search(self, query=None, now=None):
+        self.last_errors = {}
+        rows = []
+        unbounded = coerce_query(query)
+        unbounded["limit"] = None  # cap once, on the combined lane
+        for adapter in self.adapters:
+            try:
+                rows.extend(adapter.search(unbounded, now=now))
+            except Exception as exc:  # one feed down, lane stays up
+                self.last_errors[adapter.provider_id] = str(exc)
+        q = coerce_query(query)
+        if q["limit"] is not None:
+            rows = rows[:int(q["limit"])]
+        return rows
+
+
+# Aliases for registry/coordinator wiring.
+FreeFeedsProvider = FreeFeedsAdapter
+Adapter = FreeFeedsAdapter
+FEED_ADAPTERS = {
+    "himalayas": HimalayasAdapter,
+    "remoteok": RemoteOKAdapter,
+    "arbeitnow": ArbeitnowAdapter,
+}
+
+
+def search_jobs(query=None, transport=None, now=None):
+    """One-shot convenience wrapper over all three feeds."""
+    return FreeFeedsAdapter(transport=transport).search(query, now=now)
