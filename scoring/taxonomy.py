@@ -60,7 +60,7 @@ def classify_role_family(title: str,
                          taxonomy: Optional[dict] = None) -> dict:
     """Best family for a title: ``{family, matched_keyword}``.
 
-    ``family`` is None when nothing matches — unknown stays unknown.
+    ``family`` is None when nothing matches, unknown stays unknown.
     """
     families = taxonomy or DEFAULT_ROLE_FAMILIES
     low = f" {(title or '').lower()} "

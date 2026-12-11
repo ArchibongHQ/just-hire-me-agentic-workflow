@@ -6,7 +6,7 @@
 
 Validates first, strips any secret-looking keys, and refuses an invalid
 bundle. Importing replaces/merges according to the state store's own
-import_json semantics — check its docs before importing over live data.
+import_json semantics, check its docs before importing over live data.
 Take an export of the target first if it holds anything you care about.
 """
 import argparse

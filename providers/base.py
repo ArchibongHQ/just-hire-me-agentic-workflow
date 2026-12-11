@@ -172,9 +172,9 @@ class BudgetGuard:
 
     A call is "paid" when it costs credits and/or money. Free calls
     (keyless feeds, catalogue reads, credit-balance checks) always pass.
-    Credit spend draws first on ``free_credit_cap`` — an explicit cap on
+    Credit spend draws first on ``free_credit_cap``, an explicit cap on
     credits from a provider's free-tier allowance, which may be spent
-    with reporting — then on ``cap_credits`` (paid credits). Money
+    with reporting, then on ``cap_credits`` (paid credits). Money
     (``cap_cents``) is separate and stays zero until the user approves
     spend. All caps default to zero: no cap set, no credit call runs.
     ``authorize`` decides before a call, ``record`` books the actual

@@ -2,17 +2,17 @@
 
 One key (or one hosted MCP connection) reaches several capabilities:
 
-- ``jobs_search`` — normalised job rows (title/company/location/remote/
+- ``jobs_search``, normalised job rows (title/company/location/remote/
   posted date/apply link/status), ``max_credits`` capped.
-- ``people_company_search`` / ``people_company_enrich`` — exec finding
+- ``people_company_search`` / ``people_company_enrich``, exec finding
   and verified work email via Firecrawl's provider waterfall.
-- ``alexandria_library_read`` — raw provider routes: Hirebase and
+- ``alexandria_library_read``, raw provider routes: Hirebase and
   BlitzAPI job search, Hirebase salary benchmark, Apollo people match
   (fallback), HarvestAPI LinkedIn posts. ``alexandria_library_search``
   (the catalogue) is free; provider calls bill Firecrawl credits per
   provider rate (for example Hirebase jobs 2 credits/job returned,
   Hirebase salary benchmark 168 credits/report, HarvestAPI profile
-  posts 4 credits/call — rates read from the Alexandria contracts).
+  posts 4 credits/call, rates read from the Alexandria contracts).
 
 Transport, in order: an injected callable (tests), the hosted-MCP
 subprocess client when present on disk, else direct HTTPS JSON-RPC to
@@ -23,7 +23,7 @@ Every credit-spending call is budget-guarded and passes an explicit
 ``max_credits`` cap where the tool supports one. The default guard cap
 is zero, so nothing spends until a free-tier credit cap (reported) or a
 paid cap is set. Results name their tier, e.g. ``firecrawl:jobs_search``
-or ``firecrawl:alexandria/hirebase`` — never a silent downgrade.
+or ``firecrawl:alexandria/hirebase``, never a silent downgrade.
 """
 
 from __future__ import annotations
@@ -581,7 +581,7 @@ class FirecrawlAdapter:
     # -- salary --------------------------------------------------------
     def benchmark(self, query: SalaryQuery) -> SalaryBenchmark:
         """Hirebase salary benchmark via Alexandria (168 credits/report
-        at contract rate — the budget cap must cover it, so this never
+        at contract rate, the budget cap must cover it, so this never
         runs by accident on a small free-tier cap)."""
         tier = "firecrawl:alexandria/hirebase"
         options = {}

@@ -1,7 +1,7 @@
 """Ghost-job risk score.
 
 Some postings exist to collect resumes, signal growth, or satisfy a
-process — nobody is being hired into them. No single signal proves
+process, nobody is being hired into them. No single signal proves
 that, so this score adds up weak signals (old posting, repeated
 reposts, evergreen "talent pool" language, thin content, no named
 company, no pay, aggregator-only route) into a 0-100 risk with the

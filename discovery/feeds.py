@@ -48,7 +48,7 @@ def _split_company_title(raw_title, default_company):
     title = (raw_title or "").strip()
     if default_company:
         return default_company, title
-    match = re.match(r"^(.{2,60}?)\s*[:|–-]\s+(.+)$", title)
+    match = re.match(r"^(.{2,60}?)\s*[:|\u2013-]\s+(.+)$", title)
     if match and len(match.group(1).split()) <= 6:
         return match.group(1).strip(), match.group(2).strip()
     match = re.match(r"^(.+?)\s+at\s+(.{2,60})$", title, re.IGNORECASE)

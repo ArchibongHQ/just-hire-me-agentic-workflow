@@ -15,7 +15,7 @@ Server discovery, in order:
   2. ../mcp-server/             (server.py, main.py, __main__.py,
                                  jaw_mcp_server.py, mcp_server.py, app.py,
                                  or a single *.py whose name contains "server")
-  3. ./stub_server.py           (bundled STUB — clearly reported as such)
+  3. ./stub_server.py           (bundled STUB, clearly reported as such)
 
 Usage:
   python3 run_conformance.py [--http-port 8765] [--command "..."] [--timeout 20]
@@ -50,7 +50,7 @@ results = []
 
 def report(status, step, detail=""):
     results.append((status, step))
-    print(f"{status:4}  {step}" + (f" — {detail}" if detail else ""), flush=True)
+    print(f"{status:4}  {step}" + (f", {detail}" if detail else ""), flush=True)
 
 
 def find_server_command(cli_command):
@@ -249,7 +249,7 @@ def main():
     is_stub = "STUB" in source
     print(f"Server: {' '.join(command)}  [{source}]")
     if is_stub:
-        print("NOTE: ../mcp-server not found — running against the bundled STUB. "
+        print("NOTE: ../mcp-server not found, running against the bundled STUB. "
               "This proves the harness, not the real server.")
 
     env = dict(os.environ)

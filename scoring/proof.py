@@ -1,6 +1,6 @@
 """Proof-fit: does the master evidence prove what the JD asks for?
 
-Job descriptions ask for proof in recognisable ways — shipped work,
+Job descriptions ask for proof in recognisable ways, shipped work,
 metrics, a portfolio, case studies, named tools. This module finds
 those proof demands in the description and checks each against the
 user's master evidence text. The score is coverage of demanded
@@ -65,7 +65,7 @@ def _evidenced(term: str, master_low: str,
 def proof_fit(jd_text: str, master_text: str,
               profile: Optional[dict] = None) -> dict:
     """Coverage score 0-100; None when the JD demands no proof terms
-    (nothing to judge — excluded from fit, not scored as zero)."""
+    (nothing to judge, excluded from fit, not scored as zero)."""
     extra = (profile or {}).get("proof_terms")
     demanded = demanded_proof(jd_text, extra)
     if not demanded:

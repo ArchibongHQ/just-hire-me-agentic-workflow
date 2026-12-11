@@ -1,7 +1,7 @@
 """Screenshot receipt helper.
 
 Spec: every submission attempt that reaches a page should leave a
-receipt — a screenshot plus a JSON sidecar naming the job, outcome,
+receipt, a screenshot plus a JSON sidecar naming the job, outcome,
 URL, timestamp, and confirmation/blocked wording. Receipts are proof
 for the user, stored locally, never uploaded by this module. Screenshots
 can contain personal data from the form, so the sidecar records that

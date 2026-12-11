@@ -75,7 +75,7 @@ def apply_approved_proposals(applications, proposals, approved_ids, *,
     """Apply only the proposals the user approved, by id.
 
     Returns new row dicts; inputs are not mutated. Refuses outright
-    without an explicit user approval flag — a batch is never applied
+    without an explicit user approval flag, a batch is never applied
     silently.
     """
     if user_approved is not True:

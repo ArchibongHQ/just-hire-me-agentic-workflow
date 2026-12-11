@@ -4,7 +4,7 @@ Applying to everything dilutes quality and burns the user's review
 time. Selection takes the best-fitting roles first under a daily
 cap, with optional per-band caps (for example, few stretch roles)
 and a per-company cap. Everything not selected is returned as
-deferred with a reason — capped roles wait, they do not vanish.
+deferred with a reason, capped roles wait, they do not vanish.
 
 Outcome tracking summarises what happened by fit band and channel,
 so caps and weights can be tuned from evidence.

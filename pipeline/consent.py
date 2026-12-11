@@ -254,7 +254,7 @@ def evaluate_auto_apply(consent: AutoApplyConsent, candidate: dict,
     duplicate (bool). Every failed condition adds a named reason; the
     decision is allowed only with zero reasons. An allowed decision
     names its approval basis (``user_approved_role`` for L2,
-    ``user_opt_in`` for L3) — never "automation".
+    ``user_opt_in`` for L3), never "automation".
     """
     now_dt = _parse_dt(now) or datetime.now(timezone.utc)
     candidate = candidate or {}

@@ -216,7 +216,7 @@ def shorten_title(title):
     three words. Returns "" for an empty title.
     """
     text = re.sub(r"[,/|()\[\]]", " ", str(title or ""))
-    words = [w for w in text.split() if w.strip("-–—")]
+    words = [w for w in text.split() if w.strip("-\u2013\u2014")]
     return " ".join(words[:3])
 
 

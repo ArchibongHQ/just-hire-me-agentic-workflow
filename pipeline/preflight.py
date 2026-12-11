@@ -9,7 +9,7 @@ never guessed around:
 - Required fields with no known answer (never guessed).
 - Required sensitive questions (identity, health, protected traits,
   government IDs): always the user's to answer. Optional sensitive
-  questions are warnings — leave them blank, do not answer them.
+  questions are warnings, leave them blank, do not answer them.
 - Vision-only forms (canvas/image-only, no accessible fields).
 - Missing required uploads, salary fields with no supplied answer.
 

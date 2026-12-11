@@ -5,7 +5,7 @@ its weight, its point cap, the points it actually contributed, and
 the reasons behind its score. Nothing is a black box: a user can
 see exactly which component dragged a role down and change the
 weights. Components with no data (no pay stated, no proof demanded)
-are excluded and the remaining weights renormalised — missing data
+are excluded and the remaining weights renormalised, missing data
 is shown as missing, never averaged in as a silent 50.
 
 Ghost risk is a penalty, capped, applied after the weighted sum.

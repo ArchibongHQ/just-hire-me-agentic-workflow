@@ -1,6 +1,6 @@
 """Route realism: can this person actually take this job?
 
-Profile-driven and generic — no region is hardcoded. The profile
+Profile-driven and generic, no region is hardcoded. The profile
 states where the user is, where they may work, and what routes they
 accept::
 
@@ -32,7 +32,7 @@ _RESTRICTED_RE = re.compile(
     r"authori[sz]ed\s+to\s+work\s+in)\b", re.I)
 _WORLDWIDE_RE = re.compile(
     r"\b(worldwide|work\s+from\s+anywhere|globally\s+remote|"
-    r"remote\s*[-–—]?\s*global)\b", re.I)
+    r"remote\s*[-\u2013\u2014]?\s*global)\b", re.I)
 _SPONSOR_RE = re.compile(r"\b(sponsor\w*|relocation\s+(package|support|"
                          r"assistance))\b", re.I)
 

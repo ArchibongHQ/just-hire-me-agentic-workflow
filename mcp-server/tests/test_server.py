@@ -610,7 +610,7 @@ class TestProviderReadTools(ToolCase):
         self.assertIn("stored_board", top["tiers_used"])
         best = self.ok("best_paying_jobs", {"fetch": False})
         self.assertEqual(best["rows"][0]["salary"],
-                         "USD 100,000–140,000")
+                         "USD 100,000-140,000")
         # Read-only: the role still awaits the user's approval.
         state = self.ok("get_workflow_state")
         self.assertEqual(len(state["awaiting_approval"]), 1)
