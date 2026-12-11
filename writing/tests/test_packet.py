@@ -246,5 +246,37 @@ class ReviewerTests(unittest.TestCase):
         self.assertIn("87%", result["ungrounded_numbers"])
 
 
+
+class AddOnlyHardeningPacketTests(unittest.TestCase):
+    def test_renamed_heading_and_cut_fail_diff_proof_exact(self):
+        renamed = MASTER.replace("Experience\n", "Work History\n")
+        bad = verify_add_only(MASTER, renamed)
+        self.assertFalse(bad["passed"])
+        self.assertEqual(bad["removed"], ["Experience"])
+        self.assertEqual(bad["diff_proof_line"],
+                         "Removed from master: Experience")
+        ok = verify_add_only(MASTER, MASTER + "\nExtra: SQL.\n")
+        self.assertTrue(ok["passed"])
+        self.assertEqual(ok["diff_proof_line"],
+                         "Removed from master: nothing.")
+
+    def test_over_length_flagged_in_proof_not_cut(self):
+        proof = verify_add_only(MASTER, MASTER, master_pages=2,
+                                rendered_pages=3)
+        self.assertTrue(proof["passed"])  # warning, not a cut
+        self.assertTrue(proof["over_length"])
+        self.assertTrue(any("never cut" in w
+                            for w in proof["warnings"]))
+
+    def test_plain_tiny_regenerated_hard_fails(self):
+        proof = verify_add_only(
+            MASTER, "Candidate Name\ncandidate@example.com\nPlain.",
+            master_bytes=164406, rendered_bytes=9144,
+            rendered_pages=3, master_pages=2)
+        self.assertFalse(proof["passed"])
+        self.assertTrue(proof["format_check"]["plain_regenerated"])
+        self.assertIn("Experience", proof["missing_headings"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ rewritten), never invent (gaps are questions for the user), over-length
 flagged never cut, and no detector or ATS-score promise is ever made.
 """
 
+from ._common import master_headings
 from .cover_letter import (
     COVER_LETTER_MAX_WORDS,
     build_cover_letter,
@@ -40,6 +41,7 @@ from .packet import (
 from .rendering import (
     ATS_TEMPLATE_SPEC,
     available_tools,
+    check_master_structure,
     extract_pdf_text,
     parse_test,
     pdf_page_count,
@@ -78,6 +80,7 @@ __all__ = [
     "add_portfolio_proof",
     "audit_metrics",
     "available_tools",
+    "check_master_structure",
     "build_cover_letter",
     "build_cv",
     "check_banned_dash",
@@ -99,6 +102,7 @@ __all__ = [
     "guard_jd_integrity",
     "humanize",
     "mandatory_writing_pass",
+    "master_headings",
     "import_cv_report",
     "logistics_paragraph",
     "master_fingerprint",

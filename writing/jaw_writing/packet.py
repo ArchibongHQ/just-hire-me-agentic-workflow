@@ -10,7 +10,8 @@ from __future__ import annotations
 import re
 from urllib.parse import urlparse
 
-from ._common import (content_words, issue, lines_missing, normalise,
+from ._common import (content_words, headings_missing, issue,
+                      lines_missing, master_headings, normalise,
                       numbers_in, paragraphs, sentences, sha256_text,
                       word_count)
 from .cover_letter import (check_cover_letter_structure,
@@ -33,17 +34,74 @@ def master_fingerprint(master):
                           if ln.strip()])}
 
 
-def verify_add_only(master, tailored):
-    """Add-only proof: nothing removed; additions listed verbatim."""
+def verify_add_only(master, tailored, master_pages=2,
+                    rendered_pages=None, master_bytes=None,
+                    rendered_bytes=None):
+    """Add-only proof: nothing removed; additions listed verbatim.
+
+    Removed lines and headings are listed exactly; the proof line
+    reads "Removed from master: nothing." only when that is true.
+    Over-length against the master page count (default 2) is a
+    warning in the proof, never a cut. A plain tiny regenerated
+    file, byte size collapsed against the master with master
+    headings missing, hard-fails the proof.
+    """
     removed = lines_missing(master, tailored)
+    missing_headings = headings_missing(master, tailored)
     master_lines = {normalise(ln) for ln in (master or "").splitlines()
                     if ln.strip()}
     additions = [ln.strip() for ln in (tailored or "").splitlines()
                  if ln.strip() and normalise(ln) not in master_lines]
+    master_pages = master_pages or 2
+    over = check_over_length(tailored, master_pages=master_pages)
+    warnings = []
+    if rendered_pages and rendered_pages > master_pages:
+        warnings.append(
+            f"rendered CV is {rendered_pages} pages against a "
+            f"{master_pages}-page master; flagged for the user, "
+            "never cut to fit")
+    elif over["over_length"]:
+        warnings.append(over["detail"])
+    byte_ratio = None
+    plain_regenerated = False
+    if rendered_bytes and master_bytes:
+        byte_ratio = round(rendered_bytes / master_bytes, 4)
+        if byte_ratio < 0.25:
+            warnings.append(
+                f"rendered CV is {rendered_bytes} bytes against a "
+                f"{master_bytes}-byte master (ratio {byte_ratio}); "
+                "check the master format was preserved")
+            plain_regenerated = bool(missing_headings)
+    format_failures = []
+    if plain_regenerated:
+        format_failures.append(
+            "plain regenerated CV: byte size collapsed against the "
+            f"master (ratio {byte_ratio}) and master headings are "
+            "missing: " + ", ".join(missing_headings))
+    passed = bool(tailored) and not removed and not format_failures
     return {
-        "passed": bool(tailored) and not removed,
+        "passed": passed,
+        "removed": removed,
         "removed_from_master": removed if removed else "nothing",
+        "diff_proof_line": ("Removed from master: nothing."
+                            if not removed else
+                            "Removed from master: "
+                            + "; ".join(removed)),
         "additions": additions,
+        "master_headings": master_headings(master),
+        "missing_headings": missing_headings,
+        "warnings": warnings,
+        "over_length": bool(warnings) and bool(
+            (rendered_pages and rendered_pages > master_pages)
+            or over["over_length"]),
+        "format_check": {
+            "passed": not format_failures,
+            "failures": format_failures,
+            "master_pages": master_pages,
+            "rendered_pages": rendered_pages,
+            "byte_ratio": byte_ratio,
+            "plain_regenerated": plain_regenerated,
+        },
         "master": master_fingerprint(master),
         "tailored_sha256": sha256_text(tailored),
         "traceability": "Master is immutable input; this record ties the "
@@ -51,19 +109,28 @@ def verify_add_only(master, tailored):
     }
 
 
-def check_over_length(text, max_words=OVER_LENGTH_WORDS, max_pages=2):
-    """Flag over-length. Never cuts: the text is returned unchanged."""
+def check_over_length(text, max_words=OVER_LENGTH_WORDS, max_pages=2,
+                      master_pages=None):
+    """Flag over-length. Never cuts: the text is returned unchanged.
+
+    The page limit is the master page count when known, else
+    ``max_pages`` (default 2, the master default).
+    """
+    limit = master_pages or max_pages
     words = word_count(text)
     pages = round(words / WORDS_PER_PAGE, 2) if words else 0
-    over = words > max_words or pages > max_pages
+    over = words > max_words or pages > limit
     return {
         "over_length": over,
+        "warning": over,
         "words": words, "estimated_pages": pages,
-        "max_words": max_words, "max_pages": max_pages,
+        "max_words": max_words, "max_pages": limit,
+        "master_pages": limit,
         "action": "flag_for_user_never_cut" if over else "none",
         "text_unchanged": True,
-        "detail": (f"{words} words / ~{pages} pages; flagged for the "
-                   "user, not cut (add-only rule)") if over else
+        "detail": (f"{words} words / ~{pages} pages against a "
+                   f"{limit}-page master; flagged for the user, not "
+                   "cut (add-only rule)") if over else
                   f"{words} words / ~{pages} pages",
     }
 

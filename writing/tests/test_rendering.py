@@ -11,7 +11,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import jaw_writing.rendering as rendering  # noqa: E402
 from jaw_writing import (  # noqa: E402
     ATS_TEMPLATE_SPEC, build_cv, extract_pdf_text, import_cv_report,
-    parse_test, render_html, render_latex, render_resume, render_text,
+    check_master_structure, parse_test, render_html, render_latex,
+    render_resume, render_text,
     render_typst, verify_pdf, verify_rendered_text)
 
 RESUME = """Candidate Name
@@ -34,7 +35,7 @@ BSc Statistics, Example University, 2019
 """
 
 
-def make_pdf(path, lines):
+def make_pdf(path, lines, pages=1):
     """Minimal one-page PDF with a text layer (synthetic fixture)."""
     content = ["BT /F1 11 Tf 50 800 Td"]
     for line in lines:
@@ -43,15 +44,24 @@ def make_pdf(path, lines):
         content.append(f"({safe}) Tj 0 -16 Td")
     content.append("ET")
     stream = "\n".join(content).encode()
+    kids = b" ".join(f"{3 + i} 0 R".encode() for i in range(pages))
     objects = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-        b"/Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
-        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n"
-        + stream + b"\nendstream",
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Pages /Kids [" + kids + b"] /Count "
+        + str(pages).encode() + b" >>",
     ]
+    content_id = 3 + pages
+    for _ in range(pages):
+        objects.append(
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            b"/Contents " + str(content_id).encode()
+            + b" 0 R /Resources << /Font << /F1 "
+            + str(content_id + 1).encode() + b" 0 R >> >> >>")
+    objects.append(
+        b"<< /Length " + str(len(stream)).encode() + b" >>\nstream\n"
+        + stream + b"\nendstream")
+    objects.append(
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>")
     out = bytearray(b"%PDF-1.4\n")
     offsets = []
     for i, obj in enumerate(objects, 1):
@@ -190,6 +200,82 @@ class ImportTests(unittest.TestCase):
         self.assertIn("SQL, Python", built["text"])
         self.assertIn("education", built["omitted_fields"])
         self.assertIn("summary", built["omitted_fields"])
+
+
+class MasterStructureTests(unittest.TestCase):
+    MASTER = ("Candidate Name\ncandidate@example.com | +100 555 0100\n"
+              "\nPROFESSIONAL EXPERIENCE\n"
+              "- Led a team of 6 and cut report time by 42% in 2025.\n"
+              "\nCore Competencies\nSQL, Python, dashboards\n"
+              "\nEducation\nBSc Statistics, Example University, 2019\n")
+
+    def test_headings_verbatim_and_order_preserved(self):
+        html = render_html(self.MASTER)
+        self.assertIn("<h2>PROFESSIONAL EXPERIENCE</h2>", html)
+        self.assertIn("<h2>Core Competencies</h2>", html)
+        self.assertLess(html.index("PROFESSIONAL EXPERIENCE"),
+                        html.index("Core Competencies"))
+        self.assertIn(r"\section*{Core Competencies}",
+                      render_latex(self.MASTER))
+        ok = check_master_structure(self.MASTER, self.MASTER)
+        self.assertTrue(ok["passed"], ok)
+        renamed = self.MASTER.replace("Core Competencies", "Skills")
+        bad = check_master_structure(self.MASTER, renamed)
+        self.assertFalse(bad["passed"])
+        self.assertEqual(bad["missing_headings"], ["Core Competencies"])
+        self.assertFalse(verify_rendered_text(self.MASTER,
+                                              renamed)["passed"])
+
+    def test_unpreservable_master_format_labelled_fallback(self):
+        result = render_resume(self.MASTER, master_text=self.MASTER,
+                               master_format="pdf", master_pages=2,
+                               master_bytes=164406)
+        self.assertTrue(result["structure_check"]["passed"])
+        self.assertFalse(result["format_preservation"]["preserved"])
+        self.assertTrue(
+            result["format_preservation"]["labelled_fallback"])
+        self.assertTrue(any("labelled" in w
+                            for w in result["warnings"]))
+        text_result = render_resume(self.MASTER,
+                                    master_text=self.MASTER,
+                                    master_format="text")
+        self.assertTrue(
+            text_result["format_preservation"]["preserved"])
+
+    def test_verify_pdf_pages_against_master(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            three = Path(tmp) / "three.pdf"
+            make_pdf(three, self.MASTER.splitlines(), pages=3)
+            result = verify_pdf(three, master_pages=2,
+                                master_text=self.MASTER)
+            self.assertEqual(result["pages"], 3)
+            self.assertTrue(result["over_length"])
+            self.assertFalse(result["accepted"])
+            self.assertTrue(any("never cut" in w
+                                for w in result["warnings"]))
+            two = Path(tmp) / "two.pdf"
+            make_pdf(two, self.MASTER.splitlines(), pages=2)
+            ok = verify_pdf(two, master_pages=2,
+                            master_text=self.MASTER)
+            self.assertTrue(ok["accepted"], ok["reasons"])
+
+    def test_verify_pdf_plain_tiny_regenerated_hard_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plain = Path(tmp) / "plain.pdf"
+            make_pdf(plain, ["Candidate Name",
+                             "candidate@example.com",
+                             "Summary", "Analyst with dashboards "
+                             "and weekly reports for a team."] * 3,
+                     pages=3)
+            result = verify_pdf(plain, master_pages=2,
+                                master_bytes=164406,
+                                master_text=self.MASTER)
+            self.assertFalse(result["accepted"])
+            self.assertTrue(result["plain_regenerated"])
+            self.assertIn("Core Competencies",
+                          result["missing_headings"])
+            self.assertTrue(any("plain regenerated" in r
+                                for r in result["reasons"]))
 
 
 if __name__ == "__main__":
