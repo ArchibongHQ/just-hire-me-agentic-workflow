@@ -92,6 +92,18 @@ a shipped default.
   Never cut original content to fit.
 - Every packet shows the diff proof: additions, rewordings, and
   "Removed from master: nothing", or the removed items as a failure.
+- The proof is enforced in code with no length exemption: headings
+  and short lines survive verbatim-normalised (a renamed heading is
+  a removal), longer lines need 98 percent content-token survival
+  with numbers, metrics, and contact tokens exact. Rewording that
+  drops substance fails checklist item 3.
+- The user copy and format are the master. Rendering keeps headings
+  verbatim and section order; a master format that cannot be
+  preserved falls back labelled, never silently plain. Rendered
+  pages are checked against the master page count (default 2):
+  over-length is a warning in the diff proof, never a cut. A plain
+  tiny regenerated CV (byte size collapsed, headings missing)
+  hard-fails item 3 and PDF verification.
 - Unsupported keywords are listed as missing. Never claimed. Never invented.
 
 ## Requirement-evidence map

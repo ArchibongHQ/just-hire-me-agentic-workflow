@@ -8,13 +8,20 @@ missing TeX install never blocks a packet.
 
 Binding rules, enforced in code:
 
-- **Add-only resume.** The master is immutable input. Tailoring adds;
-  it never removes or rewrites a master line. `verify_add_only` proves
-  it and ties the tailored text to the exact master by hash.
+- **Add-only resume.** The master is immutable input. Tailoring adds
+  truthfully supported keywords and rewords; it never removes a
+  master line or heading. `verify_add_only` proves it (98 percent
+  content-token survival per line, numbers and contact tokens exact,
+  headings verbatim, removed items listed exactly) and ties the
+  tailored text to the exact master by hash. Rendering keeps master
+  headings verbatim and in order; an unpreservable master format
+  falls back labelled, and a plain tiny regenerated PDF with
+  headings missing hard-fails `verify_pdf`.
 - **Never invent.** Missing metrics, logistics facts, portfolio links
   and company detail become questions for the user, not filled-in
   guesses. Cover-letter numbers must exist in the master or profile.
-- **Over-length is flagged, never cut** (1,100 words / ~2 pages).
+- **Over-length is flagged, never cut** (against the master page
+  count, default 2; warning in the diff proof).
 - **No detector or ATS-score promise.** Keyword coverage is recorded
   and capped against stuffing; it is never a gate, and no function
   claims any detector outcome. `check_no_detector_promise` flags such

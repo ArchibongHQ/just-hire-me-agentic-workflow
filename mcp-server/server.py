@@ -57,7 +57,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.4.4"
+SERVER_VERSION = "0.4.5"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -1124,9 +1124,30 @@ def run_checklist(ctx, job: dict, packet: dict):
     add(2, pkt_ok, f"packet status: {packet_status(packet) or 'unknown'}; "
                    f"submit mode: {ctx.submit_mode()}")
 
-    add(3, bool(resume) and not removed,
-        "Removed from master: nothing" if not removed
-        else f"removed from master: {removed[:5]}")
+    # Item 3 also carries the page/format check, still one of 16.
+    # Over-length against the master pages is a warning in the
+    # detail, never a cut. A plain tiny regenerated CV (byte size
+    # collapsed, master headings missing) hard-fails this item.
+    fmt_source = dict(diff)
+    for key in ("rendered_pdf_pages", "pdf_pages", "rendered_pages",
+                "master_pages", "rendered_bytes", "pdf_bytes",
+                "master_bytes", "missing_headings"):
+        if packet.get(key) not in (None, ""):
+            fmt_source[key] = packet[key]
+    format_check = checks.resume_format_check(
+        master, resume,
+        rendered_pages=first(fmt_source, "rendered_pdf_pages",
+                             "pdf_pages", "rendered_pages"),
+        master_pages=first(fmt_source, "master_pages", default=2),
+        rendered_bytes=first(fmt_source, "rendered_bytes",
+                             "pdf_bytes"),
+        master_bytes=fmt_source.get("master_bytes"))
+    proof_detail = ("Removed from master: nothing" if not removed
+                    else f"removed from master: {removed[:5]}")
+    if format_check["detail"] not in proof_detail:
+        proof_detail += "; " + format_check["detail"]
+    add(3, bool(resume) and not removed and format_check["passed"],
+        proof_detail)
 
     writing = checks.writing_check(
         cover, resume, BANNED_PHRASES, company=company, title=title,
@@ -1778,6 +1799,11 @@ def tool_save_packet(ctx, args):
     if removed and not as_list(diff.get("removed")):
         diff["removed"] = removed
         diff["removed_from_master"] = removed
+    for key in ("rendered_pdf_pages", "pdf_pages", "rendered_pages",
+                "master_pages", "rendered_bytes", "pdf_bytes",
+                "master_bytes"):
+        if args.get(key) not in (None, ""):
+            diff[key] = args[key]
     fields = {
         "tailored_resume": resume,
         "cover_letter": cover,

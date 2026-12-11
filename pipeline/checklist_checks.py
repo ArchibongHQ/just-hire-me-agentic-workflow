@@ -12,7 +12,10 @@ Each checker here fixes a false positive class seen on the live board:
 contact details compared raw, a LinkedIn apply URL failing the packet
 for good, anti-sameness matching greetings, the writing item scanning
 master resume lines the add-only rule forbids removing, and the
-nothing-removed proof failing on reflowed or reworded lines.
+nothing-removed proof failing on reflowed lines. The add-only proof
+itself is hard: 98 percent content-token survival per master line,
+numbers and contact tokens exact, headings and short lines verbatim,
+no length exemption, and a plain tiny regenerated CV hard-fails.
 
 Precision never becomes a waiver. A real fail still fails, and
 ``self_heal_plan`` routes it to re-tailor, reword, or an external-link
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections import Counter
 from urllib.parse import urlparse
 
 BANNED_DASH = chr(0x2014)
@@ -289,41 +293,174 @@ def writing_check(cover, resume, banned_phrases, company="",
             "structure_failures": structure.get("failures", [])}
 
 
+_SMALL_STOP = frozenset(
+    "a an the and or of to in on at by for with from as is are was were "
+    "be been being it its this that these those i we you he she they "
+    "my our your his her their me us him them".split())
+# Add-only survival bar: effectively complete. On any line under 50
+# content tokens, one dropped content token already fails. Mirrors
+# writing/jaw_writing/_common.py lines_missing; keep the two in step.
+TOKEN_SURVIVAL_MIN = 0.98
+# Rendered file under this share of the master file size, with master
+# headings missing, is a plain regenerated CV, not the master format.
+BYTE_COLLAPSE_RATIO = 0.25
+_KNOWN_HEADINGS = frozenset({
+    "summary", "profile", "professional summary", "executive summary",
+    "objective", "experience", "work experience",
+    "professional experience", "career history", "employment history",
+    "work history", "skills", "technical skills", "core skills",
+    "core competencies", "key skills", "areas of expertise",
+    "education", "certifications", "certification", "languages",
+    "projects", "portfolio proof", "achievements", "key achievements",
+    "accomplishments", "awards", "publications", "volunteering",
+    "volunteer experience", "interests", "references", "training",
+    "qualifications", "professional development", "tools",
+    "technologies", "employment", "competencies", "expertise",
+})
+
+
 def _normalise_line(line):
-    text = unicodedata.normalize("NFKD", str(line or ""))
+    text = "\n".join(ln.strip(" -*\u2022\t")
+                     for ln in str(line or "").splitlines())
+    text = unicodedata.normalize("NFKD", text)
     text = "".join(c for c in text if not unicodedata.combining(c))
     for dash in _DASH_VARIANTS:
         text = text.replace(dash, "-")
-    text = text.lower().strip(" -*\t")
+    text = text.lower()
+    text = re.sub(r"(?<=\d),(?=\d)", "", text)
+    text = text.replace("%", " percent ")
+    for symbol, word in (("$", " dollar "), ("\u00a3", " pound "),
+                         ("\u20ac", " euro "), ("\u20a6", " naira ")):
+        text = text.replace(symbol, word)
     text = re.sub(r"[^a-z0-9@.+/%-]+", " ", text)
-    return re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"(?<![a-z0-9])\.|\.(?![a-z0-9])", " ", text)
+    text = re.sub(r"[-/]", " ", text)
+    return re.sub(r"\s+", " ", text).strip(" -")
+
+
+def master_headings(text):
+    """Section headings of a master resume, verbatim, in order."""
+    headings = []
+    prev_blank, prev_heading, seen = True, False, False
+    for line in (text or "").splitlines():
+        clean = line.strip()
+        if not clean:
+            prev_blank, prev_heading = True, False
+            continue
+        bare = clean.rstrip(":").strip()
+        known = bare.lower() in _KNOWN_HEADINGS
+        words = bare.split()
+        generic = (
+            seen and not prev_heading and len(words) <= 6
+            and len(bare) <= 64
+            and not clean.startswith(("- ", "* ", "\u2022 "))
+            and not any(c in bare for c in "@0123456789")
+            and not bare.endswith((".", ",", ";"))
+            and any(c.isalpha() for c in bare)
+            and (bare.isupper() or (prev_blank and all(
+                w[0].isupper() or w.lower() in
+                {"of", "and", "the", "for", "&", "in", "on"}
+                for w in words if w[0].isalpha()))))
+        heading = known or generic
+        if heading and seen:
+            headings.append(bare)
+        elif heading and not seen:
+            heading = False  # first line is the name, never a heading
+        seen = True
+        prev_blank = False
+        prev_heading = heading
+    return headings
 
 
 def resume_removed(master, tailored):
-    """Master lines truly missing from the tailored resume.
+    """Master lines removed from the tailored resume.
 
-    Comparison is normalised: case, accents, dash variants, bullets,
-    punctuation, and line reflow do not count as removal. A reworded
-    line whose content tokens mostly survive is a rewording, allowed
-    under add-only, not a removal. A line whose substance is gone is
-    reported, and the item fails.
+    Every non-empty master line is checked, headings and short lines
+    included: there is no length exemption. Comparison is normalised
+    for case, accents, dash variants, bullets, punctuation, and line
+    reflow. A short line or heading must survive verbatim-normalised,
+    so a renamed heading is a removal and fails. A longer line passes
+    only when it survives whole, or when at least 98 percent of its
+    content tokens survive and every number, metric, and contact
+    token survives exactly. Rewording that drops substance fails.
     """
     tailored_norm = _normalise_line(tailored)
-    tailored_tokens = set(tailored_norm.split())
+    tailored_counts = Counter(tailored_norm.split())
     removed = []
     for line in (master or "").splitlines():
-        clean = line.strip(" -*\t")
+        clean = line.strip(" -*\u2022\t")
         norm = _normalise_line(clean)
-        tokens = [t for t in norm.split() if len(t) > 2]
+        if not norm:
+            continue
+        if f" {norm} " in f" {tailored_norm} ":
+            continue
+        tokens = [tok for tok in norm.split()
+                  if tok not in _SMALL_STOP
+                  and (len(tok) >= 2 or any(c.isdigit() for c in tok))]
         if len(norm) < 12 or len(tokens) < 4:
+            removed.append(clean)  # heading/short line: verbatim only
             continue
-        if norm in tailored_norm:
+        critical = [tok for tok in norm.split()
+                    if any(c.isdigit() for c in tok) or "@" in tok
+                    or ("." in tok and any(c.isalpha() for c in tok))]
+        if any(tok not in tailored_counts for tok in critical):
+            removed.append(clean)
             continue
-        surviving = sum(1 for t in tokens if t in tailored_tokens)
-        if tokens and surviving / len(tokens) >= 0.8:
-            continue  # reflowed or reworded, substance kept
-        removed.append(clean)
+        surviving = sum((Counter(tokens) & tailored_counts).values())
+        if surviving / len(tokens) < TOKEN_SURVIVAL_MIN:
+            removed.append(clean)
     return removed
+
+
+def resume_format_check(master="", tailored="", rendered_pages=None,
+                        master_pages=2, rendered_bytes=None,
+                        master_bytes=None, missing_headings=None):
+    """Page and format check for the rendered CV.
+
+    Pages over the master page count (default 2) are flagged as a
+    warning for the user, never cut to fit. A plain tiny regenerated
+    file, byte size collapsed against the master with master headings
+    missing, hard-fails: that is not the master copy or format.
+    Missing headings alone hard-fail through resume_removed; here
+    they are named exactly.
+    """
+    master_pages = master_pages or 2
+    if missing_headings is None:
+        tailored_norm = _normalise_line(tailored)
+        missing_headings = [
+            h for h in master_headings(master)
+            if f" {_normalise_line(h)} " not in f" {tailored_norm} "]
+    warnings, failures = [], []
+    over_length = bool(rendered_pages and rendered_pages > master_pages)
+    if over_length:
+        warnings.append(
+            f"rendered CV is {rendered_pages} pages against a "
+            f"{master_pages}-page master; flagged for the user, "
+            "never cut to fit")
+    byte_ratio = None
+    if rendered_bytes and master_bytes:
+        byte_ratio = round(rendered_bytes / master_bytes, 4)
+        if byte_ratio < BYTE_COLLAPSE_RATIO:
+            warnings.append(
+                f"rendered CV is {rendered_bytes} bytes against a "
+                f"{master_bytes}-byte master (ratio {byte_ratio}); "
+                "check the master format was preserved")
+            if missing_headings:
+                failures.append(
+                    "plain regenerated CV: byte size collapsed "
+                    f"against the master (ratio {byte_ratio}) and "
+                    "master headings are missing: "
+                    + ", ".join(missing_headings))
+    if missing_headings and not failures:
+        failures.append("master headings missing or renamed: "
+                        + ", ".join(missing_headings))
+    return {"passed": not failures, "failures": failures,
+            "warnings": warnings, "over_length": over_length,
+            "rendered_pages": rendered_pages,
+            "master_pages": master_pages, "byte_ratio": byte_ratio,
+            "missing_headings": list(missing_headings),
+            "detail": "; ".join(failures + warnings) or
+                      "master headings, pages, and format preserved"}
 
 
 def _opening_sentence(cover):

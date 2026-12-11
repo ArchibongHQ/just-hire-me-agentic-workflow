@@ -158,6 +158,25 @@ profile, lists, benchmark, hunt times, and approval mode.
   updatetrackerrow accepts the new fields. Checklist stays at 16,
   approval stays with the user, LinkedIn stays hunt-only.
 
+## CV add-only hardening (v0.4.5)
+
+- Sequenced after the v0.4.4 cover-letter branch; based on it while
+  it is unmerged, so this branch carries both.
+- `resume_removed` and the packet proof: 98 percent content-token
+  survival per master line, numbers/metrics/contact tokens exact,
+  headings and short lines verbatim-normalised with no length
+  exemption. A renamed heading or a cut line fails checklist item 3;
+  the diff proof lists removals exactly.
+- Rendering from the master structure: headings verbatim, section
+  order preserved. Unpreservable master formats (PDF, DOCX) fall
+  back labelled, never silently plain. Page check against the
+  master page count (default 2): over-length warns in the diff
+  proof, never cut. Plain tiny regenerated CV (byte collapse plus
+  missing headings) hard-fails `verify_pdf` and item 3.
+- Checklist stays at 16 hard items, approval stays with the user,
+  LinkedIn stays hunt-only, humanizer plus unslop stay mandatory,
+  U+2014 and U+2013 stay at zero.
+
 ## GitHub release steps
 
 Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
@@ -165,8 +184,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.4.3`.
-2. Attach `just-hire-me-agentic-workflow-v0.4.3.zip`.
+1. Releases → Draft a new release → tag `v0.4.5`.
+2. Attach `just-hire-me-agentic-workflow-v0.4.5.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.
