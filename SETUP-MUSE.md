@@ -64,9 +64,10 @@ Check: profile saves. Mode shows the one you picked.
 
 ## Step 5 — Keyword lists
 
-1. Whitelist ships seeded with "Associate Product Manager".
-   Keep it if you apply to those roles. Remove it if you do not.
-   Add titles you always want to see.
+1. Whitelist ships seeded with one example title, "Associate Product
+   Manager". This workflow is role- and location-agnostic: replace the
+   example with your own role family's titles — nursing, sales,
+   engineering, design, operations, product, or any other field.
 2. Blacklist starts empty. Add titles or terms you never want:
    wrong field, wrong level, industries you refuse.
 3. Save. The board re-checks existing roles against both lists.
@@ -87,7 +88,9 @@ and ask you rather than guess. That is the design, not a fault.
 
 ## Step 7 — Salary benchmark
 
-Defaults ship below. They are editable in every cell.
+The table below is an example template for one role family in a few
+regions, with generic levels. Replace it with your role and region;
+every cell is editable and new regions can be added.
 Approve every floor as a number you would truly accept.
 An employer may treat the low end as your number.
 
@@ -100,26 +103,26 @@ Treat defaults as a starting point. Your market, your floors.
 
 Format: floor–target–stretch, base salary.
 
-**Nigeria, NGN/month:** Associate 350k–500k–700k · PM 600k–900k–1.2M ·
+**Nigeria, NGN/month:** Associate 350k–500k–700k · Mid 600k–900k–1.2M ·
 Senior 1.0M–1.5M–2.0M · Lead/Principal 1.5M–2.0M–2.5M ·
 Director/VP 2.0M–2.8M–4.0M
 
-**US, USD/year:** Associate 90–110–130k · PM 135–165–195k ·
+**US, USD/year:** Associate 90–110–130k · Mid 135–165–195k ·
 Senior 165–190–220k · Lead/Principal 195–230–270k · Director/VP 220–270–340k
 
-**UK, GBP/year:** Associate 45–55–65k · PM 65–80–95k ·
+**UK, GBP/year:** Associate 45–55–65k · Mid 65–80–95k ·
 Senior 90–105–125k · Lead 110–130–150k · Director/VP 140–170–220k
 
-**EU, EUR/year:** Associate 50–58–68k · PM 65–78–92k ·
+**EU, EUR/year:** Associate 50–58–68k · Mid 65–78–92k ·
 Senior 85–100–120k · Lead 100–120–140k · Director 125–150–185k
 
-**UAE, AED/month:** Associate 13–16–20k · PM 19–24–30k ·
+**UAE, AED/month:** Associate 13–16–20k · Mid 19–24–30k ·
 Senior 27–32–38k · Lead 32–38–45k · Director/VP 45–55–70k
 
-**Saudi, SAR/month:** Associate 12–15–18k · PM 18–23–28k ·
+**Saudi, SAR/month:** Associate 12–15–18k · Mid 18–23–28k ·
 Senior 28–35–42k · Lead 35–42–52k · Director 45–55–68k
 
-**Remote-global, USD/year:** Associate 45–60–80k · PM 70–90–120k ·
+**Remote-global, USD/year:** Associate 45–60–80k · Mid 70–90–120k ·
 Senior 95–125–160k · Lead 125–155–190k · Director 150–190–240k
 
 Picking rule (from RULEBOOK.md): job range answered inside it;
