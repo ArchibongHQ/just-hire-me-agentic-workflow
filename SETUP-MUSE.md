@@ -58,7 +58,10 @@ Check: name, email, phone, LinkedIn, location, and master resume all present.
 2. Target companies: the firms whose job boards discovery should query.
 3. Submit mode: start in packet-review mode. You approve each packet.
    Switch to Auto mode only after you have seen packets you trust.
-   Auto mode means role approval is your only approval.
+   Auto mode means role approval is your only approval. Automatic
+   applications is a separate Settings toggle, OFF by default:
+   leave it off unless you choose to turn it on yourself and set
+   preset parameters. Nobody enables it for you.
 
 Check: profile saves. Mode shows the one you picked.
 

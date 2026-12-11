@@ -71,8 +71,35 @@ a shipped default.
 
 ## Approval
 
-- The user approves every role. Automation never approves.
-  An approval call without the user's own action is refused and logged.
+- The user approves every role. Automation never approves on its
+  own. An approval call without the user's own action is refused
+  and logged. The one other approval basis is the user's own
+  automatic-applications preset, below.
+- Automatic applications: one Settings toggle, DEFAULT OFF.
+  Nobody enables it for the user; only the user's own action in
+  Settings, or the user-only `setautomaticaapplications` action,
+  turns it on, and turning it off is always allowed. OFF, the
+  manual approval guard above is unchanged. ON, a role that fits
+  every preset parameter the user set (fit threshold, rings,
+  eligibility, whitelist/blacklist, salary floor, country rules;
+  all editable) is auto-tailored and applied without per-role
+  approval. The preset the user recorded is the approval; it is
+  never inferred from behaviour. Every auto-approval is
+  audit-logged with its parameter match proof: each parameter,
+  what the preset required, what the role showed, and that it
+  passed. What the toggle never waives: submission caps (5 starts
+  per hour per site, plus the preset daily limit), the 16-item
+  checklist, LinkedIn hunt-only, no duplicates, country-restricted
+  eligibility, and the CAPTCHA stop.
+- Needs-handoff roles are discarded, not parked. A handoff outcome
+  (CAPTCHA, login or account wall, human verification, needs_user)
+  discards the role at once: out of every active queue, the record
+  kept with the reason in the tracker and the history, never
+  resubmitted, never counted in sitting totals, and named with its
+  reason in the digest. A later hunt that finds the same role
+  merges into the discarded record; it does not resurrect it.
+  Roles already sitting at needs-handoff are classified and
+  discarded the same way, each with its reason.
 - Approve All is user-only. It takes auto-queue roles (rings 1 and 2,
   or roles the user moved out of manual browse) that pass the fit bar,
   in ring order. It never takes blacklisted or manual-browse roles.
@@ -246,8 +273,11 @@ means ready for the user to approve and send themselves.
 Runs before any send starts. Hard fail = no send. Failed items are named
 on the card and in the activity log, counted separately in summaries.
 
-1. Role approved by the user. Approval guard intact.
-2. Packet approved, or Auto mode on.
+1. Role approved by the user, or auto-approved under the user's
+   automatic-applications preset with parameter match proof in the
+   audit log. Approval guard intact; a discarded role fails here.
+2. Packet approved, Auto mode on, or the automatic-applications
+   preset approved the role.
 3. Resume proof: nothing removed, only supported keywords added,
    no invented facts, unsupported keywords listed as missing.
    Comparison is normalised: case, accents, dash variants, bullets,
@@ -295,7 +325,7 @@ on the card and in the activity log, counted separately in summaries.
 
 ## Batching, watchdog, summaries
 
-- Tailor at least 15 roles per pass. Start at least 15 sends per pass. At most 5 workers at once, every 10 minutes in working hours. A per-item claim stops double processing. A timeout leaves items queued, never failed. Safety caps do not move: at most 5 applications per hour per site, no duplicate apply, CAPTCHA stop, LinkedIn hunt-only, approval by the user only.
+- Tailor at least 15 roles per pass. Start at least 15 sends per pass. At most 5 workers at once, every 10 minutes in working hours. A per-item claim stops double processing. A timeout leaves items queued, never failed. Safety caps do not move: at most 5 applications per hour per site, no duplicate apply, CAPTCHA stop (a handoff outcome, which discards the role), LinkedIn hunt-only, approval by the user or the user's automatic-applications preset only.
   A persistent cursor resumes each pass where the last stopped.
 - Deadline/timeout errors are scheduling retries. The role stays queued.
   They are never stamped as tailoring failures needing a human.
@@ -403,6 +433,13 @@ and the U+2014 and U+2013 counts end at zero.
 
 - Approve-each (L1) is the default. Automation never approves, and
   no setting changes that silently.
+- The automatic-applications toggle is the user-facing form of
+  this consent: DEFAULT OFF, preset parameters editable in
+  Settings (fit threshold, rings, eligibility, whitelist and
+  blacklist, salary floor with currency and period, allowed and
+  blocked countries, daily limit). Only the user's own action
+  turns it on. An import of the user's own bundle carries the
+  preset but never the ON state.
 - Auto-submit of roles the user already approved (L2), or
   auto-apply inside an agreed scope (L3), exists only with the
   user's explicit opt-in: user token, consent timestamp, minimum
@@ -410,11 +447,14 @@ and the U+2014 and U+2013 counts end at zero.
   approval; it is never inferred from behaviour.
 - The 16-item checklist is default-deny at every level: a missing,
   partial, or failed checklist blocks the send. LinkedIn apply URLs
-  are denied at every level. CAPTCHA and auth walls stop for the
-  user; they are never solved or bypassed.
-- Every attempt is audit-logged. A send counts only with positive
-  confirmation wording or URL as proof. Retries are capped; a
-  CAPTCHA block is never retried automatically.
+  are denied at every level. CAPTCHA and auth walls are never
+  solved or bypassed; they are handoff outcomes and the role is
+  discarded with its reason, named in the digest.
+- Every auto-approval and every attempt is audit-logged, the
+  auto-approval with its parameter match proof. A send counts only
+  with positive confirmation wording or URL as proof. Retries are
+  capped; a CAPTCHA block is never retried, and a discarded role
+  is never resubmitted.
 
 ## Follow-up and funnel
 

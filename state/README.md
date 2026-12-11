@@ -39,18 +39,27 @@ Calling `init_db()` again changes nothing.
 
 ## Rules the store enforces
 
-- **Automation never approves.** `set_job_status(id, "approved", ...)`
-  raises `PermissionError` unless `decided_by="user"`. The refusal is
-  logged as an `approval_refused` event. Saving a job that arrives
-  already approved by automation is refused the same way.
-- **Packet approval is the user's**, except in Auto mode, where
-  materials auto-approve after role approval. Automation approving a
-  packet in packet-review mode raises `PermissionError`.
+- **Automation never approves on its own.** `set_job_status(id,
+  "approved", ...)` raises `PermissionError` unless
+  `decided_by="user"`. The refusal is logged as an
+  `approval_refused` event. Saving a job that arrives already
+  approved by automation is refused the same way. The one other
+  path is `approve_job_automatic(id, audit)`, which needs the
+  automatic-applications toggle ON in Settings plus parameter
+  match proof, and writes the audit event itself. The toggle
+  ships OFF; seeding and import never turn it on.
+- **Packet approval is the user's**, except in Auto mode or under
+  the automatic-applications preset, where materials auto-approve
+  after role approval.
+- **Needs-handoff roles discard.** `discard_job(id, reason)` moves
+  a role to the terminal `discarded` status with the reason in the
+  tracker fields and history. It cannot be approved, applied, or
+  resurrected by a later hunt merge.
 - **Dedupe.** `save_job` matches on canonical URL first (tracking
   parameters and fragments stripped), then on company plus title.
   A match merges into the existing row and returns its id with
   `merged` set. Merging never overwrites a decision already made:
-  an approved, skipped, or applied role keeps its status.
+  an approved, skipped, applied, or discarded role keeps its status.
 - **Rings come from the real posting date.** `assign_ring(date)` gives
   `ring1` under 24 hours, `ring2` at 1-7 days, `ring3` at 8-30 days,
   `stale` over 30 days, and `unknown` when there is no usable date.
@@ -76,6 +85,10 @@ job_id, merged = store.save_job({...})   # same thing, unpacked
 store.get_job(id)
 store.list_jobs(status=None, ring=None)
 store.set_job_status(id, status, decided_by)   # approval needs "user"
+store.discard_job(id, reason)                  # needs-handoff discard
+store.approve_job_automatic(id, audit)         # preset ON + proof only
+store.get_automatic_applications()             # OFF by default
+store.set_automatic_applications(settings)     # user action only
 store.update_job(id, **fields)
 
 packet_id = store.save_packet({...})   # diff_proof dict or diff_* fields
@@ -97,7 +110,8 @@ store.set_salary_benchmark(region, level, currency, period, floor, target, stret
 store.export_json(path) / store.import_json(path, replace=False)
 ```
 
-Job statuses: `pending`, `approved`, `skipped`, `filtered`, `applied`.
+Job statuses: `pending`, `approved`, `skipped`, `filtered`, `applied`,
+`discarded`.
 Packet statuses: `ready`, `approved`, `submitted`, `rejected`.
 Timestamps are stored in UTC as ISO 8601 text. Convert for display.
 
@@ -108,6 +122,8 @@ your edits. It seeds:
 
 - Whitelist: `["Associate Product Manager"]`. Blacklist: empty.
 - Submit mode: `packet_review`.
+- Automatic applications: OFF, with editable preset parameters.
+  Nobody enables it for the user.
 - The salary benchmark: 7 regions by 5 levels, floor-target-stretch.
   Regions are Nigeria, US, UK, EU, UAE, Saudi, and Remote-global.
   Levels are Associate, PM, Senior, Lead/Principal, and Director/VP.
@@ -126,7 +142,9 @@ other.import_json("backup.json", replace=True)  # start clean, then import
 The bundle holds settings, jobs, packets, referrals, events, scan
 runs, checklist results, screening answers, the salary benchmark, and
 cursors. Approved roles stay approved on import; that is your own
-data coming back, not automation approving.
+data coming back, not automation approving. Discarded roles stay
+discarded. The automatic-applications preset travels, but its ON
+state does not: import always lands OFF.
 
 ## Tests
 

@@ -20,6 +20,17 @@ Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
   5 workers at once, every 10 minutes in working hours. A timeout
   leaves items queued, never failed. Per-item claims stop double work.
 - LinkedIn is hunt-only. Nothing is ever sent inside LinkedIn.
+- Needs-handoff roles are discarded, not parked: a handoff outcome
+  (CAPTCHA, login wall, needs_user) discards the role at once, out
+  of every active queue, reason in the tracker and the digest,
+  never resubmitted, never counted in sitting totals.
+- Automatic applications: one Settings toggle, DEFAULT OFF, only
+  the user turns it on (set_automatic_applications is user-only).
+  ON, roles fitting the user's preset parameters auto-approve with
+  parameter-match proof in the audit log, then auto-tailor and
+  apply. Caps, the 16-item checklist, LinkedIn hunt-only, no
+  duplicates and the CAPTCHA stop still apply. OFF, the manual
+  approval guard is unchanged.
 - Nothing is invented. Missing data is reported plainly.
 - Six read-only extra tools (score_job_fit, evaluate_lead_quality,
   extract_lead_intel, get_pending_approvals, get_tracker_summary,
@@ -57,7 +68,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.4.5"
+SERVER_VERSION = "0.4.6"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -115,7 +126,7 @@ STOPWORDS = set(
 USER_ONLY_TOOLS = {
     "approve_all_roles", "approve_all_packets", "set_job_status",
     "decide_packet", "override_fit", "promote_from_manual_browse",
-    "update_packet",
+    "update_packet", "set_automatic_applications",
 }
 
 # ACTION-API.md name -> tool name (snake_case). Documented in README too.
@@ -162,6 +173,10 @@ ACTION_NAME_MAP = {
     "findexecs": "find_execs",
     "execposts": "exec_posts",
     "draftexecoutreach": "draft_exec_outreach",
+    "getautomaticaapplications": "get_automatic_applications",
+    "setautomaticaapplications": "set_automatic_applications",
+    "evaluateautomaticaapplication": "evaluate_automatic_application",
+    "discardhandoffrole": "discard_handoff_role",
 }
 
 
@@ -307,6 +322,8 @@ LOGICAL_TO_STORE = {
     "skipped": ("skipped", "skipped"),
     "filtered": ("filtered", "filtered"),
     "applied": ("applied", "applied"),
+    "discarded": ("discarded", "discarded"),
+    "needs_handoff": ("discarded", "discarded"),
 }
 RING_ORDER = {"ring1": 0, "ring2": 1, "ring3": 2, "unknown": 3, "stale": 4}
 FIELD_ALIASES = {
@@ -339,7 +356,8 @@ def translate_job_for_store(job: dict) -> dict:
                    "external_apply_not_found", "apply_note",
                    "eligibility_overruled", "fit_overridden",
                    "salary_asked", "knockout_questions",
-                   "knockout_answers", "whitelist_keyword",
+                   "knockout_answers", "auto_approved",
+                   "whitelist_keyword",
                    "blacklist_keyword", "badge_evidence"):
             continue
         data[FIELD_ALIASES.get(key, key)] = value
@@ -510,13 +528,32 @@ class StoreAdapter:
             return as_list(first(result, "items", "checklist", default=result))
         return as_list(result)
 
-    def add_event(self, event_type, message, job_id=None):
+    def add_event(self, event_type, message, job_id=None, metadata=None):
         fn = self.store.add_event
-        for args in ((event_type, message, job_id), (event_type, message)):
+        attempts = [(event_type, message, job_id, metadata),
+                    (event_type, message, job_id),
+                    (event_type, message)]
+        for args in attempts:
             try:
                 return fn(*args)
             except TypeError:
                 continue
+
+    def discard_job(self, job_id, reason="", source="handoff"):
+        fn = getattr(self.store, "discard_job", None)
+        if not callable(fn):
+            raise ToolError(
+                "the state store cannot discard roles; update it "
+                "before recording handoff outcomes")
+        return dict(fn(job_id, reason, source))
+
+    def approve_job_automatic(self, job_id, audit):
+        fn = getattr(self.store, "approve_job_automatic", None)
+        if not callable(fn):
+            raise ToolError(
+                "the state store cannot record automatic approvals "
+                "with audit proof; nothing was approved")
+        return dict(fn(job_id, audit))
 
     def list_events(self, limit=50):
         fn = self.store.list_events
@@ -590,6 +627,12 @@ def job_status(job: dict) -> str:
             return "manual_browse"
         return "awaiting_approval"
     return status
+
+
+def is_discarded(job: dict) -> bool:
+    return (job_status(job) == "discarded"
+            or str(job.get("status") or "") == "discarded"
+            or bool(job.get("discarded_at")))
 
 
 def packet_status(packet: dict) -> str:
@@ -678,13 +721,27 @@ def _writing_pass(text, kind="prose", master=None):
 
 
 def _pipeline_module(name):
-    """Load a pipeline module by path, without package side effects."""
+    """Load a pipeline module by path, without package side effects.
+
+    Modules load under a stub package so relative imports between
+    pipeline modules (auto_apply -> consent, handoff_discard)
+    resolve, while pipeline/__init__ itself never runs here.
+    """
     import importlib.util
+    import types
     root = Path(__file__).resolve().parents[1]
+    package = sys.modules.get("jaw_pipeline")
+    if package is None:
+        package = types.ModuleType("jaw_pipeline")
+        package.__path__ = [str(root / "pipeline")]
+        sys.modules["jaw_pipeline"] = package
+    full_name = f"jaw_pipeline.{name}"
+    if full_name in sys.modules:
+        return sys.modules[full_name]
     path = root / "pipeline" / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(f"jaw_{name}", path)
+    spec = importlib.util.spec_from_file_location(full_name, path)
     module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
+    sys.modules[full_name] = module
     spec.loader.exec_module(module)
     return module
 
@@ -1101,6 +1158,7 @@ def run_checklist(ctx, job: dict, packet: dict):
     evidence = as_list(first(packet, "requirement_evidence_map",
                              "evidence_map", default=[]))
     auto_mode = ctx.submit_mode() == "auto"
+    automatic_on = ctx.automatic_applications().enabled
     company, title = job_company(job), job_title(job)
     apply_url = str(first(job, "external_apply_url", "apply_url", "url",
                           default="") or "")
@@ -1115,14 +1173,22 @@ def run_checklist(ctx, job: dict, packet: dict):
                       "name": CHECKLIST_NAMES[idx - 1],
                       "passed": bool(passed), "detail": detail})
 
-    approved = job_status(job) in ("approved", "ready_to_submit",
-                                   "submitting") or bool(
+    approved = (job_status(job) in ("approved", "ready_to_submit",
+                                    "submitting")
+                and not is_discarded(job)) or bool(
         job.get("approved_by_user"))
-    add(1, approved, "role status: " + (job_status(job) or "unknown"))
+    basis = ("user preset (automatic applications)"
+             if approved and job.get("decided_by") == "automation"
+             else "user")
+    add(1, approved, "role status: " + (job_status(job) or "unknown")
+        + f"; approval basis: {basis if approved else 'none'}")
 
-    pkt_ok = packet_status(packet) == "approved" or auto_mode
+    pkt_ok = packet_status(packet) == "approved" or auto_mode or (
+        automatic_on and job.get("decided_by") == "automation")
     add(2, pkt_ok, f"packet status: {packet_status(packet) or 'unknown'}; "
-                   f"submit mode: {ctx.submit_mode()}")
+                   f"submit mode: {ctx.submit_mode()}; "
+                   f"automatic applications: "
+                   f"{'on' if automatic_on else 'off'}")
 
     # Item 3 also carries the page/format check, still one of 16.
     # Over-length against the master pages is a warning in the
@@ -1158,11 +1224,30 @@ def run_checklist(ctx, job: dict, packet: dict):
     # Sincerely sign-off, signature, and Resume Encl. are not body
     # paragraphs and do not count (cover_letter_body_paragraphs).
     paragraphs = body_paragraphs(cover)
-    other_companies = [job_company(j) for j in ctx.db.list_jobs()
-                       if job_company(j) and job_company(j) != company
-                       and job_company(j).lower() in cover.lower()]
+    # Placeholder employer names ("Jobgether partner company") contain
+    # the aggregator name, and other roles carry that aggregator as
+    # their company. Naming the placeholder then tripped the
+    # other-company check forever: heal rebuilt the letter, the letter
+    # named its own company, and the check still failed. A name that
+    # is part of this job's own company name is not another company.
+    # The base name alone also satisfies "company named" for a
+    # placeholder, so the letter never has to print the placeholder.
+    company_base = company
+    for suffix in (" partner company", " partner", " (partner)"):
+        if company.lower().endswith(suffix):
+            company_base = company[: -len(suffix)].strip()
+            break
+    company_named = bool(company) and (
+        company.lower() in cover.lower()
+        or (company_base and company_base.lower() in cover.lower()))
+    other_companies = [
+        job_company(j) for j in ctx.db.list_jobs()
+        if job_company(j) and job_company(j) != company
+        and job_company(j).lower() not in company.lower()
+        and company.lower() not in job_company(j).lower()
+        and job_company(j).lower() in cover.lower()]
     cover_ok = (3 <= len(paragraphs) <= 4 and company
-                and company.lower() in cover.lower()
+                and company_named
                 and (not title or title.lower() in cover.lower())
                 and not other_companies)
     add(5, cover_ok,
@@ -1336,9 +1421,26 @@ class Context:
         except (TypeError, ValueError):
             return 50.0
 
-    def log(self, event_type, message, job_id=None):
+    def automatic_applications(self):
+        """The user's preset, OFF unless they turned it on.
+
+        Keyword lists fall back to the Settings whitelist/blacklist
+        when the preset does not carry its own, so the preset the
+        user edits in one place is the preset that decides.
+        """
+        module = _pipeline_module("auto_apply")
+        stored = self.db.get_setting("automatic_applications", None)
+        preset = module.AutomaticApplications.from_dict(stored)
+        data = preset.to_dict()
+        if not data["whitelist"]:
+            data["whitelist"] = self.whitelist()
+        if not data["blacklist"]:
+            data["blacklist"] = self.blacklist()
+        return module.AutomaticApplications.from_dict(data)
+
+    def log(self, event_type, message, job_id=None, metadata=None):
         try:
-            self.db.add_event(event_type, message, job_id)
+            self.db.add_event(event_type, message, job_id, metadata)
         except Exception:
             pass  # logging must never break the tool itself
 
@@ -1526,7 +1628,9 @@ def tool_get_workflow_state(ctx, args):
         latest = ctx.db.latest_checklist(packet.get("id"))
         failed = [i for i in (latest or [])
                   if isinstance(i, dict) and not i.get("passed", True)]
-        if failed:
+        owner = next((j for j in jobs if str(j.get("id")) == str(
+            first(packet, "job_id", "role_id"))), {})
+        if failed and not is_discarded(owner):
             checklist_blocks.append(
                 {"packet_id": packet.get("id"),
                  "job_id": first(packet, "job_id", "role_id"),
@@ -1550,11 +1654,21 @@ def tool_get_workflow_state(ctx, args):
                                    == str(j.get("id")) for p in packets)],
         "packets_ready": [{"packet_id": p.get("id"),
                            "job_id": first(p, "job_id", "role_id")}
-                          for p in packets if packet_status(p) == "ready"],
+                          for p in packets if packet_status(p) == "ready"
+                          and not is_discarded(
+                              next((j for j in jobs if str(j.get("id"))
+                                    == str(first(p, "job_id", "role_id"))),
+                                   {}))],
         "ready_to_submit": [brief(j) for j in ordered
                             if job_status(j) == "ready_to_submit"],
         "blocked": [brief(j) for j in ordered
-                    if job_status(j) == "blocked"],
+                    if job_status(j) == "blocked" and not is_discarded(j)],
+        "discarded": [brief(j) for j in ordered if is_discarded(j)],
+        "discarded_count": sum(1 for j in jobs if is_discarded(j)),
+        "sitting_totals": _pipeline_module(
+            "handoff_discard").sitting_totals(
+            [{**j, "workflow_stage": job_status(j)} for j in jobs]),
+        "automatic_applications": ctx.automatic_applications().to_dict(),
         "stuck": stuck,
         "eligibility_counts": dict(Counter(
             str(j.get("eligibility") or "unclear") for j in jobs)),
@@ -1706,6 +1820,11 @@ def tool_refresh_digest(ctx, args):
 # -- packet tools ------------------------------------------------------------
 
 def store_packet(ctx, job, packet_fields):
+    if is_discarded(job):
+        raise ToolError(
+            f"job {job.get('id')} was discarded (needs handoff: "
+            f"{job.get('discard_reason') or 'reason on record'}). "
+            "Discarded roles are never tailored or resubmitted.")
     packet = dict(packet_fields)
     # Mandatory writing pass on every packet, whoever drafted it:
     # humanizer plus unslop, U+2014 count zero before it is stored.
@@ -1724,9 +1843,13 @@ def store_packet(ctx, job, packet_fields):
     packet["job_id"] = job.get("id")
     packet.setdefault("created_at", iso_now())
     packet["updated_at"] = iso_now()
-    if ctx.submit_mode() == "auto" and packet.get("status") in (None, "ready"):
+    preset_packet = (ctx.automatic_applications().enabled
+                     and job.get("decided_by") == "automation")
+    if (ctx.submit_mode() == "auto" or preset_packet) \
+            and packet.get("status") in (None, "ready"):
         packet["status"] = "approved"
-        packet["decided_by"] = "automation"  # allowed only in Auto mode
+        # Allowed only in Auto mode or under the user's preset.
+        packet["decided_by"] = "automation"
         packet["auto_approved"] = True
     else:
         packet.setdefault("status", "ready")
@@ -1787,6 +1910,11 @@ def tool_save_packet(ctx, args):
     job = ctx.db.get_job(args.get("job_id"))
     if not job:
         raise ToolError(f"job {args.get('job_id')} not found")
+    if is_discarded(job):
+        raise ToolError(
+            f"save_packet refused: job {job.get('id')} was discarded "
+            "(needs handoff). Discarded roles are never tailored or "
+            "resubmitted.")
     resume = str(args.get("tailored_resume") or "")
     cover = str(args.get("cover_letter") or "")
     if not resume or not cover:
@@ -1929,8 +2057,13 @@ def call_runner(ctx, job, packet, checklist_items):
                           "wording; not counted as submitted")
     if outcome == "failed":
         return ("failed", "", reason or "runner failed")
-    # blocked_*, needs_user, refused_checklist, anything else: blocked,
-    # recorded with the exact reason, never bypassed.
+    discard = _pipeline_module("handoff_discard")
+    if discard.is_handoff_outcome(outcome):
+        # CAPTCHA, login wall, needs_user: a human would have to
+        # submit by hand, so the role discards with its reason.
+        return ("needs_handoff", "", reason or outcome)
+    # blocked_linkedin (hunt-only route), refused_checklist and the
+    # rest: blocked, recorded with the exact reason, never bypassed.
     return ("blocked", "", reason or outcome)
 
 
@@ -1945,6 +2078,10 @@ def record_submission_result(ctx, job, outcome, confirmation="", reason=""):
                          submission_outcome="submitted")
         ctx.log("submission_confirmed",
                 f"job {job.get('id')}: {confirmation}", job.get("id"))
+    elif _pipeline_module("handoff_discard").is_handoff_outcome(outcome):
+        discarded = ctx.db.discard_job(
+            job.get("id"), reason or outcome, source="handoff")
+        return discarded
     elif outcome in ("blocked", "failed", "runner_not_installed"):
         status = "blocked" if outcome == "blocked" else job_status(job)
         if outcome == "failed":
@@ -1959,12 +2096,17 @@ def record_submission_result(ctx, job, outcome, confirmation="", reason=""):
                 job.get("id"))
     else:
         raise ToolError(f"unknown submission outcome: {outcome!r}. Use "
-                        "submitted, blocked, or failed.")
+                        "submitted, blocked, failed, or needs_handoff "
+                        "(discards the role with its reason).")
     return job
 
 
 def attempt_submission(ctx, job):
     """Checklist gate, then runner hook. Never fakes a send."""
+    if is_discarded(job):
+        return {"job_id": job.get("id"), "outcome": "discarded",
+                "reason": "discarded needs-handoff role; never "
+                          "resubmitted"}
     packet = latest_packet_for(ctx, job.get("id"), ("approved", "ready"))
     if not packet:
         return {"job_id": job.get("id"), "outcome": "no_packet",
@@ -2023,11 +2165,14 @@ def tool_submit_all_ready(ctx, args):
     watchdog = tool_check_stuck_submissions(ctx, {})
     ready = [j for j in ctx.db.list_jobs()
              if job_status(j) == "ready_to_submit"]
-    if ctx.submit_mode() == "auto":
-        # Auto mode: approved roles with a ready packet count as ready.
+    if ctx.submit_mode() == "auto" or \
+            ctx.automatic_applications().enabled:
+        # Auto mode / automatic preset: approved roles with a ready
+        # packet count as ready. The checklist still gates each send.
         for job in ctx.db.list_jobs():
-            if job_status(job) == "approved" and latest_packet_for(
-                    ctx, job.get("id"), ("ready", "approved")):
+            if job_status(job) == "approved" and not is_discarded(job) \
+                    and job not in ready and latest_packet_for(
+                        ctx, job.get("id"), ("ready", "approved")):
                 ready.append(job)
     ready.sort(key=lambda j: (RING_ORDER.get(
         normalise_ring(j.get("ring")), 9),
@@ -2054,6 +2199,11 @@ def tool_request_submission(ctx, args):
     job = ctx.db.get_job(args.get("job_id"))
     if not job:
         raise ToolError(f"job {args.get('job_id')} not found")
+    if is_discarded(job):
+        raise ToolError(
+            f"request_submission refused: job {job.get('id')} was "
+            "discarded (needs handoff). Discarded roles are never "
+            "resubmitted.")
     if job_status(job) not in ("ready_to_submit", "approved"):
         raise ToolError(
             f"request_submission refused: job {job.get('id')} status is "
@@ -2078,7 +2228,9 @@ def tool_save_submission_result(ctx, args):
         confirmation=str(args.get("confirmation") or ""),
         reason=str(args.get("reason") or ""))
     return {"job_id": job.get("id"), "status": job_status(job),
-            "outcome": job.get("submission_outcome")}
+            "outcome": job.get("submission_outcome"),
+            "discarded": is_discarded(job),
+            "discard_reason": job.get("discard_reason")}
 
 
 def tool_check_stuck_submissions(ctx, args):
@@ -2132,14 +2284,24 @@ def tool_refresh_application_status(ctx, args):
 
 def tool_send_heartbeat(ctx, args):
     state = tool_get_workflow_state(ctx, {})
+    discard_module = _pipeline_module("handoff_discard")
+    discarded_jobs = [j for j in ctx.db.list_jobs() if is_discarded(j)]
+    auto_today = _automatic_approvals_today(ctx)
     lines = [
         f"Heartbeat {iso_now()}",
         f"Waiting for approval: {len(state['awaiting_approval'])}",
         f"Packets waiting: {len(state['packets_ready'])}",
         f"Ready to submit: {len(state['ready_to_submit'])}",
         f"Blocked: {len(state['blocked'])}; stuck: {len(state['stuck'])}",
+        f"Active sitting total: "
+        f"{state['sitting_totals']['active_total']} "
+        f"(discarded needs-handoff roles never count)",
+        f"Automatic applications: "
+        f"{'ON' if state['automatic_applications']['enabled'] else 'OFF'}"
+        f"; auto-approved today: {auto_today}",
         f"Counts by status: {state['counts_by_status']}",
     ]
+    lines += discard_module.digest_lines(discarded_jobs)
     digest = _writing_pass("\n".join(lines), kind="digest")["text"]
     ctx.log("heartbeat", digest.replace("\n", " | "))
     return {"digest": digest, "sent_externally": False,
@@ -2147,11 +2309,190 @@ def tool_send_heartbeat(ctx, args):
                     "external message; the agent delivers it."}
 
 
+
+# -- automatic applications and handoff discard ------------------------------
+#
+# The toggle ships OFF. set_automatic_applications is user-only: an
+# agent can read the preset and evaluate a role against it, and can
+# never turn it on. When ON, drive_workflow auto-approves fitting
+# roles with parameter-match proof in the audit log, then the normal
+# tailor and send passes run under the same caps and checklist.
+
+def _automatic_approvals_today(ctx) -> int:
+    today = now_utc().date().isoformat()
+    count = 0
+    for event in ctx.db.list_events(500):
+        if str(first(event, "type", "event_type", default="")) != \
+                "automatic_application_approved":
+            continue
+        when = parse_dt(first(event, "created_at", "at", "timestamp"))
+        if when and when.date().isoformat() == today:
+            count += 1
+    return count
+
+
+def _host_starts_last_hour(ctx, job) -> int:
+    site = domain_of(job_url(job))
+    recent = 0
+    for event in ctx.db.list_events(500):
+        if str(first(event, "type", "event_type", default="")) != \
+                "submission_started":
+            continue
+        when = parse_dt(first(event, "created_at", "at", "timestamp"))
+        msg = str(first(event, "message", default="") or "")
+        if when and when >= now_utc() - timedelta(hours=1) and \
+                (not site or site in msg):
+            recent += 1
+    return recent
+
+
+def _is_duplicate(ctx, job) -> bool:
+    canon = canonical_url(job_url(job))
+    company, title = job_company(job).lower(), job_title(job).lower()
+    for other in ctx.db.list_jobs():
+        if str(other.get("id")) == str(job.get("id")):
+            continue
+        if job_status(other) not in ("applied", "submitting"):
+            continue
+        if canon and canonical_url(job_url(other)) == canon:
+            return True
+        if company and job_company(other).lower() == company and \
+                job_title(other).lower() == title:
+            return True
+    return False
+
+
+def evaluate_preset(ctx, job, submissions_today=None):
+    module = _pipeline_module("auto_apply")
+    preset = ctx.automatic_applications()
+    if submissions_today is None:
+        submissions_today = _automatic_approvals_today(ctx)
+    return module.evaluate_automatic_application(
+        preset, job,
+        submissions_today=submissions_today,
+        host_starts_last_hour=_host_starts_last_hour(ctx, job),
+        duplicate=_is_duplicate(ctx, job))
+
+
+def tool_get_automatic_applications(ctx, args):
+    preset = ctx.automatic_applications()
+    return {"automatic_applications": preset.to_dict(),
+            "auto_approved_today": _automatic_approvals_today(ctx),
+            "note": "OFF unless the user turned it on in Settings "
+                    "or through set_automatic_applications. Nobody "
+                    "enables it for the user."}
+
+
+def tool_set_automatic_applications(ctx, args):
+    ctx.require_user("set_automatic_applications", args)
+    module = _pipeline_module("auto_apply")
+    current = ctx.automatic_applications().to_dict()
+    supplied = args.get("settings") if isinstance(
+        args.get("settings"), dict) else {
+        k: v for k, v in args.items()
+        if k not in ("user_token", "user_initiated", "settings")}
+    merged = {**current, **supplied}
+    # Keyword lists live in Settings; do not freeze a copy into the
+    # preset unless the user supplied preset-specific lists.
+    if "whitelist" not in supplied:
+        merged["whitelist"] = []
+    if "blacklist" not in supplied:
+        merged["blacklist"] = []
+    try:
+        preset = module.AutomaticApplications.from_dict(merged)
+    except ValueError as exc:
+        raise ToolError(f"automatic applications settings refused: {exc}")
+    if preset.enabled and not current["enabled"]:
+        preset = preset.turned_on(at=iso_now())
+    if not preset.enabled:
+        preset = preset.turned_off()
+    stored = preset.to_dict()
+    ctx.db.set_setting("automatic_applications", stored)
+    ctx.log("automatic_applications_setting",
+            "automatic applications turned "
+            + ("ON by the user with preset parameters" if preset.enabled
+               else "OFF by the user")
+            + f": fit >= {preset.fit_threshold:g}, rings "
+            + ", ".join(preset.rings)
+            + f", daily limit {preset.daily_limit}",
+            metadata={"automatic_applications": stored})
+    return {"automatic_applications": stored,
+            "note": "Preset saved. Caps, the 16-item checklist, "
+                    "LinkedIn hunt-only, no duplicates and the "
+                    "CAPTCHA stop still apply to every send."}
+
+
+def tool_evaluate_automatic_application(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    decision = evaluate_preset(ctx, job)
+    return {"job_id": job.get("id"), **decision.to_dict(),
+            "note": "Read-only evaluation. Nothing was approved; "
+                    "drive_workflow applies the preset when it is ON."}
+
+
+def tool_discard_handoff_role(ctx, args):
+    """Discard one needs-handoff role with its reason.
+
+    Not user-only: recording a handoff outcome is pipeline work,
+    and discarding can only remove work, never approve or send it.
+    """
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    reason = str(args.get("reason") or "needs handoff")
+    discarded = ctx.db.discard_job(job.get("id"), reason,
+                                   source="handoff")
+    module = _pipeline_module("handoff_discard")
+    return {"job_id": discarded.get("id"), "status": "discarded",
+            "discard_reason": discarded.get("discard_reason"),
+            "digest_line": module.digest_line(discarded),
+            "note": "Out of every active queue, record kept, never "
+                    "resubmitted, named in the digest."}
+
+
+def auto_approve_pass(ctx):
+    """Auto-approve preset-fitting roles. OFF means a plain no-op."""
+    preset = ctx.automatic_applications()
+    if not preset.enabled:
+        return {"enabled": False, "auto_approved_job_ids": [],
+                "evaluated": 0,
+                "note": "Automatic applications OFF. Manual "
+                        "approval guard unchanged."}
+    module = _pipeline_module("auto_apply")
+    approved, evaluated = [], 0
+    today_count = _automatic_approvals_today(ctx)
+    candidates = [j for j in ctx.db.list_jobs()
+                  if job_status(j) in ("awaiting_approval",
+                                       "manual_browse")
+                  and not is_discarded(j)]
+    candidates.sort(key=lambda j: (RING_ORDER.get(
+        normalise_ring(j.get("ring")), 9), str(j.get("id"))))
+    for job in candidates:
+        evaluated += 1
+        decision = evaluate_preset(
+            ctx, job, submissions_today=today_count)
+        if not decision.auto_approved:
+            continue
+        audit = module.build_audit_record(decision, job, preset,
+                                          at=iso_now())
+        ctx.db.approve_job_automatic(job.get("id"), audit)
+        approved.append(job.get("id"))
+        today_count += 1
+    return {"enabled": True, "auto_approved_job_ids": approved,
+            "evaluated": evaluated,
+            "auto_approved_today": today_count,
+            "note": "Each auto-approval carries parameter-match "
+                    "proof in the audit log. Tailoring and sending "
+                    "still run caps and the 16-item checklist."}
+
+
 # -- batch drivers -----------------------------------------------------------
 
 def tailor_batch(ctx):
     approved = [j for j in ctx.db.list_jobs()
-                if job_status(j) == "approved"
+                if job_status(j) == "approved" and not is_discarded(j)
                 and not latest_packet_for(ctx, j.get("id"),
                                           ("ready", "approved"))]
     approved.sort(key=lambda j: (RING_ORDER.get(
@@ -2181,14 +2522,18 @@ def tailor_batch(ctx):
 
 def tool_drive_workflow(ctx, args):
     watchdog = tool_check_stuck_submissions(ctx, {})
+    automatic = auto_approve_pass(ctx)
     tailored, still_queued = tailor_batch(ctx)
     sends = tool_submit_all_ready(ctx, {})
-    summary = (f"tailored {len([t for t in tailored if 'packet_id' in t])}, "
+    summary = (f"auto-approved {len(automatic['auto_approved_job_ids'])} "
+               f"under the preset, "
+               f"tailored {len([t for t in tailored if 'packet_id' in t])}, "
                f"packets made {len([t for t in tailored if 'packet_id' in t])}, "
                f"{sends['summary']}, tailoring still queued {still_queued}")
     summary = _writing_pass(summary, kind="ui")["text"]
     ctx.log("drive_workflow", summary)
-    return {"tailored": tailored, "sends": sends["results"],
+    return {"automatic_applications": automatic,
+            "tailored": tailored, "sends": sends["results"],
             "watchdog": watchdog, "summary": summary}
 
 
@@ -2211,8 +2556,9 @@ def recheck_keyword_lists(ctx):
     moved = []
     for job in ctx.db.list_jobs():
         if job_status(job) in ("skipped", "applied", "submitting",
-                               "approved", "ready_to_submit"):
-            continue  # a role the user skipped stays skipped
+                               "approved", "ready_to_submit",
+                               "discarded") or is_discarded(job):
+            continue  # skipped stays skipped; discarded stays out
         black = match_keyword_list(job, ctx.blacklist())
         white = match_keyword_list(job, ctx.whitelist())
         old = job_status(job)
@@ -2247,6 +2593,11 @@ def tool_update_profile(ctx, args):
     fields = args.get("profile") if isinstance(args.get("profile"), dict) \
         else {k: v for k, v in args.items()
               if k not in ("user_token", "user_initiated")}
+    if "automatic_applications" in fields:
+        raise ToolError(
+            "automatic applications are set only through the "
+            "user-only set_automatic_applications tool or Settings. "
+            "Nobody enables the toggle for the user.")
     setting_keys = {"whitelist": "keyword_whitelist",
                     "blacklist": "keyword_blacklist"}
     for key, value in fields.items():
@@ -2651,6 +3002,8 @@ def tool_approve_all_packets(ctx, args):
         packet["updated_at"] = iso_now()
         ctx.db.update_packet(packet)
         job = ctx.db.get_job(first(packet, "job_id", "role_id"))
+        if job and is_discarded(job):
+            continue
         if job:
             set_status(ctx, job, "ready_to_submit")
         approved.append(packet.get("id"))
@@ -2673,6 +3026,9 @@ def tool_set_job_status(ctx, args):
     if decision not in mapping:
         raise ToolError("decision must be approve, skip, or pending")
     status = mapping[decision]
+    if is_discarded(job):
+        raise ToolError("discarded needs-handoff roles never return "
+                        "to an active queue and are never resubmitted.")
     if status == "approved":
         if job.get("blacklist_keyword"):
             raise ToolError("blacklisted roles never approve. Remove the "
@@ -2716,6 +3072,9 @@ def tool_override_fit(ctx, args):
     job = ctx.db.get_job(args.get("job_id"))
     if not job:
         raise ToolError(f"job {args.get('job_id')} not found")
+    if is_discarded(job):
+        raise ToolError("discarded needs-handoff roles never return "
+                        "to an active queue.")
     if job.get("blacklist_keyword"):
         raise ToolError("blacklisted roles cannot be moved to approval. "
                         "Remove the blacklist keyword first.")
@@ -2732,6 +3091,9 @@ def tool_promote_from_manual_browse(ctx, args):
     job = ctx.db.get_job(args.get("job_id"))
     if not job:
         raise ToolError(f"job {args.get('job_id')} not found")
+    if is_discarded(job):
+        raise ToolError("discarded needs-handoff roles never return "
+                        "to an active queue.")
     if job.get("blacklist_keyword"):
         raise ToolError("blacklisted roles cannot be promoted.")
     job = set_status(ctx, job, "awaiting_approval", decided_by="user",
@@ -2866,9 +3228,12 @@ TOOLS = [
      "fail with one queued retry (email check not wired in this server, "
      "stated plainly).", _schema(), tool_check_stuck_submissions),
     ("save_submission_result", "Record a submission outcome: submitted "
-     "with confirmation wording, or blocked/failed with exact reason.",
+     "with confirmation wording, blocked/failed with exact reason, "
+     "or needs_handoff/captcha/needs_user, which discards the role "
+     "with its reason (never parked, never resubmitted).",
      _schema({**_JOB_ID, "outcome": {"type": "string",
-              "enum": ["submitted", "blocked", "failed"]},
+              "enum": ["submitted", "blocked", "failed",
+                       "needs_handoff", "captcha", "needs_user"]},
               "confirmation": {"type": "string"},
               "reason": {"type": "string"}}, ["job_id", "outcome"]),
      tool_save_submission_result),
@@ -2876,9 +3241,24 @@ TOOLS = [
      "Honest not-configured unless an email lane is set; this server "
      "never reads email itself.", _schema(),
      tool_refresh_application_status),
-    ("send_heartbeat", "Build and log the heartbeat digest. Sends no "
+    ("send_heartbeat", "Build and log the heartbeat digest, naming "
+     "every discarded needs-handoff role with its reason. Sends no "
      "external message; the agent delivers it.",
      _schema(), tool_send_heartbeat),
+    ("get_automatic_applications", "Read the automatic-applications "
+     "toggle and preset parameters. Ships OFF; only the user turns "
+     "it on. Read-only.",
+     _schema(), tool_get_automatic_applications),
+    ("evaluate_automatic_application", "Evaluate one role against "
+     "the automatic-applications preset and return the parameter "
+     "match proof. Read-only; approves nothing.",
+     _schema(_JOB_ID, ["job_id"]),
+     tool_evaluate_automatic_application),
+    ("discard_handoff_role", "Discard one needs-handoff role with "
+     "its reason: out of every active queue, record kept in the "
+     "tracker and history, never resubmitted, named in the digest.",
+     _schema({**_JOB_ID, "reason": {"type": "string"}},
+             ["job_id", "reason"]), tool_discard_handoff_role),
     ("update_profile", "Save profile fields: contact details, "
      "master_resume, submit_mode (auto|packet_review), whitelist, "
      "blacklist, home_country, target companies, answer bank, salary "
@@ -3042,6 +3422,17 @@ TOOLS = [
                                  "items": {"type": "string"}}}),
      tool_draft_exec_outreach),
     # User-only tools. Token + user_initiated required; see Context.
+    ("set_automatic_applications", "USER-ONLY. Turn the automatic-"
+     "applications toggle on or off and edit its preset parameters "
+     "(fit_threshold, rings, allowed_eligibility, "
+     "require_whitelist_match, whitelist, blacklist, "
+     "salary_floor_amount/currency/period, allowed_countries, "
+     "blocked_countries, daily_limit). Default OFF. Nobody enables "
+     "it for the user; caps, checklist, LinkedIn hunt-only, no "
+     "duplicates and the CAPTCHA stop still apply when ON.",
+     _schema({**_USER, "settings": {"type": "object"}},
+             ["user_token", "user_initiated"]),
+     tool_set_automatic_applications),
     ("approve_all_roles", "USER-ONLY. Approve every pending auto-queue "
      "role (rings 1-2 or user-promoted) that passes the fit bar, in ring "
      "order. Never blacklisted, never manual-browse.",

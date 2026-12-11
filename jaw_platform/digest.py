@@ -33,7 +33,9 @@ DEFAULT_TEMPLATE = Template(
     "(responses: $responses).\n\n"
     "$top_roles\n"
     "$followups\n"
-    "Nothing is sent without your approval."
+    "$discarded\n"
+    "Nothing is sent without your approval, or your "
+    "automatic-applications preset when you have switched it on."
 )
 
 
@@ -95,6 +97,14 @@ def build_digest(jobs, packets=None, config=None, since=None, now=None,
         f"- {r['title'] or 'Untitled'} at {r['company'] or 'unknown'}"
         + (f" (fit {r['fit_score']})" if r["fit_score"] is not None else "")
         for r in top)) if top else "No roles are awaiting your decision."
+    discarded = [j for j in jobs if stage_of(j) == "discarded"]
+    discarded_text = ("\n".join(
+        "Discarded (needs handoff): "
+        f"{j.get('title') or j.get('role') or 'role'} at "
+        f"{j.get('company') or 'company'}. Reason: "
+        f"{j.get('discard_reason') or j.get('blocked_reason') or 'needs handoff'}"
+        for j in discarded)
+        if discarded else "No discarded needs-handoff roles.")
     due = [j for j in jobs if j.get("follow_up_date")
            and stage_of(j) in ("applied", "responded")]
     followups = (f"Follow-ups on the list: {len(due)}."
@@ -108,6 +118,8 @@ def build_digest(jobs, packets=None, config=None, since=None, now=None,
         "responses": summary["responses"],
         "top_roles": top_roles,
         "followups": followups,
+        "discarded": discarded_text,
+        "discarded_count": len(discarded),
     }
     template = Template(config.template) if config.template \
         else DEFAULT_TEMPLATE

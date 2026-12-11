@@ -258,6 +258,61 @@ class UiTest(unittest.TestCase):
         self.assertIn("Outreach drafts", page)
         self.assertIn("Triage fails when handovers", page)
 
+    def test_automatic_applications_off_by_default_and_user_only(self):
+        _, _, page = self.client.request("GET", "/settings")
+        self.assertIn("Automatic applications", page)
+        self.assertIn("Currently: <b>OFF</b>", page)
+        self.assertFalse(
+            self.store.get_automatic_applications()["enabled"])
+        form = {"csrf": csrf_of(page), "enabled": "1",
+                "confirm_enable": "1", "fit_threshold": "85",
+                "rings": "ring1", "allowed_eligibility": "worldwide",
+                "daily_limit": "5"}
+        _, location, _ = self.client.request(
+            "POST", "/settings/automatic-applications", form)
+        self.assertIn("err=", location)  # locked: refused
+        self.assertFalse(
+            self.store.get_automatic_applications()["enabled"])
+        self.unlock()
+        _, _, page = self.client.request("GET", "/settings")
+        form["csrf"] = csrf_of(page)
+        form.pop("confirm_enable")
+        _, location, _ = self.client.request(
+            "POST", "/settings/automatic-applications", form)
+        self.assertIn("err=", location)  # no confirm tick, stays OFF
+        self.assertFalse(
+            self.store.get_automatic_applications()["enabled"])
+        _, _, page = self.client.request("GET", "/settings")
+        form["csrf"] = csrf_of(page)
+        form["confirm_enable"] = "1"
+        _, location, _ = self.client.request(
+            "POST", "/settings/automatic-applications", form)
+        self.assertIn("Automatic+applications+ON", location)
+        preset = self.store.get_automatic_applications()
+        self.assertTrue(preset["enabled"])
+        self.assertEqual(preset["enabled_by"], "user")
+        self.assertEqual(preset["fit_threshold"], 85)
+        _, _, page = self.client.request("GET", "/settings")
+        self.assertIn("Currently: <b>ON</b>", page)
+
+    def test_discarded_handoff_shows_with_reason_no_actions(self):
+        self.store.discard_job(self.ids["nurse"], "CAPTCHA stop")
+        _, _, page = self.client.request("GET", "/pipeline")
+        self.assertIn("Discarded (needs handoff)", page)
+        self.assertIn("CAPTCHA stop", page)
+        self.assertIn("never counted in", page)
+        _, _, review = self.client.request("GET", "/review")
+        self.assertNotIn("Registered Nurse", review)
+        self.unlock()
+        _, _, page = self.client.request("GET", "/review")
+        _, location, _ = self.client.request(
+            "POST", f"/jobs/{self.ids['nurse']}/approve",
+            {"csrf": csrf_of(page)})
+        self.assertIn("err=", location)
+        self.assertEqual(
+            self.store.get_job(self.ids["nurse"])["status"],
+            "discarded")
+
 
 if __name__ == "__main__":
     unittest.main()

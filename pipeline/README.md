@@ -1,9 +1,10 @@
 # Pipeline: submission, follow-up, tracker
 
 Stdlib-only Python package for the submission half of the workflow:
-guarded auto-apply consent, form preflight, attempt audit trail,
-per-user serialization, email applications, tiered submission with
-handoff packets, screenshot receipts, actuator guards, retry policy,
+guarded auto-apply consent, the automatic-applications preset,
+handoff discard, queue triage, form preflight, attempt audit trail,
+per-user serialization, email applications, tiered submission,
+screenshot receipts, actuator guards, retry policy,
 follow-up heartbeat, funnel metrics and weekly review, interview
 packs, tracker fields/status/next actions, inbox status proposals,
 and a Notion-ready export.
@@ -15,9 +16,13 @@ helpers a runner may call before navigating, clicking, or finishing.
 
 ## Standing rules, enforced in code
 
-- **Approval gate.** Default is L1 approve-each with auto-apply
-  disabled. Automation never approves and is never recorded as the
-  approver.
+- **Approval gate.** Default is L1 approve-each with automatic
+  applications OFF. Nobody enables the toggle for the user. ON,
+  only preset-fitting roles auto-approve, with parameter match
+  proof in the audit record.
+- **Handoff discards.** A needs-handoff outcome discards the role:
+  out of every active queue, reason kept, never resubmitted, never
+  counted in sitting totals, named in the digest.
 - **LinkedIn hunt-only.** Any linkedin.com apply URL is denied in
   consent evaluation, preflight, and tier classification.
 - **16-item checklist, default-deny.** A missing, partial, or failed
@@ -65,7 +70,10 @@ Revoking is always allowed and needs no token:
 | `audit.py` | Append-only, hash-chained attempt trail (JSONL), secret stripping, daily submission count, SQL shape spec |
 | `locking.py` | Per-user serialization: thread lock + cross-process file lock, owner-only release, stale reclaim |
 | `email_apply.py` | Email application draft builder: body is the full cover letter from the writing builder, subject "Application: <Role> - <Name>" unless the job description dictates one; SMTP send only with user approval + timestamp + token, and refuses a body that fails the cover-letter structure gate (mockable factory) |
-| `tiers.py` | Clean/conditional/handoff tier table by ATS host, blocker upgrade to handoff, handoff packet (dict + markdown) |
+| `tiers.py` | Clean/conditional/handoff tier table by ATS host (Workable is clean, like Greenhouse, Lever and Ashby), blocker upgrade to handoff, handoff record packet (dict + markdown) |
+| `handoff_discard.py` | Needs-handoff roles discarded, not parked: discard with reason, digest lines, sitting totals that never count discarded, never-resubmit guard |
+| `auto_apply.py` | Automatic-applications toggle and preset (DEFAULT OFF): fit, rings, eligibility, whitelist/blacklist, salary floor, country rules, caps, checklist, LinkedIn hunt-only, no duplicates, CAPTCHA stop; parameter match proof and audit record per auto-approval |
+| `queue_triage.py` | Mutually exclusive queue counts: submittable now headlines, caps-deferred with 5-per-hour-per-site ETA and cap-free time, knockout awaiting review, writing/eligibility, duplicate, LinkedIn hunt; heal queue covers the ready stage; needs-handoff counted once as discard candidates, discarded excluded everywhere; applied today kept apart from attempts started today; in flight and oldest age per queue |
 | `receipts.py` | Screenshot receipt helper + spec: image plus JSON sidecar, failure recorded, never raised |
 | `guards.py` | Actuator guards: dangerous-click regex, SSRF guard, monotonic deadline, DOM-ready check |
 | `retry.py` | Retry once for transient failures only; never CAPTCHA/login/LinkedIn/checklist/consent/duplicate/user-needed outcomes |
@@ -78,8 +86,9 @@ Revoking is always allowed and needs no token:
 
 ## Submission flow (how the pieces compose)
 
-1. Classify the apply URL (`tiers.classify_submission`). Handoff tier
-   means the user submits with `build_handoff_packet`.
+1. Classify the apply URL (`tiers.classify_submission`). A handoff
+   outcome discards the role (`handoff_discard`); the handoff packet
+   is the kept record, not a manual queue.
 2. Take the per-user lock (`locking.user_serialization_lock` and/or
    `FileUserLock`) so one user never submits twice at once.
 3. Evaluate consent (`consent.evaluate_auto_apply`) with today's
@@ -87,7 +96,8 @@ Revoking is always allowed and needs no token:
 4. Guard the actuator (`guards.assert_safe_url`, `Deadline`,
    `assert_dom_ready`, `assert_safe_click` per click).
 5. Preflight the form snapshot (`preflight.preflight_form`). Any
-   blocker upgrades to handoff; never guess an answer.
+   blocker upgrades to handoff, which discards the role with its
+   reason; never guess an answer.
 6. Submit via the runner or the token-gated email send. Record proof:
    verbatim confirmation text (`preflight.verify_confirmation`) and a
    screenshot receipt (`receipts.capture_receipt`).

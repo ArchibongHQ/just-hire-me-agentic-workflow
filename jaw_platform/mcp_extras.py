@@ -74,6 +74,9 @@ def _contains(haystack, needle):
 
 
 def stage_of(job):
+    if str(job.get("status") or "") == "discarded" or \
+            job.get("discarded_at"):
+        return "discarded"
     stage = str(job.get("workflow_stage") or "")
     if stage:
         return stage
@@ -370,16 +373,20 @@ def get_pending_approvals(jobs, packets=None, limit=50):
                                               "manual_browse")]
     roles.sort(key=lambda r: (r["fit_score"] is None,
                               -(r["fit_score"] or 0)))
+    discarded_ids = {str(j.get("id")) for j in jobs
+                     if stage_of(j) == "discarded"}
     review = [{"packet_id": p.get("id"), "job_id": p.get("job_id"),
                "status": p.get("status")}
               for p in packets
               if str(p.get("status") or "") in ("awaiting_review",
                                                 "pending_review",
-                                                "ready_to_submit")]
+                                                "ready_to_submit")
+              and str(p.get("job_id")) not in discarded_ids]
     return {"roles_awaiting_approval": roles[:limit],
             "packets_awaiting_review": review[:limit],
             "counts": {"roles": len(roles), "packets": len(review)},
-            "note": "Read-only. Only the user approves."}
+            "note": "Read-only. Only the user, or the user's "
+                    "automatic-applications preset, approves."}
 
 
 _RESPONSE_STAGES = ("responded", "interview", "offer", "rejected",
@@ -394,6 +401,7 @@ _DISPLAY_STATUS = {
     "final": "interview", "offer": "offer", "accepted": "offer",
     "rejected": "rejection", "withdrawn": "withdrawn",
     "skipped": "skipped", "filtered": "filtered",
+    "discarded": "discarded", "needs_handoff": "discarded",
     "ghosted_presumed_closed": "presumed closed",
 }
 

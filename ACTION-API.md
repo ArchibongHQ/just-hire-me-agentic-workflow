@@ -19,13 +19,16 @@ Only the user's own tap or message may invoke them.
 | `overridefit` | "Move to approval anyway" for one filtered or skipped role. Moves it to awaiting approval. Does not approve it. | role id |
 | `promotefrommanualbrowse` | Move one manual-browse role (ring 3, unknown, stale) into the approval queue. Does not approve it. | role id |
 | `updatepacket` | User edits a packet still at "ready". Editing an approved packet returns it to "ready" for re-approval. | packet id, edited resume and/or cover letter |
+| `setautomaticaapplications` | Turn the automatic-applications toggle on or off and edit its preset parameters (fit threshold, rings, eligibility, whitelist/blacklist, salary floor, country rules, daily limit). DEFAULT OFF. Nobody enables it for the user. ON, fitting roles auto-tailor and apply; caps, the 16-item checklist, LinkedIn hunt-only, no duplicates and the CAPTCHA stop still apply, and every auto-approval is audit-logged with parameter match proof. | settings object |
 
 ## Read actions
 
 | Action | Purpose | Inputs |
 |---|---|---|
-| `getworkflowstate` | Counts per stage and ring, plus the exact ring-ordered lists an agent needs: awaiting tailoring, packets ready, ready to submit, blocked, stuck, eligibility counts, referral status, checklist blocks. | none |
+| `getworkflowstate` | Counts per stage and ring, plus queue triage with no double counting (submittable now headlines; caps-deferred with 5-per-hour-per-site ETA, knockout awaiting review, writing/eligibility, duplicate; heal queue covering the ready stage; needs-handoff roles counted once as discard candidates, discarded roles out of every active queue and sitting total; applied today apart from attempts started today; in flight, oldest age and wait reason per queue), plus the exact ring-ordered lists an agent needs, sitting totals, and the automatic-applications preset. Workable routes as a clean ATS like Greenhouse, Lever and Ashby. | none |
 | `listjobs` | The full board: every role with stage, packets, profile and master resume, recent events, scan history. The main read for chat-driven work. | none |
+| `getautomaticaapplications` | Read the automatic-applications toggle and preset parameters, plus auto-approvals today. Ships OFF; only the user turns it on. | none |
+| `evaluateautomaticaapplication` | Evaluate one role against the preset and return the parameter match proof. Read-only; approves nothing. | role id |
 
 ## Extra read actions
 
@@ -82,16 +85,17 @@ environment only and default to zero paid spend.
 
 | Action | Purpose | Inputs |
 |---|---|---|
-| `driveworkflow` | One batched pass for user-approved roles: tailor at least 15 with at most 5 workers, cursor persists, then batched sending with watchdog first. Timeout leaves items queued. | none |
+| `driveworkflow` | One batched pass: watchdog, then, only when the automatic-applications toggle is ON, auto-approve preset-fitting roles with audit proof; tailor at least 15 with at most 5 workers, cursor persists, then batched sending. Timeout leaves items queued. OFF, the manual approval guard is unchanged. | none |
 | `runautomationcycle` | One full self-driving pass: tailoring batch, submission batch, email scan, discovery, watchdog, one-line summary. | none |
 | `preparepacket` | Tailor one approved role: add-only resume edit, cover letter, reviewer pass, requirement-evidence map, anti-sameness pass, diff proof. Refuses non-approved and country-restricted roles. | role id |
 | `savepacket` | Save a packet produced outside the board (for example by an agent in chat) with the same reviewer fields. Lands at "ready"; still needs materials approval unless Auto mode is on. | role id, tailored resume, cover letter, scores, notes |
 | `submitallready` | One batched submission pass: watchdog first, checklist per role, at least 15 sends per pass, at most 5 workers at once. Auto mode auto-approves materials; packet-review mode sends only approved packets. | none |
 | `requestsubmission` | Start the browser agent for one role whose packet is approved and checklist-clean. Records confirmation wording as proof. Blocks are recorded, never bypassed. | role id |
 | `checkstucksubmissions` | Watchdog: roles submitting over 4 hours get an email confirmation check; none found means failed plus one queued retry. | none |
-| `savesubmissionresult` | Record a submission outcome: submitted with confirmation wording, or blocked/failed with the exact reason. Blocked roles keep their approved packet. | role id, outcome, confirmation or reason |
+| `savesubmissionresult` | Record a submission outcome: submitted with confirmation wording, blocked/failed with the exact reason, or a handoff outcome (needs_handoff, captcha, needs_user), which discards the role with its reason: out of every active queue, record kept, never resubmitted, named in the digest. | role id, outcome, confirmation or reason |
+| `discardhandoffrole` | Discard one needs-handoff role with its reason. Removes work only; never approves or sends. | role id, reason |
 | `refreshapplicationstatus` | Background check of the inbox for confirmations, replies, invitations on submitted roles. Records what it finds. | none |
-| `sendheartbeat` | Build and log the heartbeat digest: new high-fit roles, packets waiting, queue counts, sends and blocks, follow-ups due. | none |
+| `sendheartbeat` | Build and log the heartbeat digest: queue counts and sitting totals (discarded roles never count), automatic-applications state, sends and blocks, and every discarded needs-handoff role named with its reason. | none |
 
 ## Profile and tracker actions
 
@@ -105,8 +109,13 @@ environment only and default to zero paid spend.
 ## Rules every caller obeys
 
 - User-only actions are never called by automation. A refusal is final
-  for that run. Log it and move on.
-- Tailoring refuses roles the user has not approved.
+  for that run. Log it and move on. That includes turning automatic
+  applications on: nobody enables the toggle for the user.
+- Tailoring refuses roles the user has not approved, roles the
+  preset has not auto-approved, and discarded needs-handoff roles.
+- A handoff outcome discards the role with its reason. It is never
+  parked, retried, or resubmitted, and never counted in sitting
+  totals. The digest names it.
 - Sending refuses packets that fail the 16-item checklist.
 - Packet save, packet update, outreach drafts, and heartbeat
   digests run the mandatory humanizer plus unslop pass
@@ -120,7 +129,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 42 tools, the 29 workflow actions, the
+stdio and Streamable HTTP: 46 tools, the 33 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 
@@ -132,7 +141,9 @@ PACKAGING-PLAN.md.
 - User-only tools carry an annotation: `userOnly: true`.
   The server refuses calls without a user-action token.
   The token comes from the user's own UI action, never from the agent.
-- Read tools (`getworkflowstate`, `listjobs`, the six extra read
+- Read tools (`getworkflowstate`, `listjobs`,
+  `getautomaticaapplications`, `evaluateautomaticaapplication`,
+  the six extra read
   tools, and the seven provider read tools) never approve, send, or
   mutate state. Provider tools may call a provider tier to fill a
   gap inside the budget caps, so poll them per hunt, not in a loop;

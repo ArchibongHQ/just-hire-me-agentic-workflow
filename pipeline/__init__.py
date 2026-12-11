@@ -2,8 +2,10 @@
 
 Stdlib only. Agent-neutral: any coding agent or plain script can
 import this package. Standing rules enforced in code: the user
-approval gate (automation never approves silently; L2/L3 only after
-explicit opt-in with token and confirmation timestamp), LinkedIn
+approval gate (automation never approves silently; the automatic-
+applications toggle ships OFF and only the user's preset opt-in
+approves, with parameter-match proof in the audit log), needs-
+handoff roles discarded not parked, LinkedIn
 hunt-only, and the default-deny 16-item pre-submission checklist.
 
 The existing Playwright runner is untouched; ``guards`` and
@@ -46,6 +48,18 @@ from .throughput import (
     BATCH_SIZE, CADENCE_MINUTES, MAX_WORKERS, SCHEDULER_DEFAULTS,
     ClaimRegistry, PassCursor, queue_metrics, run_pass,
 )
+from .queue_triage import HOST_CAP_PER_HOUR, heal_candidates, triage_queues
+from .handoff_discard import (
+    HANDOFF_OUTCOMES, DiscardedRoleError, apply_handoff_outcome,
+    assert_not_discarded, digest_lines as handoff_digest_lines,
+    discard_for_handoff, in_active_queue, is_discarded,
+    is_handoff_outcome, sitting_totals,
+)
+from .auto_apply import (
+    AutomaticApplications, build_audit_record,
+    default_settings as automatic_applications_defaults,
+    evaluate_automatic_application,
+)
 from .tiers import TIER_TABLE, build_handoff_packet, classify_submission
 from .tracker import (
     COVER_LETTER_MODES, DISPLAY_STATUS, DISPLAY_STATUS_VALUES,
@@ -77,6 +91,14 @@ __all__ = [
     "capture_receipt", "receipt_path", "validate_receipt_file",
     "MAX_RETRIES", "decide_retry",
     "TIER_TABLE", "build_handoff_packet", "classify_submission",
+    "HOST_CAP_PER_HOUR", "heal_candidates", "triage_queues",
+    "HANDOFF_OUTCOMES", "DiscardedRoleError", "apply_handoff_outcome",
+    "assert_not_discarded", "handoff_digest_lines",
+    "discard_for_handoff", "in_active_queue", "is_discarded",
+    "is_handoff_outcome", "sitting_totals",
+    "AutomaticApplications", "build_audit_record",
+    "automatic_applications_defaults",
+    "evaluate_automatic_application",
     "STATUS_VOCABULARY", "TRACKER_FIELDS", "can_transition",
     "COVER_LETTER_MODES", "DISPLAY_STATUS", "DISPLAY_STATUS_VALUES",
     "RESUME_FORM_VALUES", "RESUME_UPLOAD_VALUES", "build_display_row",
