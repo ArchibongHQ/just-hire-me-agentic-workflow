@@ -2,7 +2,7 @@
 
 Some routes take months: degree recognition, professional licensing,
 and talent/relocation visas. They run **alongside** the daily job
-search, not instead of it. This is a generic checklist — routes,
+search, not instead of it. This is a generic checklist, routes,
 names, and requirements differ by country and change over time, so
 verify every item against the official source for your target route
 before relying on it. Nothing here is legal advice; for a real
@@ -16,7 +16,7 @@ application, use the official guidance or a qualified adviser.
   statements from your evidence, and track deadlines. It never
   submits an application, pays a fee, or represents you.
 - **Evidence, not adjectives.** Every claim needs a document behind
-  it — the same rule as the master resume.
+  it, the same rule as the master resume.
 - **Keep originals safe.** Scan everything, store copies in two
   places, and never send an original document anywhere unless the
   official process explicitly requires it.
@@ -31,7 +31,7 @@ application, use the official guidance or a qualified adviser.
 - [ ] Certified translations for anything not in the target
       country's required language, by a translator the process accepts.
 - [ ] Police certificates for countries you have lived in, if the
-      route asks — note expiry windows; order late enough to stay valid.
+      route asks, note expiry windows; order late enough to stay valid.
 
 ## 2. Degree and credential recognition
 
@@ -41,7 +41,7 @@ application, use the official guidance or a qualified adviser.
       official site: which documents, which format, current fee,
       current processing time.
 - [ ] Institution verification: some bodies require the university to
-      send documents directly — start this early, it is often the
+      send documents directly, start this early, it is often the
       slowest step.
 - [ ] Professional licence/registration certificates, if your field
       is regulated; check whether the target country recognises them
@@ -58,11 +58,11 @@ Build a folder per bucket and keep an index mapping each document to
 the criterion it supports:
 
 - [ ] **Recognition:** awards, prizes, press coverage, invitations to
-      judge or speak — with dates and independent sources.
+      judge or speak, with dates and independent sources.
 - [ ] **Impact:** products or work with measurable results; letters
       from senior people who can attest first-hand.
 - [ ] **Contribution:** publications, open-source work, patents,
-      standards, community leadership — links plus proof of your role.
+      standards, community leadership, links plus proof of your role.
 - [ ] **Earnings/role evidence:** contracts, payslips, or letters
       showing seniority and compensation where the route weighs them.
 - [ ] **Endorsement/assessment letters:** only from people/bodies the
@@ -76,10 +76,10 @@ sources; letters need named, contactable authors.
 
 - [ ] A one-line eligibility statement for application forms (your own
       approved wording: current status, what sponsorship you need,
-      earliest start) — reuse it verbatim so answers stay consistent.
+      earliest start), reuse it verbatim so answers stay consistent.
 - [ ] Salary expectations researched per market, with your floor set
       in your targeting config; sponsored routes often have salary
-      thresholds — check the official figure for your route.
+      thresholds, check the official figure for your route.
 - [ ] Relocation practicalities noted: notice period, dependants,
       timeline constraints you must disclose honestly when asked.
 - [ ] Never claim eligibility, citizenship, or a visa you do not
@@ -102,7 +102,7 @@ Keep one table, reviewed weekly (the digest can remind you):
 - [ ] A weekly 15-minute review slot; slow tracks die from neglect,
       not from refusal.
 
-## Red flags — stop and verify
+## Red flags: stop and verify
 
 Guaranteed approvals; fees to personal accounts; advice to misstate
 dates, duties, salary, or eligibility; documents offered for sale;

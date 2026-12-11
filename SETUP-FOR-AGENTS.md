@@ -1,4 +1,4 @@
-# Setup for Agents — read this first
+# Setup for Agents: read this first
 
 You are a personal AI agent. Your user gave you this repository and asked
 you to set up Just Hire Me (the Agentic Workflow in this
@@ -34,7 +34,7 @@ RULEBOOK.md, the rulebook wins. Tell your user about the clash.
    email read, form fill, scheduling, tool calling, or persistent state,
    say which part runs reduced and what that means, before you finish.
 
-## Step 0 — Read before you touch anything
+## Step 0: Read before you touch anything
 
 Read these files in full, in this order:
 
@@ -42,7 +42,7 @@ Read these files in full, in this order:
 2. `RULEBOOK.md`
 3. `AGENT-MANUAL.md`
 4. `ACTION-API.md`
-5. `SETUP-AGENTS.md` — find your own family; note its test status.
+5. `SETUP-AGENTS.md`: find your own family; note its test status.
 6. `conformance/per-agent/<your-family>.md` if it exists.
 
 Check: tell your user, in five lines or fewer, what the workflow does,
@@ -50,7 +50,7 @@ what it never does, and which capabilities your platform has or lacks
 (email read, browse and form fill with upload, scheduling, inference,
 tool calling, persistent state). Wait for them to say continue.
 
-## Step 1 — Install dependencies
+## Step 1: Install dependencies
 
 From a fresh clone, in the repository root:
 
@@ -65,7 +65,7 @@ From a fresh clone, in the repository root:
 Check: print the Python version and each component's version or
 `--help` output. Report anything that failed to install, with the error.
 
-## Step 2 — Initialise the state store
+## Step 2: Initialise the state store
 
 - Create the state database at a path the user can find and back up.
   Default: `state/jaw.db` in the clone, or the path the state README names.
@@ -82,11 +82,11 @@ Check: print the Python version and each component's version or
 Check: the store opens, defaults are present, and a board read returns
 zero jobs. Show the counts.
 
-## Step 3 — Start the MCP server
+## Step 3: Start the MCP server
 
 - Start `mcp-server/` over stdio for a local agent, or Streamable HTTP
   for a hosted one. Environment: `JAW_DB_PATH` (the Step 2 database),
-  `JAW_USER_TOKEN` (set by the user through the secure path — see rule 3;
+  `JAW_USER_TOKEN` (set by the user through the secure path, see rule 3;
   if it is unset, user-only tools must refuse everything), and
   `JAW_HTTP_PORT` if HTTP is used.
 - Connect yourself as an MCP client and list the tools.
@@ -95,17 +95,17 @@ Check: `tools/list` returns the ACTION-API tools. Name any missing tool.
 Do not work around a missing user-only guard in prompts. The guard lives
 in the server, or setup stops here.
 
-## Step 3b — Pause. Connect data providers (optional, never blocks)
+## Step 3b: Pause. Connect data providers (optional, never blocks)
 
 Provider connection is a generalised step, not a gate. The hunt
 runs on free defaults with zero accounts; each connected provider
-unlocks a better tier. Spend never stalls the hunt: a paid,
+adds a better tier. Spend never stalls the hunt: a paid,
 quota-exhausted or unconnected provider pivots to the next
 free/default adapter, and results name the tier that served.
 
 1. Call `provider_capabilities`. Show your user the table: what is
    connected, each missing provider's connect link, its free
-   allowance, and what it unlocks.
+   allowance, and what it adds.
 2. Ask exactly:
 
 > "The hunt works with no data accounts: keyless feeds, your own
@@ -115,7 +115,7 @@ free/default adapter, and results name the tier that served.
 > zero-new-accounts alternative: one key, 1,000 free credits a
 > month, reaching jobs, people and post providers through
 > Alexandria. Want to connect any of these now, or start free and
-> connect later? Never paste a key here — I will name where it goes
+> connect later? Never paste a key here. I will name where it goes
 > securely."
 
 3. For each provider the user chooses, give the connect link and
@@ -128,7 +128,7 @@ free/default adapter, and results name the tier that served.
      https://alexandria.firecrawl.dev/go/jobtools →
      `FIRECRAWL_API_KEY`
    - Optional later: Apollo (`APOLLO_API_KEY`), Apify
-     (`APIFY_API_KEY`), BlitzAPI (`BLITZAPI_API_KEY`) — connect
+     (`APIFY_API_KEY`), BlitzAPI (`BLITZAPI_API_KEY`), connect
      links are in the capability table.
 4. Budget caps: paid spend defaults to zero and stays there unless
    the user approves it. If they connect a credit provider
@@ -145,7 +145,7 @@ Check: the capability table is shown, chosen providers read
 connected, skipped ones are named, and the budget caps are stated
 in plain numbers.
 
-## Step 4 — Run the conformance harness
+## Step 4: Run the conformance harness
 
 ```bash
 python3 conformance/run_conformance.py --http-port <port-if-http>
@@ -159,11 +159,11 @@ packet approval, heartbeat and state counts.
 
 Check: every step prints PASS, exit code 0. Paste the summary line to
 your user. If the harness says it ran against the stub server, setup is
-not proven — say so plainly and stop until the real server runs.
+not proven, say so plainly and stop until the real server runs.
 Any FAIL: fix the cause, re-run, report what broke and what changed.
 Do not proceed to personal data on a failing harness.
 
-## Step 5 — Pause. Ask for the master CV
+## Step 5: Pause. Ask for the master CV
 
 Ask exactly:
 
@@ -179,13 +179,13 @@ Ask exactly:
 
 Check: "has master resume" is true, and the user has confirmed the text.
 
-## Step 6 — Pause. Ask how email access works
+## Step 6: Pause. Ask how email access works
 
 Ask exactly:
 
 > "Job alerts and confirmations arrive by email. How should I read that
 > mailbox: a connected Gmail account, another connected mailbox, or IMAP
-> with an app password? Do not paste any password here — I will tell you
+> with an app password? Do not paste any password here. I will tell you
 > where to enter it securely."
 
 - Connected mailbox: have the user complete the platform connect flow.
@@ -200,7 +200,7 @@ Ask exactly:
 Check: one email scan runs and either saves roles or honestly reports
 none found. Rings come from real posting dates, never alert dates.
 
-## Step 7 — Pause. Ask for profile details
+## Step 7: Pause. Ask for profile details
 
 Ask exactly, one message, and wait for the answers:
 
@@ -228,7 +228,7 @@ Never fill a gap from the CV, a web search, or a guess without asking.
 
 Check: the user confirms the read-back, field by field.
 
-## Step 8 — Pause. Ask for whitelist and blacklist
+## Step 8: Pause. Ask for whitelist and blacklist
 
 Ask exactly:
 
@@ -243,7 +243,7 @@ Save both lists. Saving re-checks the whole board; report any moves.
 
 Check: read both lists back to the user. They confirm, or edit.
 
-## Step 9 — Pause. Confirm the salary benchmark
+## Step 9: Pause. Confirm the salary benchmark
 
 Show the full benchmark table (defaults are in SETUP-MUSE.md, Step 7,
 with their evidence note). Then ask exactly:
@@ -262,7 +262,7 @@ with their evidence note). Then ask exactly:
 Check: read back every changed cell and the confirmation, in the user's
 own words.
 
-## Step 10 — Pause. Ask for hunt times and timezone
+## Step 10: Pause. Ask for hunt times and timezone
 
 Ask exactly:
 
@@ -278,7 +278,7 @@ so: everything runs when asked, and the freshness edge shrinks.
 
 Check: list every schedule with its next run in the user's timezone.
 
-## Step 11 — Pause. Ask for the approval mode
+## Step 11: Pause. Ask for the approval mode
 
 Ask exactly:
 
@@ -292,7 +292,7 @@ Save the choice. Never switch it yourself, later or ever.
 
 Check: read the mode back. The user confirms.
 
-## Step 11b — Start the local UI
+## Step 11b: Start the local UI
 
 Start the board screens for the user (ui/README.md):
 
@@ -307,7 +307,7 @@ Start the board screens for the user (ui/README.md):
 
 Check: the user opens the board and sees their profile in Settings.
 
-## Step 12 — Final report. First hunt only on confirmation
+## Step 12: Final report. First hunt only on confirmation
 
 Report, in plain lines:
 

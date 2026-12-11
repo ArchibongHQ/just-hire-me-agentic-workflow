@@ -1,7 +1,7 @@
 # MCP server
 
 A standalone Model Context Protocol server for Just Hire Me, the
-Agentic Workflow in this repository — the job-application
+Agentic Workflow in this repository, the job-application
 workflow. Any MCP client can drive the whole pipeline through it:
 discovery saves, tailoring, the 16-item checklist, batched sending
 through the runner hook, and the watchdog.
@@ -167,7 +167,7 @@ snake_case; the server also accepts the action spellings
 | `get_tracker_summary` | `gettrackersummary` | Read-only funnel counts and response rate |
 | `ats_fetch` | `atsfetch` | Read-only public ATS board parse; no network unless `JAW_ATS_ALLOW_NETWORK=1`, else honest `unavailable` |
 | `provider_capabilities` | `providercapabilities` | Read-only probe: connected/missing, connect links, free allowances, budget caps. Calls no provider |
-| `top10_strong_fits` | `top10strongfits` | Read-only Top-10 Strong Fits table; stored jobs first, provider tiers fill gaps, tier named |
+| `top10_strong_fits` | `top10strongfits` | Read-only Top 10 strong fits table; stored jobs first, provider tiers fill gaps, tier named |
 | `best_paying_jobs` | `bestpayingjobs` | Read-only Best-Paying table; currency per row, mixed currencies flagged |
 | `salary_benchmark` | `salarybenchmark` | Read-only percentile benchmark; Hirebase → own corpus pivot, floor-target-stretch comparison |
 | `find_execs` | `findexecs` | Read-only exec finder: ownership confidence, verified-email waterfall, do-not-contact hard block |
@@ -188,7 +188,7 @@ connect link instead of faking a result.
 ## How the rules show up in code
 
 - **Rings** come from the real posting date: `ring1` under 24 hours,
-  `ring2` 1–7 days, `ring3` 8–30 days (manual browse), `unknown` when
+  `ring2` 1-7 days, `ring3` 8-30 days (manual browse), `unknown` when
   no date is known, over 30 days dropped at save time.
 - **Stages**: the store keeps job status as
   pending/approved/skipped/filtered/applied; the finer stage

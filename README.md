@@ -6,13 +6,12 @@ Introducing job search for ChatGPT, Claude and personal agents.
 → Find hiring managers from 250M+ people
 Run your job hunt from any harness with Just Hire Me agentic workflow.
 
-**Just Hire Me is an Agentic Workflow for job hunting.** Your AI agent
-hunts for fresh jobs, checks fit, tailors your resume and cover letter,
-and sends applications — only after you approve them. You hold the one
-gate that matters. The agent does the legwork.
+Just Hire Me is an agentic workflow for job hunting. Your agent finds
+fresh jobs, checks fit, and tailors your resume and cover letter.
+Nothing is sent until you approve it.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.4.0](https://img.shields.io/badge/status-v0.4.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.4.1](https://img.shields.io/badge/status-v0.4.1-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -22,17 +21,17 @@ Lagos, engineering in Berlin, design in Nairobi, operations in Dubai,
 product anywhere. The workflow is role- and location-agnostic, and
 agent-agnostic: it runs with Muse, Claude Code, OpenClaw, Hermes, and
 other always-on agents through one documented tool contract. Every
-shipped default — the example whitelist title, the example salary
-table, the example regional boards — is a starting example. Setup
+shipped default, the example whitelist title, the example salary
+table, the example regional boards, is a starting example. Setup
 asks your role and region and replaces them with yours.
 
 ---
 
 ## Give this repo to your agent
 
-The fastest install: hand this repository to your personal agent —
+Agent-led install: hand this repository to your personal agent:
 Claude, Codex or any coding agent, or any always-on agent that can read
-files and call tools — and say:
+files and call tools, and say:
 
 > "Set up Just Hire Me, the agentic workflow in this repo, for me. Start
 > with SETUP-FOR-AGENTS.md, follow it step by step, and pause to ask me
@@ -71,7 +70,7 @@ the first hunt until you confirm.
   "Removed from master: nothing." Unsupported keywords are listed as
   missing, never claimed.
 - **Maps every requirement to evidence.** Each job requirement points
-  at the exact resume line that proves it, or says "Not found — not
+  at the exact resume line that proves it, or says "Not found, not
   claimed."
 - **Writes cover letters in plain words**, with real numbers from your
   own work, and runs an anti-sameness pass so letters do not read like
@@ -136,7 +135,7 @@ the first hunt until you confirm.
   Firecrawl fill gaps cheapest first. Rows are deduped, recruiters
   and word-only title matches are skipped, and every row names the
   tier that served it.
-- **Shows Top-10 Strong Fits and Best-Paying tables**: company, role,
+- **Shows Top 10 strong fits and best paying tables**: company, role,
   location, salary, date, apply link, and a one-line why-it-fits.
   Fewer than ten qualifying rows is stated plainly instead of padded.
   Best-Paying sorts by the top of the stated range, shows the
@@ -158,12 +157,12 @@ the first hunt until you confirm.
 - **Researches recent posts and drafts from a real quote**: 90-day
   post research with company news labelled apart from the person's
   own words, then a short outreach draft tying your experience
-  bullets to a dated, linked quote. Drafts only — nothing sends;
+  bullets to a dated, linked quote. Drafts only, nothing sends;
   you approve and send it yourself. No quote, date or link means no
   draft, stated plainly.
 - **Detects capabilities and pivots around spend**: a probe shows
   which providers are connected, each missing provider's connect
-  link and free allowance, and what it would unlock. Spend never
+  link and free allowance, and what it would add. Spend never
   stalls the hunt: a paid, quota-exhausted, budget-refused or
   unconnected provider pivots automatically to the next free/default
   adapter, the result names the tier that served it, and you are
@@ -172,18 +171,18 @@ the first hunt until you confirm.
 - **Runs on your terms** (`jaw_platform/`): six extra read-only MCP
   tools, LLM provider adapters with no bundled keys and no hardcoded
   model IDs, a hard cost cap (default zero paid calls), digests
-  configurable 1–5 a day, dashboard data, dark mode snippets, an
+  configurable 1-5 a day, dashboard data, dark mode snippets, an
   eval harness, campaign presets, and playbooks for your LinkedIn
   profile and credential/visa evidence (`docs/playbooks/`).
 
 ## Provider lane: aggregators, benchmarks, execs
 
 `providers/` is the data layer behind the tables, the benchmark card
-and the referral lane. Seven read-only MCP tools expose it —
+and the referral lane. Seven read-only MCP tools expose it:
 `provider_capabilities`, `top10_strong_fits`, `best_paying_jobs`,
 `salary_benchmark`, `find_execs`, `exec_posts`,
-`draft_exec_outreach` — and the board's Providers tab shows the same
-capability table, Top-10 Strong Fits and Best-Paying tables (from
+`draft_exec_outreach`, and the board's Providers tab shows the same
+capability table, Top 10 strong fits and best paying tables (from
 stored jobs; opening the page spends nothing), the percentile salary
 card beside floor-target-stretch in Settings, exec cards in
 Referrals, and the outreach draft view. Phone width stacks every
@@ -221,9 +220,9 @@ the live probe results, is in
 
 | Provider | Free allowance | Cost after / per call | Runs on the free tier |
 |---|---|---|---|
-| Keyless free feeds | Free, no account (remote-leaning) | — | Job rows with salary/apply link where the feed carries them |
-| Own posting corpus | Free, built from ingested postings | — | Salary percentiles + sample size |
-| Web search + scrape lane | No provider account needed | — | Talks, podcasts, blogs, public posts |
+| Keyless free feeds | Free, no account (remote-leaning) | None | Job rows with salary/apply link where the feed carries them |
+| Own posting corpus | Free, built from ingested postings | None | Salary percentiles + sample size |
+| Web search + scrape lane | No provider account needed | None | Talks, podcasts, blogs, public posts |
 | Hirebase direct | 1,000 jobs + 100 companies + 5 salary benchmarks/mo, no card | Starter $99/mo | Jobs with salary + apply link, percentile benchmarks, hiring-manager lookups |
 | Firecrawl + Alexandria | 1,000 credits/mo on the free plan (observed) | Paid plans add credits; provider calls bill credits per rate | `jobs_search`, people search/enrich, Alexandria routes to Hirebase/BlitzAPI/Apollo/HarvestAPI/Hunter |
 | Hunter direct | 50 credits/mo, API included | Paid plans after | Domain email find/verify |
@@ -234,7 +233,7 @@ the live probe results, is in
 Alexandria, precisely: the catalogue search
 (`alexandria_library_search`) is free and runs no provider.
 Running a provider (`alexandria_library_read`) bills Firecrawl
-credits per provider rate, drawn from the plan allowance — free
+credits per provider rate, drawn from the plan allowance, free
 only while free-plan credits last (1,000/mo on the free plan,
 observed). Contract rates read from the library: Hirebase jobs
 2 credits per job returned, Hirebase salary benchmark 168 credits
@@ -248,8 +247,8 @@ stated rates. Direct free tiers beat routing the same provider
 through Firecrawl credits where both exist; Firecrawl is the
 zero-new-accounts route that reaches all of them with one key.
 
-The headline counts in the hero statement above — 7.5M+ roles,
-250M+ people — are the vendor's launch claims, labelled as vendor
+The headline counts in the hero statement above, 7.5M+ roles,
+250M+ people, are the vendor's launch claims, labelled as vendor
 claims here and in providers/README.md, not verified figures.
 Nothing in this package repeats them as fact. What was verified
 live instead is listed in providers/README.md: the hosted MCP tool
@@ -261,7 +260,7 @@ per-agent install tests likewise stay UNTESTED (see Agent support).
 
 One harness option, credited: Firecrawl's job-search launch page,
 <https://alexandria.firecrawl.dev/go/jobtools>, offers a
-plugin/deep-link route for chat harnesses — connect Firecrawl,
+plugin/deep-link route for chat harnesses, connect Firecrawl,
 paste your resume, run the hunt from one chat. It is one option
 among the agnostic adapters here: the same capabilities are
 reachable through this package's provider interfaces from any
@@ -272,7 +271,7 @@ in the registry (`provider_capabilities` shows them all).
 ## The board
 
 A local web UI runs on your own machine. No account, no cloud.
-Review, Pipeline, Providers, Referrals, Tracker, Settings — the same board for
+Review, Pipeline, Providers, Referrals, Tracker, Settings, the same board for
 every agent family. Reading is open; every change needs your user
 token, so automation without the token cannot approve anything.
 
@@ -353,8 +352,8 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 42 MCP tools (stdio + Streamable HTTP) — 29 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
-| `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/Best-Paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
+| `mcp-server/` | The tool contract: 42 MCP tools (stdio + Streamable HTTP), 29 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
 | `discovery/` | ATS/feed/community/alert adapters, source registry, health, scheduler. | Your agent |
@@ -412,7 +411,7 @@ fictional data first: `JAW_DB_PATH=/tmp/demo.db python3 ui/seed_demo.py`.
 | `JAW_STATE_PATH` | MCP | Folder containing the `jaw_state` package, if not the sibling `state/`. |
 | `JAW_RUNNER` / `JAW_RUNNER_PATH` | MCP | Disable (`off`) or relocate the browser runner. |
 | `JAW_PACKET_DIR` | MCP | Where packet files are written for upload. |
-| Email lane variables | email | IMAP host, user, and app password — see email/README.md. Environment only, never logged. |
+| Email lane variables | email | IMAP host, user, and app password, see email/README.md. Environment only, never logged. |
 | `FIRECRAWL_API_KEY` / `HIREBASE_API_KEY` / `HUNTER_API_KEY` / `APOLLO_API_KEY` / `APIFY_API_KEY` / `BLITZAPI_API_KEY` | providers | Provider keys, from secure config / environment only. Unset means that tier is skipped and the hunt pivots to free defaults; `provider_capabilities` shows each connect link. Never commit, never paste in chat. |
 | `JAW_PROVIDER_FREE_CREDIT_CAP` | providers | Cap on free-tier credit spend (reported per call). Default 0: credit providers pivot to free defaults until you set it. |
 | `JAW_PROVIDER_PAID_CREDIT_CAP` / `JAW_PROVIDER_PAID_CENT_CAP` | providers | Paid spend caps. Default 0. Only you set these, in the server environment; no tool call can raise them. |
@@ -484,7 +483,7 @@ do not adjust.
   section, role, bullet, metric, or detail. Over-length is flagged
   for your call, never cut behind your back.
 - Every packet carries a diff proof: additions and rewordings listed,
-  and "Removed from master: nothing" — or the removed items named as
+  and "Removed from master: nothing", or the removed items named as
   a compliance failure that blocks the send.
 - Keywords your record does not support are listed as missing, not
   claimed. Facts are never invented: no employer, date, metric,
@@ -496,9 +495,9 @@ do not adjust.
 ### Cover letters
 
 - Three to four short **body** paragraphs. The greeting, sign-off,
-  and signature lines are not body paragraphs and do not count —
+  and signature lines are not body paragraphs and do not count:
   one rule in the rulebook, the checklist, and the writing checks.
-  A short mode (200–250 words) exists only if you opt in. One page,
+  A short mode (200-250 words) exists only if you opt in. One page,
   always.
 - Specific to the company and role: the opening names their problem
   or product, not your life story. Openings and structure vary per
@@ -517,17 +516,17 @@ Four writing guides shape the register. Credit where it is due:
 
 - **George Orwell, ["Politics and the English
   Language"](https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/)**
-  — plain words over pretentious ones, active over passive, cut every
+  plain words over pretentious ones, active over passive, cut every
   word that does no work. The base register.
 - **Paul Graham, ["Write Simply"](https://paulgraham.com/simply.html)**
-  — write the way you talk, short sentences, no fancy vocabulary for
+  write the way you talk, short sentences, no fancy vocabulary for
   its own sake. The same plain register, for the internet age.
 - **Harvard Writing Center**
   ([writingcenter.fas.harvard.edu](https://writingcenter.fas.harvard.edu/))
-  — the shape of longer pieces: claim, evidence, counterargument,
+  the shape of longer pieces: claim, evidence, counterargument,
   so-what. Cover letters and reports follow it.
 - **Maria Popova, [The Marginalian](https://www.themarginalian.org/)**
-  — the long-form method: open with something concrete, weave real
+  the long-form method: open with something concrete, weave real
   connections between ideas, lyricism only where it carries a true
   image. Used for longer writing, never as decoration.
 
@@ -544,10 +543,18 @@ Not advice. Checks:
 2. **The anti-sameness pass** scans every packet for banned phrases,
    requires your own specifics, varies structure and openings, and
    runs the opening-copy check.
-3. **The 16-item pre-submission checklist** includes writing items:
+3. **The mandatory writing pass** runs humanizer plus unslop in
+   code on every packet, outreach draft, follow-up, digest, and
+   submission text. It is wired into the paths, not left as advice
+   an agent may skip.
+4. **The 16-item pre-submission checklist** includes writing items:
    diff proof clean, no banned phrases, specifics present, contact
-   details exact, knockout answers word for word. A hard fail blocks
-   the send and names the item on the card.
+   details exact, knockout answers word for word, and U+2014 count
+   zero. That character is banned, use and mention, in this repo
+   and in anything the workflow generates. Sentences use a period,
+   comma, colon, or plain hyphen instead. A gate test fails the
+   suite if it appears anywhere. A hard fail blocks the send and
+   names the item on the card.
 
 
 ## Safety rules
@@ -585,6 +592,7 @@ These do not bend per agent. Full text in RULEBOOK.md.
 Every component ships its tests. All use fictional data.
 
 ```sh
+python3 -m unittest discover -s tests -v              # writing gate, U+2014 ban
 python3 -m unittest discover -s state/tests -v        # state store
 python3 -m unittest discover -s mcp-server/tests -v   # MCP server
 python3 -m unittest discover -s ui/tests -v           # local UI
@@ -600,18 +608,18 @@ python3 export/test_roundtrip.py                      # export/import
 python3 conformance/run_conformance.py --http-port 8765
 ```
 
-The UI tests include a non-PM role — a Registered Nurse — flowing
+The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.0 (492 unit tests): state 26, MCP server 36,
-UI 10, email 23, runner 13, scoring 62, writing 39, discovery 60,
-pipeline 44, jaw_platform 20, providers 159 — plus the export
+Test counts at v0.4.1 (500 unit tests): writing gate 6, state 26,
+MCP server 36, UI 10, email 23, runner 13, scoring 62, writing 41,
+discovery 60, pipeline 44, jaw_platform 20, providers 159, plus the export
 round-trip checks and the conformance harness. Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
 plainly with that message instead of faking a send. Provider tests
-use fixture transports only — no live network, no keys, no spend.
+use fixture transports only, no live network, no keys, no spend.
 
 ## FAQ
 
@@ -644,7 +652,7 @@ tables and benchmark for free. Hirebase and Hunter free tiers add
 more at no cost. Credit providers spend only inside a free-tier cap
 you set; paid caps default to zero. When a paid or exhausted tier
 cannot serve, the hunt pivots to the free default and tells you
-what was skipped — it never stalls waiting for spend.
+what was skipped, it never stalls waiting for spend.
 
 **Can I run it without an agent?**
 The board, state, and runner work standalone, but hunting, tailoring,
@@ -669,26 +677,26 @@ requests against `main`.
 
 ## Files in this package
 
-- `README.md` — this file.
-- `SETUP-FOR-AGENTS.md` — give this repo to your agent; it sets up the rest.
-- `AGENT-MANUAL.md` — how any agent runs the workflow, day to day.
-- `ACTION-API.md` — the typed action contract, plus the MCP server spec.
-- `SETUP-MUSE.md` — step-by-step setup inside Muse.
-- `SETUP-AGENTS.md` — setup per agent family, with honest capability notes.
-- `RULEBOOK.md` — every standing rule, generic, no personal data.
-- `PACKAGING-PLAN.md` — what is ready now, what still needs building.
-- `state/`, `mcp-server/`, `ui/`, `runner/`, `email/` — the portable components.
-- `scoring/`, `writing/`, `discovery/`, `pipeline/`, `jaw_platform/` — the
+- `README.md`: this file.
+- `SETUP-FOR-AGENTS.md`: give this repo to your agent; it sets up the rest.
+- `AGENT-MANUAL.md`: how any agent runs the workflow, day to day.
+- `ACTION-API.md`: the typed action contract, plus the MCP server spec.
+- `SETUP-MUSE.md`: step-by-step setup inside Muse.
+- `SETUP-AGENTS.md`: setup per agent family, with honest capability notes.
+- `RULEBOOK.md`: every standing rule, generic, no personal data.
+- `PACKAGING-PLAN.md`: what is ready now, what still needs building.
+- `state/`, `mcp-server/`, `ui/`, `runner/`, `email/`, the portable components.
+- `scoring/`, `writing/`, `discovery/`, `pipeline/`, `jaw_platform/`, the
   feature packages: screening, writing checks, sources, guarded
   submission and follow-up, platform extras.
-- `providers/` — the aggregator lane: capability interfaces and
+- `providers/`: the aggregator lane: capability interfaces and
   adapters, tables, benchmark, exec finder, post research, drafts,
   capability probe, budget guard. See providers/README.md.
-- `docs/playbooks/` — LinkedIn profile and credential/visa evidence playbooks.
-- `conformance/` — install-test harness and per-agent scripts.
-- `export/` — bundle export/import and template.
-- `docs/screenshots/` — board screenshots on fictional demo data.
-- `LICENSE` — MIT.
+- `docs/playbooks/`: LinkedIn profile and credential/visa evidence playbooks.
+- `conformance/`: install-test harness and per-agent scripts.
+- `export/`: bundle export/import and template.
+- `docs/screenshots/`: board screenshots on fictional demo data.
+- `LICENSE`: MIT.
 
 ## Licence
 

@@ -34,7 +34,7 @@ python3 export/test_roundtrip.py
 ```
 
 - `benchmark` may also be a list of rows (region, level, currency,
-  period, floor, target, stretch) — that is the state store's shape.
+  period, floor, target, stretch), that is the state store's shape.
 - `state_extras` preserves state-store sections the bundle does not name
   (events, cursors, checklist results, scan runs), so a re-import into
   the state store loses nothing.
@@ -44,8 +44,8 @@ python3 export/test_roundtrip.py
 ## No secrets, ever
 
 Any key whose name contains password, token, secret, credential,
-api_key, cookie, session, or private_key — or `auth` as its own word
-part — is stripped at any depth, on export and again on import.
+api_key, cookie, session, or private_key, or `auth` as its own word
+part, is stripped at any depth, on export and again on import.
 The tools refuse to write or import a bundle that still contains a
 secret-looking key. Email app passwords, user tokens, and API keys
 never travel in a bundle. The receiving install sets its own, through
@@ -60,7 +60,7 @@ Never commit it to a public repo.
 A bundle moves state and settings. It does not move a Muse Space.
 There is no mechanism that lifts one user's Space into another user's
 Muse as a finished install. The receiving side recreates the Space
-from the SETUP-MUSE.md spec — tabs, actions, rules in code, schedules —
+from the SETUP-MUSE.md spec, tabs, actions, rules in code, schedules:
 and then imports the bundle to fill it. That is a rebuild plus a data
 move, not a one-click install. Anyone who tells you otherwise is
 selling something.

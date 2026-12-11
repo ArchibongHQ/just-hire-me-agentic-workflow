@@ -12,7 +12,7 @@ Only the user's own tap or message may invoke them.
 
 | Action | Purpose | Inputs |
 |---|---|---|
-| `approveallroles` | Approve every pending auto-queue role (rings 1–2, or user-promoted) that passes the fit bar, in ring order. Never blacklisted, never manual-browse. | none |
+| `approveallroles` | Approve every pending auto-queue role (rings 1-2, or user-promoted) that passes the fit bar, in ring order. Never blacklisted, never manual-browse. | none |
 | `approveallpackets` | Approve every packet waiting on materials approval. Moves roles to ready-to-submit. Sends nothing itself. | none |
 | `setjobstatus` | Record the user's decision on one role: approve, skip, or back to pending. | role id, decision |
 | `decidepacket` | User's materials decision: approved unlocks sending; rejected returns the role to the tailoring queue. | packet id, decision |
@@ -36,7 +36,7 @@ the MCP server; if that package is missing they return
 
 | Action | Purpose | Inputs |
 |---|---|---|
-| `scorejobfit` | Explainable 0–100 fit score and band (strong/stretch/manual-review/skip) with per-factor breakdown and caps. Advisory only. | role id, or a job dict; optional profile |
+| `scorejobfit` | Explainable 0-100 fit score and band (strong/stretch/manual-review/skip) with per-factor breakdown and caps. Advisory only. | role id, or a job dict; optional profile |
 | `evaluateleadquality` | Deterministic lead-quality / ghost-risk screen; every deduction listed with its reason. | role id, or a job dict |
 | `extractleadintel` | Structured facts from one posting: pay, work mode, deadline, requirements, sponsorship wording. Missing facts stay null. | role id, or a job dict |
 | `getpendingapprovals` | Roles awaiting the user's approval and packets awaiting materials review, with counts. | optional limit |
@@ -60,12 +60,12 @@ environment only and default to zero paid spend.
 | Action | Purpose | Inputs |
 |---|---|---|
 | `providercapabilities` | Probe every data provider: connected/missing, connect link, free allowance, what it unlocks, budget caps. Calls no provider, returns no key. Missing providers never block. | optional capability (jobs/salary/people/posts) |
-| `top10strongfits` | Top-10 Strong Fits table (company, role, location, salary, date, link, why it fits) from stored jobs merged with provider rows when the board cannot fill it. Fewer than ten is stated, never padded. | optional titles, city, country_code, remote, days, limit, fetch (false = stored/supplied only), rows |
+| `top10strongfits` | Top 10 strong fits table (company, role, location, salary, date, link, why it fits) from stored jobs merged with provider rows when the board cannot fill it. Fewer than ten is stated, never padded. | optional titles, city, country_code, remote, days, limit, fetch (false = stored/supplied only), rows |
 | `bestpayingjobs` | Best-Paying table: highest salary-stated roles, currency shown per row, never converted at an invented rate, mixed currencies flagged. | optional titles, city, country_code, remote, days, limit, fetch, rows |
 | `salarybenchmark` | Percentile benchmark (median, p25, p75, confidence, sample size) by title or posting URL: Hirebase direct free tier, pivoting to the own-posting corpus. Compared with floor-target-stretch when one matches. No figure invented when no tier serves. | optional title, url, region, level, currency |
 | `findexecs` | The two execs who own a hire (hiring manager + VP/C-level/founder) with ownership confidence and reasons; verified email via the firecrawl-enrich/Hunter/Apollo waterfall; do-not-contact hard block. Sends nothing. | company and/or domain, role, optional company_size, limit, fetch, resolve_email, candidates, do_not_contact |
 | `execposts` | 90-day post research for one exec: dated, linked own-words posts, company news labelled apart, plain statement when nothing is recent. Not searched returns unavailable, never "no posts". | person (or person_name), company, linkedin_url, days, fetch, posts, do_not_contact |
-| `draftexecoutreach` | Quote-tied outreach draft tying the user's experience bullets to a dated, linked quote. **Draft only — nothing is sent, ever.** Refuses without quote+date+link, on company news, or when do-not-contact. Returns the outreach checklist. | person, company, role_title, post, experience_bullets, fetch_posts, do_not_contact |
+| `draftexecoutreach` | Quote-tied outreach draft tying the user's experience bullets to a dated, linked quote. **Draft only, nothing is sent, ever.** Refuses without quote+date+link, on company news, or when do-not-contact. Returns the outreach checklist. | person, company, role_title, post, experience_bullets, fetch_posts, do_not_contact |
 
 ## Discovery actions
 
@@ -108,6 +108,10 @@ environment only and default to zero paid spend.
   for that run. Log it and move on.
 - Tailoring refuses roles the user has not approved.
 - Sending refuses packets that fail the 16-item checklist.
+- Packet save, packet update, outreach drafts, and heartbeat
+  digests run the mandatory humanizer plus unslop pass
+  (mandatory_writing_pass) in code. U+2014 is banned, use and
+  mention: checklist item 4 fails unless the count is zero.
 - Batch limits are part of the contract: 3 tailored, 3 sends, per pass.
 - Every outcome is recorded: confirmation wording, block reason,
   checklist failures, one-line run summary. Silence is a bug.
@@ -116,7 +120,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 42 tools — the 29 workflow actions, the
+stdio and Streamable HTTP: 42 tools, the 29 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 

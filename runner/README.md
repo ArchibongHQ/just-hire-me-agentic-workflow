@@ -103,7 +103,7 @@ with `store=`. Without a store, it keeps its own
 python3 -m unittest discover -s tests -v
 ```
 
-Tests run headless against local mock pages in `fixtures/` — a
+Tests run headless against local mock pages in `fixtures/`, a
 Greenhouse-style form, a Lever-style form, a CAPTCHA gate, a login
 gate, an unknown knockout question, and a form with no confirmation
 wording. To look at the pages yourself:

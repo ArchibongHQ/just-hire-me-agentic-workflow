@@ -6,8 +6,8 @@ If any setup step, prompt, or habit disagrees with this file, this file wins.
 ## Freshness rings
 
 - **Ring 1:** posted under 24 hours ago. Hunted first. Auto-queue for approval.
-- **Ring 2:** posted 1–7 days ago. Auto-queue for approval.
-- **Ring 3:** posted 8–30 days ago. Manual browse. The user moves a role
+- **Ring 2:** posted 1-7 days ago. Auto-queue for approval.
+- **Ring 3:** posted 8-30 days ago. Manual browse. The user moves a role
   into the approval queue by hand, one at a time.
 - **Unknown date:** manual browse, same as ring 3.
 - **Over 30 days:** dropped.
@@ -18,8 +18,8 @@ If any setup step, prompt, or habit disagrees with this file, this file wins.
 
 - Email job alerts, with links followed to capture real posting dates
   and external apply pages.
-- Tier A: official ATS board APIs — Greenhouse, Lever, Ashby, Workday,
-  SmartRecruiters, Workable, Recruitee, Personio, Breezy — for target companies.
+- Tier A: official ATS board APIs. Greenhouse, Lever, Ashby, Workday,
+  SmartRecruiters, Workable, Recruitee, Personio, Breezy, for target companies.
 - Tier B: RSS/Atom feeds, JSearch, Google for Jobs.
 - Direct LinkedIn crawl, hunt-only (see below).
 - Y Combinator listings and verified recently funded startups,
@@ -91,7 +91,7 @@ a shipped default.
 - If additions pass two pages, keep everything and flag the length.
   Never cut original content to fit.
 - Every packet shows the diff proof: additions, rewordings, and
-  "Removed from master: nothing" — or the removed items as a failure.
+  "Removed from master: nothing", or the removed items as a failure.
 - Unsupported keywords are listed as missing. Never claimed. Never invented.
 
 ## Requirement-evidence map
@@ -103,7 +103,7 @@ Unclear / Evidence not found. The map shows on the approval card.
 ## Anti-sameness
 
 - A banned-phrase list of stock machine wording is enforced in code.
-- Every packet carries 2–3 specifics only this user could write:
+- Every packet carries 2-3 specifics only this user could write:
   named systems, real numbers, named results.
 - Cover-letter structure and opening vary per job.
   An opening copied from a recent letter fails the checklist.
@@ -124,7 +124,7 @@ Unclear / Evidence not found. The map shows on the approval card.
 
 ## Salary benchmark and picking rule
 
-Settings holds a benchmark table: region × level, floor–target–stretch,
+Settings holds a benchmark table: region × level, floor-target-stretch,
 base salary, every cell editable. The shipped table is an example
 template for one role family in a few regions, with generic levels
 (Associate, Mid, Senior, Lead/Principal, Director/VP). Setup asks the
@@ -137,7 +137,7 @@ Picking rule:
   A range entirely below the floor stops and flags the user.
 - No job range, form asks: answer from the benchmark, region + level.
 - Currency follows the listing or form, whatever it is: naira, dollars,
-  pounds, euros, dirhams, riyals, Canadian dollars, yen — the listing's
+  pounds, euros, dirhams, riyals, Canadian dollars, yen, the listing's
   currency wins. Convert only if the form forces it, recording rate
   and date.
 - Monthly or annual follows the form. Never 0, 1, or 999999.
@@ -149,8 +149,8 @@ Picking rule:
 
 ## Referral lane
 
-- For top-fit roles, find 2–3 staff in the same function, ideally
-  1–3 years at the company. Draft a short ask for a 15-minute chat.
+- For top-fit roles, find 2-3 staff in the same function, ideally
+  1-3 years at the company. Draft a short ask for a 15-minute chat.
 - The user approves and sends every message. No auto-send path exists.
 - Ask for a chat first. Never ask a stranger to vouch cold.
 - Track who, company, role, asked date, status, outcome.
@@ -175,7 +175,7 @@ Picking rule:
 - **Budget zero paid by default.** Credit spend runs only inside a
   free-tier cap the user set in the server environment, reported
   per call. Paid credit/money caps default to zero and only the
-  user raises them, in the environment — never through a tool call
+  user raises them, in the environment, never through a tool call
   or a stored setting an agent can write.
 - Capability detection is step 1 and never blocks: probe connected
   providers, show each missing provider's connect link, free
@@ -183,7 +183,7 @@ Picking rule:
 - Vendor headline counts (role/people totals on launch pages) are
   vendor claims, labelled as such wherever they appear. They are
   never repeated as verified fact.
-- Tables: Top-10 Strong Fits and Best-Paying dedupe by company +
+- Tables: Top 10 strong fits and Best paying tables dedupe by company +
   title, skip recruiters/staffing and word-only title matches, and
   say plainly when fewer than requested qualify. Best-Paying shows
   currency per row, never converts at an invented rate, and flags
@@ -216,16 +216,16 @@ Runs before any outreach draft is shown as ready. A failed item is
 named on the draft. There is no send path in the workflow: ready
 means ready for the user to approve and send themselves.
 
-1. **Quote verified** — a verbatim quote from the person's own
+1. **Quote verified**: a verbatim quote from the person's own
    post, with its date and link. Company news does not count.
    Missing quote, date or link refuses the draft.
-2. **Do-not-contact clear** — the person is not flagged. A flag
+2. **Do-not-contact clear**: the person is not flagged. A flag
    hard-blocks drafting, not just sending.
-3. **Email verified** — a verified work email from the waterfall.
+3. **Email verified**: a verified work email from the waterfall.
    Guessed patterns fail this item.
-4. **Drafts only** — the draft is marked draft, `sent` is false,
+4. **Drafts only**: the draft is marked draft, `sent` is false,
    and it becomes ready only on the user's explicit approval.
-5. **Budget zero paid** — paid caps are zero; only free/default
+5. **Budget zero paid**: paid caps are zero; only free/default
    lanes and capped free-tier credits may have run, with spend
    reported.
 
@@ -239,8 +239,12 @@ on the card and in the activity log, counted separately in summaries.
 3. Resume proof: nothing removed, only supported keywords added,
    no invented facts, unsupported keywords listed as missing.
 4. Writing: plain words, short sentences, active voice, claim first,
-   concrete numbers, no dead metaphors, no filler.
-5. Cover letter: 3–4 body paragraphs (greeting, sign-off, and
+   concrete numbers, no dead metaphors, no filler. Humanizer plus
+   unslop pass ran on the packet. U+2014 count is zero: that
+   character is banned, use and mention, in repo files and in
+   anything generated. Rewrite with a period, comma, colon, or
+   plain hyphen.
+5. Cover letter: 3-4 body paragraphs (greeting, sign-off, and
    signature lines do not count), correct company and role name,
    no other company's name anywhere.
 6. Contact details match the profile exactly.
@@ -253,7 +257,7 @@ on the card and in the activity log, counted separately in summaries.
 12. Eligibility tag present. Not country-restricted, or user overruled.
 13. Knockout questions checked. Exact answers shown. None guessed.
 14. Salary answer from the picking rule. Number, source, currency shown.
-15. Anti-sameness: no banned phrases, 2–3 user specifics present,
+15. Anti-sameness: no banned phrases, 2-3 user specifics present,
     opening not copied from a recent letter.
 16. Requirement-evidence map present. Missing requirements marked, not hidden.
 
@@ -286,7 +290,7 @@ on the card and in the activity log, counted separately in summaries.
   line. Greeting, sign-off, and signature lines are not body
   paragraphs and never count toward the three to four; checklist
   item 5 and the writing checks count the same way. A short mode
-  (200–250 words) applies only when the user opts in.
+  (200-250 words) applies only when the user opts in.
 - Long pieces open with something concrete. Lyricism only where it
   carries a real image or connection, never as decoration.
 - Guides: Orwell, "Politics and the English Language", and Paul
@@ -296,8 +300,18 @@ on the card and in the activity log, counted separately in summaries.
   Popova's The Marginalian (themarginalian.org) sets the long-form
   method: concrete opening, woven connections. Plain beats fancy.
   Tone is adjustable in settings; the truth rules are not.
-- Enforcement: packet generation prompts, the anti-sameness pass, and
-  the writing items in the 16-item checklist. Checks, not advice.
+- Humanizer plus unslop are mandatory, not optional advice. The
+  pass runs in code on every packet, outreach draft, follow-up
+  draft, digest, heartbeat, interview pack, email application, and
+  submission text (writing_gate.py, mandatory_writing_pass). A
+  send or submit path refuses when the gate fails.
+- U+2014 is banned everywhere: repo prose, code, comments,
+  templates, UI strings, fixtures, and generated output. The gate
+  test (tests/test_writing_gate.py) fails the suite if it appears.
+  No voice sample overrides this rule.
+- Enforcement: packet generation prompts, the mandatory writing
+  pass, the anti-sameness pass, and the writing items in the
+  16-item checklist. Checks, not advice.
 
 ## Quality gate and ghost risk
 

@@ -28,7 +28,7 @@ Binding rules, enforced in code:
 | Module | What it does |
 |---|---|
 | `jaw_writing/style.py` | STE-pragmatic checker (sentence length, active-voice heuristics, filler/hedges, plain words); humanizer pattern pass (clean-room pattern groups, voice-sample override, tells found/fixed/not-fixed, numbers asserted unchanged, master lines untouched); per-application variation seed against self-preference; no-detector-promise guard; keyword synonym cap |
-| `jaw_writing/packet.py` | Add-only proof + master fingerprint; over-length flag; metrics audit (questions, never invented numbers); first-15-seconds layout check; portfolio proof packet field (optional, profile-driven); cover-letter length modes (default 3–4 body paragraphs; short 200–250 words only on user opt-in); specificity gate with swap test; logistics paragraph (profile fields or user-approved wording verbatim); why-us short answers grounded in the master; employer-of-record one-liner (only when the profile states that route); JD posting-integrity guard; drafter–reviewer checks (grounding, coverage with missing marked, pages, style) |
+| `jaw_writing/packet.py` | Add-only proof + master fingerprint; over-length flag; metrics audit (questions, never invented numbers); first-15-seconds layout check; portfolio proof packet field (optional, profile-driven); cover-letter length modes (default 3-4 body paragraphs; short 200-250 words only on user opt-in); specificity gate with swap test; logistics paragraph (profile fields or user-approved wording verbatim); why-us short answers grounded in the master; employer-of-record one-liner (only when the profile states that route); JD posting-integrity guard; drafter-reviewer checks (grounding, coverage with missing marked, pages, style) |
 | `jaw_writing/rendering.py` | LaTeX, Typst, HTML and text rendering from plain text or a dict; original ATS-safe template spec (single column, standard headings, no tables/text boxes/images of text/hidden text); PDF compile via installed renderers only; parse test on extracted text; rendered-text verification assertions; bad-PDF rejection rules (header, size, encryption, pages, text layer, garbling, missing contact) with HTML/text fallback; `pdftotext` extraction with a stdlib fallback |
 | `jaw_writing/import_cv.py` | CV import report (sections, contact, dates, parse test, metrics questions; master candidate kept verbatim) and build-from-fields (user-supplied fields only, omissions reported) |
 
@@ -50,9 +50,20 @@ check = verify_pdf("packet/resume.pdf",
 
 The humanizer only deletes filler or swaps in a plainer word. Patterns
 with no safe automatic fix (vague attribution, negative parallelism,
-em-dash and list rhythm) are reported for a human rewrite. Pattern
-groups the user's own voice sample uses are reported but not fixed:
-the user's voice wins over the defaults.
+list rhythm) are reported for a human rewrite. Pattern groups the
+user's own voice sample uses are reported but not fixed: the user's
+voice wins over the defaults. One exception: U+2014 is banned with
+zero tolerance, use and mention. The humanizer rewrites it to a
+period, comma, colon, or plain hyphen in every text, master lines
+included, and no voice sample overrides that.
+
+`mandatory_writing_pass` is the gate every writing path calls:
+banned-character rewrite, humanizer pattern pass, unslop copy pass
+(no hype words, no decorative emoji, no greeting headlines, no
+exclamation marks in interface text), then verification that the
+U+2014 count is zero. Packet generation, outreach drafts, follow-up
+drafts, digests, email applications, and submission text all run it
+in code. Send paths refuse when it fails.
 
 Cover-letter short mode is a user setting, never a default: pass
 `mode="short", short_opt_in=True` to `check_cover_length`, or set
@@ -80,5 +91,5 @@ cd writing && python3 -m unittest discover -s tests -v
   a compiled PDF is counted for real in `verify_pdf`.
 - The ATS-safe template is an original spec for this package. It
   follows plain single-column practice; no third-party template code
-  is copied, and no parser is guaranteed to read any file perfectly —
+  is copied, and no parser is guaranteed to read any file perfectly:
   which is why the parse test runs on the extracted text.
