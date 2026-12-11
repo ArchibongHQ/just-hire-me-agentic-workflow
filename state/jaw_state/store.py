@@ -96,6 +96,11 @@ __all__ = [
     "ELIGIBILITY_TAGS",
     "SALARY_BENCHMARK_SEED",
     "SCHEMA_VERSION",
+    "TRACKER_DETAIL_COLUMNS",
+    "COVER_LETTER_MODES",
+    "RESUME_UPLOAD_VALUES",
+    "RESUME_FORM_VALUES",
+    "PRIORITY_VALUES",
 ]
 
 RINGS = ("ring1", "ring2", "ring3", "unknown", "stale")
@@ -343,7 +348,27 @@ CREATE INDEX IF NOT EXISTS idx_checklist_packet ON checklist_results(packet_id, 
 CREATE INDEX IF NOT EXISTS idx_referrals_job ON referrals(job_id);
 """
 
-MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2)]
+# Tracker human-detail columns (migration v3). These are the columns a
+# person keeps by hand on a detailed tracker: who they know there,
+# whether a cover letter and resume went in and how, the latest word,
+# contact 1, SHADE (the real story behind the outcome), priority, flag.
+TRACKER_DETAIL_COLUMNS = [
+    "connections", "cover_letter_mode", "resume_variant",
+    "resume_upload", "resume_form_filled", "latest_word",
+    "latest_word_date", "contact_name", "contact_email", "shade",
+    "priority", "flag",
+]
+COVER_LETTER_MODES = ("yes", "no", "website", "no option", "unknown")
+RESUME_UPLOAD_VALUES = ("yes", "no", "unknown")
+RESUME_FORM_VALUES = ("yes", "no", "Indeed", "unknown")
+PRIORITY_VALUES = ("high", "normal", "low")
+
+_SCHEMA_V3 = "\n".join(
+    f"ALTER TABLE jobs ADD COLUMN {column} TEXT;"
+    for column in TRACKER_DETAIL_COLUMNS
+) + "\n"
+
+MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -358,6 +383,9 @@ JOB_COLUMNS = [
     "follow_up_date", "salary_min", "salary_max", "salary_currency",
     "salary_period", "salary_text", "salary_answer", "salary_answer_currency",
     "salary_answer_source", "applied_at", "application_method", "proof_url",
+    "connections", "cover_letter_mode", "resume_variant", "resume_upload",
+    "resume_form_filled", "latest_word", "latest_word_date", "contact_name",
+    "contact_email", "shade", "priority", "flag",
 ]
 
 # Input aliases accepted by save_job / update_job, mapped to columns.
@@ -376,6 +404,7 @@ JOB_ALIASES = {
     "funding_note": "funding_evidence",
     "confirmation": "confirmation_text",
     "stage": "workflow_stage",
+    "cover_letter": "cover_letter_mode",
 }
 
 PACKET_COLUMNS = [
@@ -563,16 +592,33 @@ class Store:
                     "SELECT version FROM schema_migrations"
                 )
             }
+            landed_v3 = False
             for version, sql in MIGRATIONS:
                 if version in applied:
                     continue
-                self._conn.executescript(sql)
+                if version == 3:
+                    # Add only the columns that are missing, so a
+                    # half-migrated file still opens cleanly.
+                    existing = {
+                        row[1] for row in self._conn.execute(
+                            "PRAGMA table_info(jobs)")
+                    }
+                    for column in TRACKER_DETAIL_COLUMNS:
+                        if column not in existing:
+                            self._conn.execute(
+                                f"ALTER TABLE jobs ADD COLUMN "
+                                f"{column} TEXT")
+                    landed_v3 = True
+                else:
+                    self._conn.executescript(sql)
                 self._conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations VALUES (?, ?)",
                     (version, _now()),
                 )
             self._conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             self._conn.commit()
+        if landed_v3:
+            self.backfill_tracker_details()
         return SCHEMA_VERSION
 
     def close(self) -> None:
@@ -714,6 +760,53 @@ class Store:
             data["eligibility"] = tag
         if data.get("decided_by") is not None and data["decided_by"] not in DECIDERS:
             raise ValueError("decided_by must be 'user' or 'automation'")
+        # Tracker human-detail fields: normalise and validate the
+        # select columns, join a connections list, and refuse a
+        # contact email that does not look like one. An email is only
+        # ever stored as given (verified or user-entered); nothing
+        # here guesses one.
+        if isinstance(data.get("connections"), (list, tuple)):
+            data["connections"] = "; ".join(
+                str(name).strip() for name in data["connections"]
+                if str(name).strip())
+        for field, values in (
+                ("cover_letter_mode", COVER_LETTER_MODES),
+                ("resume_upload", RESUME_UPLOAD_VALUES),
+                ("priority", PRIORITY_VALUES)):
+            if field in data:
+                value = str(data[field]).strip().casefold() \
+                    if data[field] is not None else ""
+                if not value:
+                    data[field] = None
+                elif value not in values:
+                    raise ValueError(
+                        f"unknown {field}: {data[field]!r} "
+                        f"(expected one of {values})")
+                else:
+                    data[field] = value
+        if "resume_form_filled" in data:
+            value = str(data["resume_form_filled"]).strip() \
+                if data["resume_form_filled"] is not None else ""
+            match = [v for v in RESUME_FORM_VALUES
+                     if v.casefold() == value.casefold()]
+            if not value:
+                data["resume_form_filled"] = None
+            elif not match:
+                raise ValueError(
+                    f"unknown resume_form_filled: "
+                    f"{data['resume_form_filled']!r} "
+                    f"(expected one of {RESUME_FORM_VALUES})")
+            else:
+                data["resume_form_filled"] = match[0]
+        email = data.get("contact_email")
+        if email:
+            email = str(email).strip()
+            if "@" not in email or " " in email \
+                    or "." not in email.split("@")[-1]:
+                raise ValueError(
+                    f"contact_email does not look like an email: "
+                    f"{email!r}")
+            data["contact_email"] = email
         return data
 
     def _guard_approval(self, job_id: Optional[int], status: Optional[str],
@@ -840,6 +933,72 @@ class Store:
             )
             self._conn.commit()
         return self.get_job(job_id)
+
+    def backfill_tracker_details(self) -> dict:
+        """Fill empty tracker detail columns from packets and referrals.
+
+        Runs once when migration v3 lands, and is safe to call again:
+        only empty fields are filled, user edits are never overwritten,
+        and no contact email is invented (referrals carry none).
+        Returns counts: jobs seen, jobs updated, fields filled.
+        """
+        filled = 0
+        updated = 0
+        jobs = self.list_jobs()
+        for job in jobs:
+            packets = self.list_packets(job_id=job["id"])
+            packet = packets[-1] if packets else None
+            referrals = self.list_referrals(job_id=job["id"])
+            method = str(job.get("application_method") or "").casefold()
+            sent = bool(job.get("applied_at")) \
+                or job.get("status") == "applied"
+            derived = {}
+            names = [r["person_name"] for r in referrals
+                     if r.get("person_name")]
+            if names:
+                derived["connections"] = "; ".join(names)
+                derived["contact_name"] = names[0]
+            if packet is not None:
+                if packet.get("cover_letter"):
+                    derived["cover_letter_mode"] = "website" if any(
+                        word in method for word in
+                        ("website", "form", "ats", "indeed", "portal")) \
+                        else "yes"
+                else:
+                    derived["cover_letter_mode"] = "no"
+                if packet.get("tailored_resume"):
+                    label = f"tailored packet v{packet['id']}"
+                    if packet.get("ats_score") is not None:
+                        label += f" (ATS {float(packet['ats_score']):g})"
+                    derived["resume_variant"] = label
+            if sent and method:
+                if any(word in method for word in
+                       ("email", "upload", "external", "ats",
+                        "website", "portal")):
+                    derived["resume_upload"] = "yes"
+                elif "indeed" in method or method == "form":
+                    derived["resume_upload"] = "no"
+                if "indeed" in method:
+                    derived["resume_form_filled"] = "Indeed"
+                elif any(word in method for word in
+                         ("form", "external", "ats", "website",
+                          "portal")):
+                    derived["resume_form_filled"] = "yes"
+                elif "email" in method:
+                    derived["resume_form_filled"] = "no"
+            if job.get("confirmation_text"):
+                derived["latest_word"] = "Application confirmed"
+                if job.get("applied_at"):
+                    derived["latest_word_date"] = job["applied_at"]
+            derived.setdefault("priority", "normal")
+            changes = {key: value for key, value in derived.items()
+                       if value and not job.get(key)}
+            if changes:
+                self.update_job(job["id"], **changes)
+                updated += 1
+                filled += len(changes)
+        return {"jobs": len(jobs), "updated": updated,
+                "fields_filled": filled}
 
     def set_job_status(self, job_id: int, status: str,
                        decided_by: Optional[str] = None) -> dict:
