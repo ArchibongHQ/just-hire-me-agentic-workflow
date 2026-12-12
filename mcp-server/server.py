@@ -26,6 +26,15 @@ Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
   answer, apply route and URL, timestamp, confirmation receipt and
   the attempt chain. A submission with missing evidence is labelled
   incomplete with the missing fields named, never silently complete.
+- Every successful submission notifies the user. Recording evidence
+  with a confirmation receipt queues one alert in the notification
+  outbox, unique on evidence id so retries never double-notify.
+  The agent MUST drain the outbox after every submission batch
+  (list_pending_notifications) and send each alert promptly in
+  chat, one message per submission with its tracker deep link,
+  then mark_notification_sent. Alerts are never batched away.
+  Failed and discarded roles never notify as success, historical
+  evidence is suppressed, and quiet hours defer, never drop.
 - LinkedIn is hunt-only. Nothing is ever sent inside LinkedIn.
 - Needs-handoff roles are discarded, not parked: a handoff outcome
   (CAPTCHA, login wall, needs_user) discards the role at once, out
@@ -75,7 +84,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.4.7"
+SERVER_VERSION = "0.5.0"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -184,6 +193,10 @@ ACTION_NAME_MAP = {
     "setautomaticaapplications": "set_automatic_applications",
     "evaluateautomaticaapplication": "evaluate_automatic_application",
     "discardhandoffrole": "discard_handoff_role",
+    "listpendingnotifications": "list_pending_notifications",
+    "marknotificationsent": "mark_notification_sent",
+    "getnotificationsettings": "get_notification_settings",
+    "updatenotificationsettings": "update_notification_settings",
 }
 
 
@@ -1693,6 +1706,7 @@ def tool_get_workflow_state(ctx, args):
         "referrals": referrals,
         "checklist_blocks": checklist_blocks,
         "submit_mode": ctx.submit_mode(),
+        "pending_notifications": _pending_notifications_block(ctx),
     }
 
 
@@ -2183,6 +2197,38 @@ def site_starts(ctx):
     return starts
 
 
+def _notification_summary(note):
+    if not note:
+        return None
+    payload = note.get("payload") or {}
+    return {"id": note["id"], "evidence_id": note.get("evidence_id"),
+            "job_id": note.get("job_id"), "status": note["status"],
+            "channel": note["channel"],
+            "tracker_url": payload.get("tracker_url"),
+            "message": payload.get("message"),
+            "suppressed_reason": note.get("suppressed_reason"),
+            "deferred_until": note.get("deferred_until"),
+            "attempts": note.get("attempts"),
+            "last_error": note.get("last_error")}
+
+
+def _pending_notifications_block(ctx):
+    """Due alerts plus the drain instruction, for submission results."""
+    try:
+        pending = _store(ctx).list_pending_notifications()
+    except Exception:
+        return {"pending_due": 0, "notifications": []}
+    return {
+        "pending_due": len(pending),
+        "notifications": [_notification_summary(n) for n in pending],
+        "instruction": (
+            "Send each pending alert to the user now, one message "
+            "per submission with its tracker link, then call "
+            "mark_notification_sent for each. Never batch alerts "
+            "into one digest message.") if pending else
+            "No submission alerts are waiting."}
+
+
 def record_submission_result(ctx, job, outcome, confirmation="",
                              reason="", evidence=None, packet=None,
                              attempt_chain=None):
@@ -2197,9 +2243,16 @@ def record_submission_result(ctx, job, outcome, confirmation="",
                          confirmation=confirmation, applied_at=iso_now(),
                          submission_outcome="submitted")
         job["submission_evidence"] = {
+            "id": record.get("id"),
             "completeness": record["completeness"],
             "missing_fields": record["missing_fields"],
             "content_hash": record["content_hash"]}
+        get_note = getattr(_store(ctx),
+                           "get_notification_for_evidence", None)
+        note = get_note(record.get("id")) \
+            if callable(get_note) and record.get("id") else None
+        if note is not None:
+            job["notification"] = _notification_summary(note)
         ctx.log("submission_confirmed",
                 f"job {job.get('id')}: {confirmation} "
                 f"(evidence {record['completeness']}"
@@ -2312,7 +2365,9 @@ def attempt_submission(ctx, job):
             "dispatch_id": task.get("id"),
             "outcome": outcome, "confirmation": confirmation,
             "reason": reason, "checklist": items,
-            "submission_evidence": updated.get("submission_evidence")}
+            "submission_evidence": updated.get("submission_evidence"),
+            "notification": updated.get("notification"),
+            "pending_notifications": _pending_notifications_block(ctx)}
 
 
 def tool_submit_all_ready(ctx, args):
@@ -2404,7 +2459,8 @@ def tool_submit_all_ready(ctx, args):
             "dispatch": {k: report[k] for k in
                          ("total", "counts", "dispatched", "running",
                           "queued", "wait_reasons")},
-            "queued": queued_assignments}
+            "queued": queued_assignments,
+            "pending_notifications": _pending_notifications_block(ctx)}
 
 
 def tool_request_submission(ctx, args):
@@ -2449,7 +2505,9 @@ def tool_save_submission_result(ctx, args):
             "submission_evidence": job.get("submission_evidence"),
             "outcome": job.get("submission_outcome"),
             "discarded": is_discarded(job),
-            "discard_reason": job.get("discard_reason")}
+            "discard_reason": job.get("discard_reason"),
+            "notification": job.get("notification"),
+            "pending_notifications": _pending_notifications_block(ctx)}
 
 
 def tool_check_stuck_submissions(ctx, args):
@@ -2933,9 +2991,15 @@ def tool_set_application_details(ctx, args):
                          confirmation=confirmation or proof,
                          applied_at=iso_now())
         job["submission_evidence"] = {
+            "id": record.get("id"),
             "completeness": record["completeness"],
             "missing_fields": record["missing_fields"],
             "content_hash": record["content_hash"]}
+        get_note = getattr(_store(ctx),
+                           "get_notification_for_evidence", None)
+        note = get_note(record.get("id")) \
+            if callable(get_note) and record.get("id") else None
+        job["notification"] = _notification_summary(note)
     else:
         ctx.db.update_job(job)
     ctx.log("application_details",
@@ -2943,7 +3007,9 @@ def tool_set_application_details(ctx, args):
             job.get("id"))
     return {"job_id": job.get("id"), "status": job_status(job),
             "method": method, "proof_link": proof,
-            "submission_evidence": job.get("submission_evidence")}
+            "submission_evidence": job.get("submission_evidence"),
+            "notification": job.get("notification"),
+            "pending_notifications": _pending_notifications_block(ctx)}
 
 
 def tool_update_tracker_row(ctx, args):
@@ -3436,7 +3502,9 @@ def tool_backfill_submission_evidence(ctx, args):
             "manifest": _store(ctx).evidence_manifest(),
             "note": "Backfilled from packets, screening answers and "
                     "events where held. Missing fields are labelled, "
-                    "never invented. Evidence is immutable."}
+                    "never invented. Evidence is immutable. "
+                    "Backfilled submissions are historical: their "
+                    "alerts are suppressed and never sent."}
 
 
 def tool_dispatch_report(ctx, args):
@@ -3463,6 +3531,97 @@ def tool_set_voice_sample(ctx, args):
                     "letters, answers, outreach and follow-ups. "
                     "Two to three paragraphs work best. The banned "
                     "dash rule still wins. No detector promise."}
+
+def tool_list_pending_notifications(ctx, args):
+    """Due submission alerts, oldest first. The drain step.
+
+    The agent sends each one promptly in chat, one message per
+    submission with its tracker link, then marks it sent. Quiet
+    hours defer: deferred rows stay pending and are only listed
+    here when include_deferred is set.
+    """
+    store = _store(ctx)
+    if not hasattr(store, "list_pending_notifications"):
+        raise ToolError("notification outbox is not available in "
+                        "this state store; update the state package")
+    include_deferred = bool(args.get("include_deferred"))
+    limit = args.get("limit")
+    pending = store.list_pending_notifications(
+        include_deferred=include_deferred,
+        limit=int(limit) if limit else None)
+    deferred = [n for n in store.list_notifications(status="pending")
+                if n["id"] not in {p["id"] for p in pending}]
+    return {
+        "pending_due": len(pending),
+        "notifications": [_notification_summary(n) for n in pending],
+        "deferred_count": len(deferred),
+        "deferred_until": [n.get("deferred_until") for n in deferred],
+        "settings": store.get_notification_settings(),
+        "instruction": (
+            "Send each alert to the user now, one message per "
+            "submission, exactly as formatted with its tracker "
+            "link. Then call mark_notification_sent for each. "
+            "Never batch alerts into one digest message, and never "
+            "mark an alert sent before the user has it.")}
+
+
+def tool_mark_notification_sent(ctx, args):
+    store = _store(ctx)
+    if not hasattr(store, "mark_notification_sent"):
+        raise ToolError("notification outbox is not available in "
+                        "this state store; update the state package")
+    try:
+        row = store.mark_notification_sent(
+            notification_id=args.get("notification_id"),
+            evidence_id=args.get("evidence_id"),
+            channel=args.get("channel"))
+    except (KeyError, ValueError) as exc:
+        raise ToolError(str(exc))
+    return {"notification": _notification_summary(row),
+            "pending_notifications": _pending_notifications_block(ctx)}
+
+
+def tool_get_notification_settings(ctx, args):
+    store = _store(ctx)
+    if not hasattr(store, "get_notification_settings"):
+        raise ToolError("notification settings are not available "
+                        "in this state store; update the state package")
+    report = store.notification_report()
+    return {"settings": report["settings"],
+            "counts": report["counts"],
+            "pending_due": report["pending_due"],
+            "note": "Alerts ship ON. Channel agent_chat means the "
+                    "agent sends each alert in chat and marks it "
+                    "sent. Channel webhook posts each alert to "
+                    "webhook_url (tools/notifications.py "
+                    "send-webhook, or the agent drains and posts). "
+                    "Quiet hours defer, never drop."}
+
+
+def tool_update_notification_settings(ctx, args):
+    store = _store(ctx)
+    if not hasattr(store, "set_notification_settings"):
+        raise ToolError("notification settings are not available "
+                        "in this state store; update the state package")
+    data = args.get("settings") if isinstance(
+        args.get("settings"), dict) else {
+        k: args[k] for k in (
+            "enabled", "channel", "webhook_url", "quiet_hours_start",
+            "quiet_hours_end", "timezone", "tracker_base_url")
+        if k in args}
+    try:
+        saved = store.set_notification_settings(data)
+    except ValueError as exc:
+        raise ToolError(str(exc))
+    ctx.log("submission_alerts_setting",
+            "submission alerts settings updated: "
+            + ("ON" if saved["enabled"] else "OFF")
+            + f", channel {saved['channel']}")
+    return {"settings": saved,
+            "note": "Saved. New successful submissions use these "
+                    "settings at once. Alerts already pending stay "
+                    "pending and still go out."}
+
 
 TOOLS = [
     # name, description, schema, handler
@@ -3590,6 +3749,43 @@ TOOLS = [
      "letters, answers, outreach and follow-ups. No detector promise.",
      _schema({"voice_sample": {"type": "string"}}, ["voice_sample"]),
      tool_set_voice_sample),
+    ("list_pending_notifications", "Drain step for submission "
+     "alerts: every successful submission queues one alert, unique "
+     "on evidence id. Call this after every submission batch and "
+     "send each alert promptly in chat, one message per submission "
+     "with its tracker deep link, then mark each sent. Never batch "
+     "alerts away. Quiet hours defer, never drop; deferred rows "
+     "show only with include_deferred=true.",
+     _schema({"include_deferred": {"type": "boolean"},
+              "limit": {"type": "integer"}}),
+     tool_list_pending_notifications),
+    ("mark_notification_sent", "Mark one submission alert delivered "
+     "after the user has it in chat (or the webhook accepted it). "
+     "Idempotent: marking a sent alert again changes nothing.",
+     _schema({"notification_id": {"type": "integer"},
+              "evidence_id": {"type": "integer"},
+              "channel": {"type": "string",
+                          "enum": ["agent_chat", "webhook"]}}),
+     tool_mark_notification_sent),
+    ("get_notification_settings", "Read submission-alert settings "
+     "and outbox counts. Alerts ship ON, channel agent_chat, "
+     "timezone Africa/Lagos unless the user set another.",
+     _schema(), tool_get_notification_settings),
+    ("update_notification_settings", "Update submission-alert "
+     "settings: enabled (default ON), channel (agent_chat or "
+     "webhook), webhook_url, quiet_hours_start and quiet_hours_end "
+     "(24h HH:MM local, defer not drop), timezone, "
+     "tracker_base_url for alert links.",
+     _schema({"settings": {"type": "object"},
+              "enabled": {"type": "boolean"},
+              "channel": {"type": "string",
+                          "enum": ["agent_chat", "webhook"]},
+              "webhook_url": {"type": "string"},
+              "quiet_hours_start": {"type": ["string", "null"]},
+              "quiet_hours_end": {"type": ["string", "null"]},
+              "timezone": {"type": "string"},
+              "tracker_base_url": {"type": "string"}}),
+     tool_update_notification_settings),
     ("update_profile", "Save profile fields: contact details, "
      "master_resume, submit_mode (auto|packet_review), whitelist, "
      "blacklist, home_country, target companies, answer bank, salary "

@@ -122,11 +122,11 @@ class ToolCase(unittest.TestCase):
 
 
 class TestToolList(ToolCase):
-    def test_50_tools_and_8_user_only(self):
+    def test_54_tools_and_8_user_only(self):
         response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
                                     "method": "tools/list"})
         tools = response["result"]["tools"]
-        self.assertEqual(len(tools), 50)
+        self.assertEqual(len(tools), 54)
         user_only = [t["name"] for t in tools
                      if t.get("annotations", {}).get("userOnly")]
         self.assertEqual(sorted(user_only),
@@ -433,7 +433,7 @@ class TestTransports(unittest.TestCase):
                          if line.strip()]
             self.assertEqual([r["id"] for r in responses], [1, 2, 3])
             self.assertEqual(
-                len(responses[1]["result"]["tools"]), 50)
+                len(responses[1]["result"]["tools"]), 54)
 
     def test_http_initialize_tools_list_health(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -476,7 +476,7 @@ class TestTransports(unittest.TestCase):
                 self.assertEqual(status, 202)
                 status, listed = post({"jsonrpc": "2.0", "id": 2,
                                        "method": "tools/list"})
-                self.assertEqual(len(listed["result"]["tools"]), 50)
+                self.assertEqual(len(listed["result"]["tools"]), 54)
             finally:
                 proc.terminate()
                 try:

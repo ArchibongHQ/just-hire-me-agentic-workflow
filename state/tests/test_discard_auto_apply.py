@@ -165,7 +165,7 @@ class DiscardAutoApplyStoreTest(unittest.TestCase):
         conn.close()
         store = Store(path)
         try:
-            self.assertEqual(store.init_db(), 5)
+            self.assertEqual(store.init_db(), 6)
             gone = store.discard_job(1, "human verification")
             self.assertEqual(gone["status"], "discarded")
             self.assertEqual(gone["company"], "Acme")

@@ -29,6 +29,12 @@ Safety model, same as the MCP layer:
   so no tab grows into endless scroll. Density and theme are
   query params saved to a cookie; dark follows the system by
   default. No JavaScript is needed for any of it.
+- Submission alerts deep-link here: /tracker?job=<id> with an
+  #evidence-<evidence_id> fragment jumps pagination to the page
+  holding that row, highlights the row and its card, and opens
+  the evidence panel. Settings carries the alert toggle (ON by
+  default), channel, webhook URL, quiet hours, timezone and the
+  tracker base URL used in alert links.
 - The Providers page is read-only and spends nothing: capability
   probe, Top 10 strong fits and best paying tables from stored jobs,
   the corpus salary benchmark card, exec cards, and outreach drafts.
@@ -305,6 +311,12 @@ font-size:12px;background:var(--chip);color:var(--ink);white-space:nowrap}
 .pill.offer{background:var(--good-bg);color:var(--good-ink)}
 .pill.interview{background:var(--interview-bg);color:var(--interview-ink)}
 .pill.phone{background:var(--phone-bg);color:var(--phone-ink)}
+/* Deep-linked submission: the row and card the alert pointed at. */
+tr.highlight td{background:var(--sent-bg)}
+.card.highlight{border-color:var(--accent2);outline:2px solid var(--accent2);
+outline-offset:1px}
+details[id^="evidence-"]{scroll-margin-top:calc(var(--header-h) + 16px)}
+.card[id^="job-"]{scroll-margin-top:calc(var(--header-h) + 16px)}
 .skeleton{min-height:96px;border-radius:12px;background:var(--chip);
 opacity:.6}
 @media(max-width:640px){main{padding:10px}nav{margin-left:0}
@@ -431,11 +443,14 @@ class App:
         href = path + ("?" + urlencode(query) if query else "")
         return href + ("#" + anchor if anchor else "")
 
-    def paginate(self, handler, items, key, label, default_per=10):
+    def paginate(self, handler, items, key, label, default_per=10,
+                 focus_index=None):
         """Slice one list and build its pager. Returns (page_items,
         pager_html). Page size comes from ?per= (10, 25 or 50);
         the page number from ?p_<key>=, clamped to the real range
-        so a stale link never shows an empty page."""
+        so a stale link never shows an empty page. When focus_index
+        names a row (a tracker deep link) and no page was asked for
+        explicitly, the page holding that row is shown instead."""
         query = self._query(handler)
         try:
             per = int(query.get("per", [default_per])[0])
@@ -445,10 +460,13 @@ class App:
             per = default_per
         total = len(items)
         pages = max(1, -(-total // per))
-        try:
-            page_no = int(query.get(f"p_{key}", [1])[0])
-        except ValueError:
-            page_no = 1
+        if focus_index is not None and f"p_{key}" not in query:
+            page_no = focus_index // per + 1
+        else:
+            try:
+                page_no = int(query.get(f"p_{key}", [1])[0])
+            except ValueError:
+                page_no = 1
         page_no = min(max(1, page_no), pages)
         start = (page_no - 1) * per
         page_items = items[start:start + per]
@@ -1267,14 +1285,21 @@ class App:
             'plus running agents. Queued roles carry their wait '
             'reason and are never failed for waiting.</div></div>')
 
-    def evidence_html(self, job):
-        """Expandable submission evidence for one tracker row."""
+    def evidence_html(self, job, open_panel=False):
+        """Expandable submission evidence for one tracker row.
+
+        The panel carries id="evidence-<evidence_id>" so a
+        submission alert can deep-link straight to it, and a deep
+        link renders it open.
+        """
         record = None
         if hasattr(self.store, "get_submission_evidence"):
             record = self.store.get_submission_evidence(job["id"])
+        open_attr = " open" if open_panel else ""
         if record is None:
             if job.get("status") == "applied":
-                return ('<details><summary>Submission evidence: '
+                return (f'<details{open_attr}><summary>Submission '
+                        'evidence: '
                         'none held</summary><div class="meta">This '
                         'role is marked applied with no evidence '
                         'record. Run backfill to build one from '
@@ -1294,7 +1319,8 @@ class App:
             for a in record.get("attempt_chain") or [])
         salary = record.get("salary_answer") or {}
         return (
-            f'<details><summary>Submission evidence: '
+            f'<details id="evidence-{record["id"]}"{open_attr}>'
+            f'<summary>Submission evidence: '
             f'{esc(record["completeness"])}'
             + (f' (missing: {esc(missing)})'
                if record["completeness"] != "complete" else "")
@@ -1377,7 +1403,35 @@ class App:
     def tracker(self, handler):
         rows = self.tracker_rows()
         jobs = {job["id"]: job for job in self.store.list_jobs()}
-        body = ["<h2>Tracker</h2>", self.movement_tiles(),
+        # Deep link from a submission alert: ?job=<id> plus an
+        # #evidence-<evidence_id> fragment. Pagination jumps to the
+        # page holding that row, the row and card highlight, and
+        # the evidence panel renders open at the fragment.
+        query = self._query(handler)
+        focus_id = None
+        try:
+            focus_id = int(query.get("job", [None])[0])
+        except (TypeError, ValueError):
+            focus_id = None
+        focus_index = next(
+            (i for i, row in enumerate(rows)
+             if row.get("id") == focus_id), None) \
+            if focus_id is not None else None
+        body = ["<h2>Tracker</h2>"]
+        if focus_id is not None and focus_index is None:
+            body.append(
+                '<div class="notice err" role="alert">That '
+                'submission link points to a role that is not on '
+                'this tracker. The full tracker is below.</div>')
+        elif focus_index is not None:
+            focused = jobs.get(focus_id, {})
+            body.append(
+                '<div class="notice ok" role="status">Showing the '
+                f'submission for {esc(focused.get("title"))} at '
+                f'{esc(focused.get("company"))}. Its row is '
+                'highlighted and its evidence panel is open below. '
+                '<a href="/tracker">Show the full tracker</a></div>')
+        body += [self.movement_tiles(),
                 '<div class="card"><a href="/tracker/export.csv">'
                 'Download CSV</a> \u00b7 <a href="/tracker/export.json">'
                 'Download JSON</a> \u00b7 '
@@ -1388,7 +1442,8 @@ class App:
                 'by you. A contact email shows only when verified or '
                 'entered by you, never guessed.</div></div>']
         page_rows, pager = self.paginate(
-            handler, rows, "tracker", "Tracker rows", default_per=25)
+            handler, rows, "tracker", "Tracker rows", default_per=25,
+            focus_index=focus_index)
         body.append('<div class="counts toolbar">'
                     f'<div class="count"><b>{len(rows)}</b>'
                     'Tracked roles</div></div>')
@@ -1412,14 +1467,18 @@ class App:
                         f'{esc(pill)}</span></td>')
                 else:
                     cells.append(f"<td>{esc(value)}</td>")
-            lines.append(f"<tr>{''.join(cells)}</tr>")
-        body.append(
+            row_cls = ' class="highlight"' \
+                if row.get("id") == focus_id else ""
+            lines.append(
+                f'<tr id="job-row-{row["id"]}"{row_cls}>'
+                f"{''.join(cells)}</tr>")
+        table_html = (
             f'<div class="card" id="sec-tracker">'
             f'<div class="scroll tracker-panel" tabindex="0" '
             f'role="region" aria-label="Tracker table, scrollable">'
             f'<table class="tracker"><thead><tr>{head}</tr></thead>'
             f'<tbody>{"".join(lines)}</tbody></table></div></div>')
-        body.append(pager)
+        cards = []
         for row in page_rows:
             job = jobs.get(row["id"], {})
             fields = []
@@ -1450,15 +1509,28 @@ class App:
                         f'<label>{esc(label)}</label>'
                         f'<input name="{field}" value="{esc(value)}" '
                         f'aria-label="{esc(label)}">')
-            body.append(
-                f'<div class="card"><h3>{esc(row.get("title"))} at '
+            focused = row.get("id") == focus_id
+            cards.append((focused, 
+                f'<div class="card{" highlight" if focused else ""}" '
+                f'id="job-{row["id"]}">'
+                f'<h3>{esc(row.get("title"))} at '
                 f'{esc(row.get("company"))}</h3>'
                 f'<details><summary>Edit tracker fields</summary>'
                 f'<form method="post" action="/tracker/{row["id"]}">'
                 f'<input type="hidden" name="csrf" '
                 f'value="{self.csrf(handler)}">{"".join(fields)}<br>'
                 f'<button>Save</button></form></details>'
-                + self.evidence_html(job) + '</div>')
+                + self.evidence_html(job, open_panel=focused)
+                + '</div>'))
+        # A deep-linked submission card sits above the table, evidence
+        # open, so the alert link lands on the submission itself. Its
+        # table row stays highlighted on the page pagination jumped to.
+        focused_cards = [html for focused, html in cards if focused]
+        other_cards = [html for focused, html in cards if not focused]
+        body.extend(focused_cards)
+        body.append(table_html)
+        body.append(pager)
+        body.extend(other_cards)
         return self.page(handler, "Tracker", "".join(body), "tracker")
 
     # -- Settings -----------------------------------------------------
@@ -1499,6 +1571,15 @@ class App:
             f' {esc(ELIGIBILITY_LABELS.get(tag, tag))}</label> '
             for tag in ("home_country", "region", "worldwide",
                         "relocation_sponsorship", "unclear"))
+        alerts = {}
+        getter = getattr(store, "get_notification_settings", None)
+        if callable(getter):
+            alerts = getter() or {}
+        alerts_on = alerts.get("enabled") is not False
+        pending_alerts = 0
+        if hasattr(store, "list_notifications"):
+            pending_alerts = len(store.list_notifications(
+                status="pending"))
         body = f"""
 <h2>Settings</h2>
 <div class="card"><h3>Profile</h3>
@@ -1589,6 +1670,46 @@ blocks)</label>
 <input name="daily_limit" value="{esc(preset.get('daily_limit', 20))}"
  inputmode="numeric">
 <br><button>Save automatic applications</button></form></div>
+
+<div class="card"><h3>Submission alerts</h3>
+<div class="meta">Every successful application submission sends you
+one alert, linked to that submission on the tracker. Alerts are
+never batched into a digest, and failed or discarded roles never
+notify as success. ON by default. Currently:
+<b>{"ON" if alerts_on else "OFF"}</b>. {pending_alerts} alert(s)
+waiting in the outbox for your agent to send. Quiet hours defer an
+alert until the window ends; they never drop it. Switching alerts
+off keeps a suppressed record of each submission for audit.</div>
+<form method="post" action="/settings/notifications">
+<input type="hidden" name="csrf" value="{csrf}">
+<label><input type="checkbox" name="enabled" value="1"
+{"checked" if alerts_on else ""}> Submission alerts ON</label>
+<label>Channel</label>
+<select name="channel">
+<option value="agent_chat"
+{"selected" if alerts.get('channel') != 'webhook' else ""}>
+Agent chat (your agent sends each alert in chat)</option>
+<option value="webhook"
+{"selected" if alerts.get('channel') == 'webhook' else ""}>
+Webhook (POST each alert to a URL)</option>
+</select>
+<label>Webhook URL (webhook channel only)</label>
+<input name="webhook_url" value="{esc(alerts.get('webhook_url') or '')}"
+ placeholder="https://example.com/hooks/submissions">
+<label>Quiet hours start (24h, blank for none)</label>
+<input name="quiet_hours_start" type="time"
+ value="{esc(alerts.get('quiet_hours_start') or '')}">
+<label>Quiet hours end (24h)</label>
+<input name="quiet_hours_end" type="time"
+ value="{esc(alerts.get('quiet_hours_end') or '')}">
+<label>Timezone for alert times</label>
+<input name="timezone" value="{esc(alerts.get('timezone') or 'Africa/Lagos')}"
+ placeholder="e.g. Africa/Lagos">
+<label>Tracker base URL used in alert links</label>
+<input name="tracker_base_url"
+ value="{esc(alerts.get('tracker_base_url') or 'http://localhost:8766')}"
+ placeholder="http://localhost:8766">
+<br><button>Save submission alerts</button></form></div>
 
 <div class="card"><h3>Voice sample</h3>
 <div class="meta">Paste 2 to 3 paragraphs of your own writing. The
@@ -1878,6 +1999,30 @@ you would accept.</div>
             return "/settings?ok=Mode+and+hunt+times+saved."
         if path == "/settings/automatic-applications":
             return self.save_automatic_applications(form)
+        if path == "/settings/notifications":
+            data = {
+                "enabled": form.get("enabled", [""])[0] == "1",
+                "channel": form.get("channel", ["agent_chat"])[0],
+                "webhook_url": form.get("webhook_url", [""])[0].strip(),
+                "quiet_hours_start":
+                    form.get("quiet_hours_start", [""])[0].strip() or None,
+                "quiet_hours_end":
+                    form.get("quiet_hours_end", [""])[0].strip() or None,
+                "timezone": form.get("timezone", [""])[0].strip()
+                or "Africa/Lagos",
+                "tracker_base_url":
+                    form.get("tracker_base_url", [""])[0].strip()
+                    or "http://localhost:8766",
+            }
+            saved = self.store.set_notification_settings(data)
+            self.store.add_event(
+                "submission_alerts_setting",
+                "submission alerts turned "
+                + ("ON" if saved["enabled"] else "OFF")
+                + " by the user in Settings",
+                metadata={"submission_alerts": saved})
+            state = "ON" if saved["enabled"] else "OFF"
+            return f"/settings?ok=Submission+alerts+{state}."
         if path == "/settings/voice-sample":
             sample = form.get("voice_sample", [""])[0].strip()
             if hasattr(self.store, "set_voice_sample"):

@@ -11,7 +11,8 @@ is needed. The demo database is seeded fresh in a temp file; no
 real person or application appears in any shot.
 
 The demo seed is enlarged with extra fictional rows (23 more
-Ring 1 roles, 12 referrals, 14 exec cards) so pagination controls
+Ring 1 roles, 12 referrals, 14 exec cards, one late applied role
+for the tracker deep-link shot) so pagination controls
 are visible in the shots and page height can be asserted bounded
 even with a busy board. Every shot checks: no banned dash, no
 horizontal page overflow, and list tabs carry pagination controls.
@@ -43,6 +44,7 @@ PAGES = [
     ("referrals", "/referrals", 1440, 1000),
     ("tracker", "/tracker", 1440, 1100),
     ("tracker-evidence", "/tracker", 1440, 1100),
+    ("tracker-deeplink", "/tracker", 1440, 1100),
     ("settings", "/settings", 1440, 1200),
     ("settings-auto-apply", "/settings", 1440, 1200),
     ("review-phone", "/review", 390, 844),
@@ -52,7 +54,8 @@ PAGES = [
 
 # Tabs that must show pagination controls with the enlarged seed.
 PAGED = {"review", "review-page2", "pipeline", "providers",
-         "referrals", "tracker", "tracker-evidence", "review-phone",
+         "referrals", "tracker", "tracker-evidence",
+         "tracker-deeplink", "review-phone",
          "tracker-phone", "review-dark"}
 
 # Page height ceilings with the enlarged seed. Pagination bounds
@@ -84,6 +87,39 @@ def enlarge_demo(db):
             "company": "Example Health Network", "role": "Nurse Manager",
             "status": "draft",
             "draft_message": "Hello, would you be open to a short chat?"})
+    # Late applied role past the first tracker page, so the deep
+    # link shot proves pagination jumps to the row. Source demo
+    # seed keeps its submission alert suppressed, never pending.
+    late = store.save_job({
+        "company": "Example Late Care Group",
+        "title": "Charge Nurse (deep link demo)",
+        "location": "Lagos, Nigeria", "work_mode": "On-site",
+        "industry": "Healthcare", "role_family": "Nursing",
+        "source": "Example ATS",
+        "job_url": "https://example.com/jobs/late-nurse",
+        "apply_url": "https://example.com/jobs/late-nurse/apply",
+        "fit_score": 91, "eligibility": "home_country",
+        "status": "pending", "workflow_stage": "awaiting_approval",
+        "ring": "ring1"})
+    result = store.record_submission(int(late), {
+        "cv_as_sent": "Demo Candidate\nRegistered nurse, 6 years "
+                      "in acute care. Charge nurse duties on a "
+                      "40-bed unit.",
+        "cover_letter_as_sent": "Dear Hiring Manager,\n\nI lead "
+                                "triage for a 40-bed unit.\n\n"
+                                "Sincerely,\nDemo Candidate",
+        "cover_letter_mode": "yes",
+        "screening_qa": [{"question": "Authorised to work?",
+                          "answer": "Yes"}],
+        "salary_answer": {"value": 108000, "currency": "CAD",
+                          "source": "Posting range"},
+        "apply_route": "external ATS form",
+        "apply_url": "https://example.com/jobs/late-nurse/apply",
+        "submitted_at": "2026-12-12T06:42:00+00:00",
+        "confirmation_receipt": "Thank you. Your application has "
+                                "been received.",
+        "attempt_chain": [{"attempt": 1, "outcome": "submitted"}],
+        "source": "demo seed"})
     store.set_setting("exec_cards", [
         {"name": f"Example Manager {i:02d}", "title": "Nurse Manager",
          "company": "Example Health Network",
@@ -94,6 +130,8 @@ def enlarge_demo(db):
          "provider": "demo", "tier": "stored_board"}
         for i in range(14)])
     store.close()
+    return {"job_id": int(late),
+            "evidence_id": result["evidence"]["id"]}
 
 
 
@@ -116,7 +154,7 @@ def main():
                    JAW_USER_TOKEN="demo-token-for-screenshots")
         subprocess.run([sys.executable, str(ROOT / "ui" / "seed_demo.py")],
                        env=env, check=True, capture_output=True)
-        enlarge_demo(db)
+        deeplink = enlarge_demo(db)
         server = subprocess.Popen(
             [sys.executable, str(ROOT / "ui" / "server.py")],
             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -136,7 +174,27 @@ def main():
                 for name, path, width, height in PAGES:
                     page = browser.new_page(
                         viewport={"width": width, "height": height})
+                    if name == "tracker-deeplink":
+                        path = (f"/tracker?job={deeplink['job_id']}"
+                                f"#evidence-{deeplink['evidence_id']}")
                     page.goto(BASE + path, wait_until="networkidle")
+                    if name == "tracker-deeplink":
+                        opened = page.evaluate(
+                            "() => { const d = document.querySelector("
+                            "'details[id^=\"evidence-\"][open]'); "
+                            "const row = document.querySelector("
+                            "'tr.highlight'); const card = "
+                            "document.querySelector('.card.highlight');"
+                            " return {evidenceOpen: !!d, "
+                            "rowHighlighted: !!row, "
+                            "cardHighlighted: !!card}; }")
+                        if not all(opened.values()):
+                            raise SystemExit(
+                                f"deep link did not open: {opened}")
+                        page.evaluate(
+                            "() => document.querySelector("
+                            "'.card.highlight').scrollIntoView()")
+                        page.wait_for_timeout(300)
                     if name == "tracker-evidence":
                         # Open the submission evidence panel so the
                         # audit trail shows in the shot.

@@ -82,6 +82,7 @@ Revoking is always allowed and needs no token:
 | `interview.py` | Interview pack from supplied facts only ("Not provided" gaps) and take-home guardrails |
 | `tracker.py` | Detailed tracker fields, status vocabulary + transitions, display-status pills, display-row builder (connections, cover letter, resume variant/upload/form, salary range, latest word, contact, SHADE), next-action suggester |
 | `inbox.py` | Status proposals from email evidence with verbatim citation; applied only for user-approved proposal ids |
+| `notifications.py` | Submission-alert format (company, role, location, submitted time in user timezone, route, fit, confirmation summary, tracker deep link), settings validation, quiet-hours deferral, stdlib webhook sender |
 | `export_notion.py` | Notion-ready CSV/JSON export + property schema. Live sync is not configured: it needs the user's own token in a separate adapter |
 
 ## Submission flow (how the pieces compose)

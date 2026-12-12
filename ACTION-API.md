@@ -98,6 +98,10 @@ environment only and default to zero paid spend.
 | `backfillsubmissionevidence` | Backfill evidence from packets, answers and events where held; missing labelled. | none |
 | `dispatchreport` | Per-application dispatch report: dispatched, running, queued, wait reasons, every record. | none |
 | `setvoicesample` | Save the user writing sample (2 to 3 paragraphs) for humanizer voice matching. No detector promise. | voice sample |
+| `listpendingnotifications` | Drain step for submission alerts. Every successful submission queues one alert, unique on evidence id. Call after every submission batch, send each alert promptly in chat (one message per submission, tracker deep link included), then mark each sent. Never batch alerts away. Quiet hours defer, never drop. | optional include_deferred, limit |
+| `marknotificationsent` | Mark one submission alert delivered, after the user has it. Idempotent. | notification id or evidence id, optional channel |
+| `getnotificationsettings` | Read submission-alert settings and outbox counts. Alerts ship ON, channel agent_chat. | none |
+| `updatenotificationsettings` | Update submission-alert settings: enabled, channel (agent_chat or webhook), webhook_url, quiet_hours_start/end (24h local), timezone, tracker_base_url. | settings object |
 | `refreshapplicationstatus` | Background check of the inbox for confirmations, replies, invitations on submitted roles. Records what it finds. | none |
 | `sendheartbeat` | Build and log the heartbeat digest: queue counts and sitting totals (discarded roles never count), automatic-applications state, sends and blocks, and every discarded needs-handoff role named with its reason. | none |
 
@@ -126,12 +130,17 @@ environment only and default to zero paid spend.
 - Dispatch shape is part of the contract: one agent per application, one dispatch record per approved role, CPU and load concurrency cap, 5 starts per hour per site. Dispatched, running and queued reported apart. A timeout leaves a role queued, never failed.
 - Every outcome is recorded: confirmation wording, block reason,
   checklist failures, one-line run summary. Silence is a bug.
+- Every successful submission notifies the user: one alert per
+  submission in the notification outbox, drained after every
+  submission batch and sent promptly in chat with its tracker deep
+  link. Never batched, never marked sent before delivery, and
+  failed or discarded roles never notify as success.
 
 ## MCP server spec
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 50 tools, the 37 workflow actions, the
+stdio and Streamable HTTP: 54 tools, the 41 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 

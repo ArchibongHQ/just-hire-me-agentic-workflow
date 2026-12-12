@@ -18,6 +18,17 @@ Needs-handoff roles are discarded, not parked: ``discard_job``
 moves a role to the terminal ``discarded`` status with its reason
 in the tracker fields and history. A discarded role cannot be
 approved, applied, or resurrected by a later hunt merge.
+
+Every successful submission notifies the user. Recording evidence
+with a confirmation receipt enqueues one row in the notification
+outbox (migration v6), unique on evidence id so retries never
+double-notify. The agent drains the outbox after every submission
+batch and sends each alert promptly in chat, one message per
+submission, hyperlinked to that submission on the tracker. Failed
+and discarded roles never notify as success. Backfilled and other
+historical evidence is suppressed, never alerted. Alerts ship ON;
+turning them off enqueues suppressed rows with the reason kept for
+audit, and quiet hours defer delivery instead of dropping it.
 """
 
 from __future__ import annotations
@@ -115,6 +126,9 @@ __all__ = [
     "PRIORITY_VALUES",
     "EVIDENCE_REQUIRED_FIELDS",
     "DISPATCH_STATUSES",
+    "NOTIFICATION_CHANNELS",
+    "NOTIFICATION_STATUSES",
+    "NOTIFICATION_DEFAULTS",
 ]
 
 RINGS = ("ring1", "ring2", "ring3", "unknown", "stale")
@@ -460,8 +474,53 @@ CREATE INDEX IF NOT EXISTS idx_dispatch_status_site
     ON dispatch_tasks(status, site);
 CREATE INDEX IF NOT EXISTS idx_evidence_job ON submission_evidence(job_id);
 """
+
+# Submission-success notification outbox (migration v6). One row per
+# successful submission, unique on evidence id: recording the same
+# evidence again, or retrying a drain, can never notify twice. The
+# payload holds the formatted message and its tracker deep link.
+# Status flow: pending to sent (agent chat or webhook delivered),
+# pending stays pending on a failed webhook attempt with attempts
+# counted, suppressed for historical evidence and for alerts the
+# user switched off, failed only when a caller gives up for good.
+# Quiet hours defer a pending row through deferred_until; nothing
+# is dropped for being quiet.
+NOTIFICATION_CHANNELS = ("agent_chat", "webhook")
+NOTIFICATION_STATUSES = ("pending", "sent", "suppressed", "failed")
+NOTIFICATION_DEFAULTS = {
+    "enabled": True,
+    "channel": "agent_chat",
+    "webhook_url": "",
+    "quiet_hours_start": None,
+    "quiet_hours_end": None,
+    "timezone": "Africa/Lagos",
+    "tracker_base_url": "http://localhost:8766",
+}
+_SCHEMA_V6 = """
+CREATE TABLE IF NOT EXISTS notification_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    evidence_id INTEGER NOT NULL UNIQUE
+        REFERENCES submission_evidence(id) ON DELETE RESTRICT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE RESTRICT,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','sent','suppressed','failed')),
+    channel TEXT NOT NULL DEFAULT 'agent_chat'
+        CHECK (channel IN ('agent_chat','webhook')),
+    payload TEXT NOT NULL DEFAULT '{}',
+    suppressed_reason TEXT,
+    deferred_until TEXT,
+    created_at TEXT NOT NULL,
+    sent_at TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_notifications_status
+    ON notification_outbox(status, id);
+CREATE INDEX IF NOT EXISTS idx_notifications_job
+    ON notification_outbox(job_id);
+"""
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
-              (4, _SCHEMA_V4), (5, _SCHEMA_V5)]
+              (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -655,6 +714,65 @@ def _json_value(value: Any, default: Any) -> Any:
         return default
 
 
+_NOTIFICATIONS_MODULE = None
+_NOTIFICATIONS_TRIED = False
+
+
+def _notifications_module():
+    """Load pipeline/notifications.py by path, cached.
+
+    The state package stays importable on its own: when the pipeline
+    module is not beside it, this returns None and the store falls
+    back to its small built-in alert format below.
+    """
+    global _NOTIFICATIONS_MODULE, _NOTIFICATIONS_TRIED
+    if _NOTIFICATIONS_TRIED:
+        return _NOTIFICATIONS_MODULE
+    _NOTIFICATIONS_TRIED = True
+    try:
+        import importlib.util
+        path = (Path(__file__).resolve().parents[2]
+                / "pipeline" / "notifications.py")
+        spec = importlib.util.spec_from_file_location(
+            "jaw_pipeline_notifications", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        _NOTIFICATIONS_MODULE = module
+    except Exception:
+        _NOTIFICATIONS_MODULE = None
+    return _NOTIFICATIONS_MODULE
+
+
+def _fallback_alert_payload(job: dict, evidence: dict, settings: dict) -> dict:
+    """Alert payload when pipeline/notifications.py is unavailable."""
+    base = str(settings.get("tracker_base_url")
+               or NOTIFICATION_DEFAULTS["tracker_base_url"]).rstrip("/")
+    link = f"{base}/tracker?job={int(job['id'])}"
+    if evidence.get("id") is not None:
+        link += f"#evidence-{int(evidence['id'])}"
+    title = job.get("title") or "Role not recorded"
+    company = job.get("company") or "Company not recorded"
+    message = (
+        f"**Application submitted: {title} at {company}**\n"
+        f"- Location: {job.get('location') or 'not recorded'}\n"
+        f"- Submitted: {evidence.get('submitted_at') or 'not recorded'}\n"
+        f"- Route: {evidence.get('apply_route') or 'not recorded'}\n"
+        f"- Confirmation: \"{evidence.get('confirmation_receipt') or ''}\"\n"
+        f"[View submission on tracker]({link})")
+    message = message.replace(chr(0x2014), "-").replace(chr(0x2013), "-")
+    return {"kind": "submission_success",
+            "channel": settings.get("channel", "agent_chat"),
+            "job_id": job.get("id"), "evidence_id": evidence.get("id"),
+            "company": job.get("company"), "role": job.get("title"),
+            "location": job.get("location"),
+            "submitted_at": evidence.get("submitted_at"),
+            "timezone": settings.get("timezone", "Africa/Lagos"),
+            "route": evidence.get("apply_route"),
+            "fit": job.get("fit_score"),
+            "confirmation_summary": evidence.get("confirmation_receipt"),
+            "tracker_url": link, "message": message}
+
+
 class Store:
     """Single-file SQLite store. ``path`` falls back to ``JAW_DB_PATH``."""
 
@@ -687,6 +805,7 @@ class Store:
                 )
             }
             landed_v3 = False
+            landed_v6 = False
             for version, sql in MIGRATIONS:
                 if version in applied:
                     continue
@@ -707,6 +826,8 @@ class Store:
                     landed_v3 = True
                 else:
                     self._conn.executescript(sql)
+                    if version == 6:
+                        landed_v6 = True
                 self._conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations VALUES (?, ?)",
                     (version, _now()),
@@ -715,6 +836,10 @@ class Store:
             self._conn.commit()
         if landed_v3:
             self.backfill_tracker_details()
+        if landed_v6:
+            # Evidence that predates the outbox is history. It gets
+            # a suppressed row for audit and never alerts.
+            self.backfill_notification_outbox()
         return SCHEMA_VERSION
 
     def _migrate_v4_discard(self) -> None:
@@ -896,6 +1021,60 @@ class Store:
         self.set_setting("automatic_applications", merged)
         return merged
 
+    # Submission-success alerts. Ship ON: the user hears about every
+    # successful submission, one message each, linked to the tracker.
+    # The timezone falls back to the general timezone setting, then
+    # Africa/Lagos (WAT). tracker_base_url also lives as its own
+    # top-level setting so setup tools can point links at the real
+    # UI address without touching the rest of the alert settings.
+    def get_notification_settings(self) -> dict:
+        stored = self.get_setting("submission_alerts", None)
+        merged = dict(NOTIFICATION_DEFAULTS)
+        if isinstance(stored, dict):
+            merged.update({k: v for k, v in stored.items()
+                           if k in NOTIFICATION_DEFAULTS})
+        merged["enabled"] = merged.get("enabled") is not False
+        timezone_setting = self.get_setting("timezone", None)
+        if timezone_setting:
+            merged["timezone"] = str(timezone_setting)
+        base_url = self.get_setting("tracker_base_url", None)
+        if base_url:
+            merged["tracker_base_url"] = str(base_url).rstrip("/")
+        module = _notifications_module()
+        if module is not None:
+            try:
+                return module.validate_notification_settings(merged)
+            except ValueError:
+                # A stored value the validator refuses (hand-edited
+                # setting) must not break recording a submission.
+                # Fall back to defaults, keeping the on/off choice.
+                fallback = dict(NOTIFICATION_DEFAULTS)
+                fallback["enabled"] = merged["enabled"]
+                return fallback
+        return merged
+
+    def set_notification_settings(self, settings: dict) -> dict:
+        if not isinstance(settings, dict):
+            raise ValueError("notification settings must be an object")
+        module = _notifications_module()
+        current = self.get_notification_settings()
+        if module is not None:
+            merged = module.validate_notification_settings(
+                settings, current=current)
+        else:
+            merged = dict(current)
+            merged.update({k: v for k, v in settings.items()
+                           if k in NOTIFICATION_DEFAULTS})
+            merged["enabled"] = merged.get("enabled") is True
+            if merged.get("channel") not in NOTIFICATION_CHANNELS:
+                raise ValueError(
+                    "notification channel must be one of "
+                    f"{NOTIFICATION_CHANNELS}")
+        self.set_setting("submission_alerts", merged)
+        self.set_setting("tracker_base_url", merged["tracker_base_url"])
+        self.set_setting("timezone", merged["timezone"])
+        return merged
+
     # -- seeds ---------------------------------------------------------
     def seed_defaults(self) -> None:
         """Insert shipped defaults that are missing. Never overwrites."""
@@ -912,6 +1091,15 @@ class Store:
             self.set_setting(
                 "automatic_applications",
                 dict(self.AUTOMATIC_APPLICATIONS_DEFAULT))
+        if self.get_setting("submission_alerts") is None:
+            # ON by default: every successful submission notifies
+            # the user. The user can switch alerts off in Settings.
+            self.set_setting("submission_alerts",
+                             dict(NOTIFICATION_DEFAULTS))
+        if self.get_setting("tracker_base_url") is None:
+            self.set_setting(
+                "tracker_base_url",
+                NOTIFICATION_DEFAULTS["tracker_base_url"])
         with self._lock:
             self._conn.executemany(
                 "INSERT OR IGNORE INTO salary_benchmark"
@@ -1301,6 +1489,13 @@ class Store:
                  f"Discarded, needs handoff: {reason_text}",
                  now[:10], now, job_id),
             )
+            # A discarded role never notifies as success. Any alert
+            # still pending for it is suppressed with the reason.
+            self._conn.execute(
+                "UPDATE notification_outbox SET status = 'suppressed', "
+                "suppressed_reason = ? WHERE job_id = ? "
+                "AND status = 'pending'",
+                ("job discarded; never notify as success", job_id))
             self._conn.commit()
         title = current.get("title") or "role"
         company = current.get("company") or ""
@@ -1814,14 +2009,21 @@ class Store:
                 for r in rows],
         }
 
-    def record_submission_evidence(self, job_id: int, evidence: dict,
-                                   allow_incomplete: bool = False) -> dict:
+    def record_submission_evidence(
+            self, job_id: int, evidence: dict,
+            allow_incomplete: bool = False,
+            notification_suppressed_reason: Optional[str] = None) -> dict:
         """Record immutable evidence for one submitted application.
 
         Missing required fields refuse the record unless the caller
         explicitly allows an incomplete record, which is then labelled
         incomplete with every missing field named. One row per job:
         a second record is a duplicate and refuses.
+
+        A confirmation receipt also enqueues the one success alert
+        for this submission. Evidence with source backfill (or any
+        historical source) enqueues suppressed and never alerts;
+        no confirmation receipt means no alert at all.
         """
         job = self.get_job(job_id)
         if job is None:
@@ -1917,7 +2119,11 @@ class Store:
             metadata={"completeness": canonical["completeness"],
                       "missing_fields": missing,
                       "content_hash": digest})
-        return self.get_submission_evidence(job_id)
+        record = self.get_submission_evidence(job_id)
+        self.enqueue_submission_notification(
+            job, record,
+            suppressed_reason=notification_suppressed_reason)
+        return record
 
     def record_submission(self, job_id: int, evidence: Optional[dict] = None,
                           allow_incomplete: bool = False) -> dict:
@@ -1927,6 +2133,11 @@ class Store:
         sit on the tracker with nothing behind it. With
         allow_incomplete=True the job is marked applied and the
         evidence row is labelled incomplete with missing fields named.
+
+        When a confirmation receipt is present, exactly one success
+        notification is queued for the agent to send (dedupe by
+        evidence id). The queued or suppressed row comes back under
+        "notification" so the caller can drain it at once.
         """
         record = self.record_submission_evidence(
             job_id, evidence or {}, allow_incomplete=allow_incomplete)
@@ -1942,14 +2153,18 @@ class Store:
                 self.set_packet_status(record["packet_id"], "submitted")
             except Exception:
                 pass
-        return {"job": self.get_job(job_id), "evidence": record}
+        job = self.get_job(job_id)
+        notification = self.enqueue_submission_notification(job, record)
+        return {"job": job, "evidence": record,
+                "notification": notification}
 
     def backfill_submission_evidence(self) -> dict:
         """Build evidence from packets, answers and events where held.
 
         Applied jobs and submitted packets only. Anything not held is
         labelled missing, never invented. Idempotent: jobs that
-        already have evidence are skipped.
+        already have evidence are skipped. Backfilled evidence is
+        historical: its notification row is suppressed, never sent.
         """
         created, skipped, incomplete = 0, 0, 0
         for job in self.list_jobs():
@@ -1995,7 +2210,333 @@ class Store:
                 incomplete += 1
         return {"created": created, "skipped_existing": skipped,
                 "incomplete": incomplete,
-                "complete": created - incomplete}
+                "complete": created - incomplete,
+                "notifications_suppressed": sum(
+                    1 for row in self.list_notifications(
+                        status="suppressed")
+                    if "backfill" in str(row.get("suppressed_reason")
+                                         or ""))}
+
+    # -- submission-success notification outbox -------------------------
+    def _notification_dict(self, row) -> dict:
+        entry = dict(row)
+        entry["payload"] = _json_value(entry.get("payload"), {})
+        return entry
+
+    def get_notification(self, notification_id: int) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT * FROM notification_outbox WHERE id = ?",
+            (notification_id,)).fetchone()
+        return self._notification_dict(row) if row else None
+
+    def get_notification_for_evidence(
+            self, evidence_id: int) -> Optional[dict]:
+        row = self._conn.execute(
+            "SELECT * FROM notification_outbox WHERE evidence_id = ?",
+            (evidence_id,)).fetchone()
+        return self._notification_dict(row) if row else None
+
+    def enqueue_submission_notification(
+            self, job: dict, evidence: dict,
+            suppressed_reason: Optional[str] = None,
+            now: Optional[datetime] = None) -> Optional[dict]:
+        """Queue one success alert for one evidence record.
+
+        Only a confirmation receipt counts as success: without one
+        this returns None and nothing is queued, so failed and
+        unconfirmed sends never notify as success. Dedupe is the
+        unique evidence id: a retry returns the existing row and
+        never queues a second alert. Historical evidence (backfill,
+        import, demo seed), a discarded job, and alerts switched off
+        in Settings all land as suppressed with the reason kept.
+        Quiet hours keep the row pending with deferred_until set.
+        """
+        receipt = str((evidence or {}).get("confirmation_receipt")
+                      or "").strip()
+        if not receipt:
+            return None
+        existing = self.get_notification_for_evidence(evidence["id"])
+        if existing is not None:
+            return existing
+        settings = self.get_notification_settings()
+        module = _notifications_module()
+        historical = getattr(module, "HISTORICAL_SOURCES",
+                             ("backfill", "historical", "import",
+                              "demo", "demo seed", "seed"))
+        source = str(evidence.get("source") or "live").strip().lower()
+        reason = suppressed_reason
+        if reason is None and job.get("status") == "discarded":
+            reason = "job discarded; never notify as success"
+        if reason is None and source in historical:
+            reason = (f"historical evidence (source: {source}); "
+                      "never alerted")
+        if reason is None and not settings.get("enabled"):
+            reason = "submission alerts switched off in Settings"
+        if module is not None:
+            payload = module.build_notification_payload(
+                job, evidence,
+                base_url=settings.get("tracker_base_url"),
+                tz=settings.get("timezone"),
+                channel=settings.get("channel", "agent_chat"))
+        else:
+            payload = _fallback_alert_payload(job, evidence, settings)
+        deferred_until = None
+        if reason is None and module is not None:
+            moment = now or datetime.now(timezone.utc)
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=timezone.utc)
+            defer = module.quiet_hours_defer_until(
+                moment, settings.get("quiet_hours_start"),
+                settings.get("quiet_hours_end"),
+                settings.get("timezone"))
+            if defer is not None:
+                deferred_until = defer.astimezone(
+                    timezone.utc).isoformat().replace("+00:00", "Z")
+        status = "suppressed" if reason else "pending"
+        payload["suppressed_reason"] = reason
+        payload["deferred_until"] = deferred_until
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO notification_outbox"
+                "(evidence_id, job_id, status, channel, payload, "
+                "suppressed_reason, deferred_until, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (evidence["id"], job["id"], status,
+                 settings.get("channel", "agent_chat"),
+                 json.dumps(payload, ensure_ascii=False), reason,
+                 deferred_until, _now()))
+            self._conn.commit()
+        row = self.get_notification_for_evidence(evidence["id"])
+        self.add_event(
+            "submission_notification_" + status,
+            f"Submission notification for job {job['id']}: {status}"
+            + (f" ({reason})" if reason else "")
+            + (f", deferred until {deferred_until}"
+               if deferred_until else "") + ".",
+            job_id=job["id"],
+            metadata={"notification_id": row["id"] if row else None,
+                      "evidence_id": evidence["id"],
+                      "status": status, "reason": reason,
+                      "deferred_until": deferred_until,
+                      "tracker_url": payload.get("tracker_url")})
+        return row
+
+    def list_notifications(self, status: Optional[str] = None,
+                           limit: Optional[int] = None) -> list[dict]:
+        if status is not None and status not in NOTIFICATION_STATUSES:
+            raise ValueError(f"unknown notification status: {status!r}")
+        where = "WHERE status = ?" if status else ""
+        params = [status] if status else []
+        rows = self._conn.execute(
+            f"SELECT * FROM notification_outbox {where} ORDER BY id",
+            params).fetchall()
+        out = [self._notification_dict(row) for row in rows]
+        return out[:limit] if limit else out
+
+    def list_pending_notifications(
+            self, now: Optional[datetime] = None,
+            include_deferred: bool = False,
+            limit: Optional[int] = None) -> list[dict]:
+        """Pending alerts due for delivery, oldest first.
+
+        Quiet hours defer, never drop: a row inside the quiet
+        window (or before its deferred_until) stays pending and is
+        left out here until the window ends. Pass
+        include_deferred=True to see the deferred rows too.
+        """
+        moment = now or datetime.now(timezone.utc)
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        settings = self.get_notification_settings()
+        module = _notifications_module()
+        quiet_until = None
+        if module is not None and not include_deferred:
+            quiet_until = module.quiet_hours_defer_until(
+                moment, settings.get("quiet_hours_start"),
+                settings.get("quiet_hours_end"),
+                settings.get("timezone"))
+        due = []
+        for row in self.list_notifications(status="pending"):
+            deferred = _parse_dt(row.get("deferred_until"))
+            if not include_deferred and (
+                    quiet_until is not None
+                    or (deferred is not None and deferred > moment)):
+                if quiet_until is not None and deferred is None:
+                    stamp = quiet_until.astimezone(
+                        timezone.utc).isoformat().replace("+00:00", "Z")
+                    with self._lock:
+                        self._conn.execute(
+                            "UPDATE notification_outbox "
+                            "SET deferred_until = ? WHERE id = ?",
+                            (stamp, row["id"]))
+                        self._conn.commit()
+                continue
+            due.append(row)
+        return due[:limit] if limit else due
+
+    def mark_notification_sent(
+            self, notification_id: Optional[int] = None,
+            evidence_id: Optional[int] = None,
+            channel: Optional[str] = None) -> dict:
+        """Mark one alert delivered. Idempotent for a sent row."""
+        row = self.get_notification(notification_id) \
+            if notification_id is not None else \
+            self.get_notification_for_evidence(evidence_id)
+        if row is None:
+            raise KeyError("no such notification")
+        if row["status"] == "sent":
+            return row
+        if row["status"] != "pending":
+            raise ValueError(
+                f"notification {row['id']} is {row['status']}; "
+                "only a pending alert can be marked sent")
+        with self._lock:
+            self._conn.execute(
+                "UPDATE notification_outbox SET status = 'sent', "
+                "sent_at = ?, attempts = attempts + 1, "
+                "last_error = NULL, channel = ? WHERE id = ?",
+                (_now(), channel or row["channel"], row["id"]))
+            self._conn.commit()
+        self.add_event(
+            "submission_notification_sent",
+            f"Submission notification {row['id']} sent for job "
+            f"{row['job_id']} via {channel or row['channel']}.",
+            job_id=row["job_id"],
+            metadata={"notification_id": row["id"],
+                      "evidence_id": row["evidence_id"]})
+        return self.get_notification(row["id"])
+
+    def mark_notification_failed(
+            self, notification_id: int, error: str,
+            give_up: bool = False) -> dict:
+        """Record a failed delivery attempt.
+
+        The row stays pending for the next drain unless give_up is
+        set, which parks it as failed with the error kept.
+        """
+        row = self.get_notification(notification_id)
+        if row is None:
+            raise KeyError(f"no notification with id {notification_id}")
+        if row["status"] != "pending":
+            raise ValueError(
+                f"notification {notification_id} is {row['status']}; "
+                "only a pending alert can record a failed attempt")
+        with self._lock:
+            self._conn.execute(
+                "UPDATE notification_outbox SET attempts = attempts + 1, "
+                "last_error = ?, status = ? WHERE id = ?",
+                (str(error)[:500],
+                 "failed" if give_up else "pending", notification_id))
+            self._conn.commit()
+        return self.get_notification(notification_id)
+
+    def attempt_webhook_delivery(
+            self, notification_id: int, timeout: float = 10,
+            sender=None) -> dict:
+        """Post one pending alert to the configured webhook.
+
+        Success marks the row sent. Failure keeps it pending with
+        attempts counted and the error kept, ready for the next
+        drain. ``sender`` is a test seam taking (url, payload).
+        """
+        row = self.get_notification(notification_id)
+        if row is None:
+            raise KeyError(f"no notification with id {notification_id}")
+        if row["status"] != "pending":
+            return {"ok": False, "notification": row,
+                    "error": f"notification is {row['status']}, "
+                             "not pending"}
+        settings = self.get_notification_settings()
+        url = str(settings.get("webhook_url") or "").strip()
+        if not url:
+            updated = self.mark_notification_failed(
+                notification_id,
+                "no webhook_url set in notification settings")
+            return {"ok": False, "notification": updated,
+                    "error": updated["last_error"]}
+        if sender is None:
+            module = _notifications_module()
+            if module is None:
+                updated = self.mark_notification_failed(
+                    notification_id,
+                    "pipeline/notifications.py unavailable")
+                return {"ok": False, "notification": updated,
+                        "error": updated["last_error"]}
+            sender = lambda target, payload: module.send_webhook(  # noqa: E731
+                target, payload, timeout=timeout)
+        result = sender(url, row["payload"])
+        if isinstance(result, dict) and result.get("ok"):
+            updated = self.mark_notification_sent(
+                notification_id, channel="webhook")
+            return {"ok": True, "status": result.get("status"),
+                    "notification": updated}
+        error = (result or {}).get("error") \
+            if isinstance(result, dict) else str(result)
+        updated = self.mark_notification_failed(
+            notification_id, error or "webhook send failed")
+        return {"ok": False, "notification": updated,
+                "error": updated["last_error"]}
+
+    def backfill_notification_outbox(self) -> dict:
+        """Suppress historical evidence that predates the outbox.
+
+        Every evidence row with no outbox row gets a suppressed one
+        marked historical, so old submissions never alert. Safe to
+        call again: rows that already exist are left alone.
+        """
+        created = 0
+        evidence_rows = self.list_submission_evidence()
+        if not evidence_rows:
+            return {"created_suppressed": 0,
+                    "total": len(self.list_notifications())}
+        try:
+            settings = self.get_notification_settings()
+        except Exception:
+            # A partial old database may lack the settings table.
+            # Historical suppression still runs on defaults.
+            settings = dict(NOTIFICATION_DEFAULTS)
+        module = _notifications_module()
+        for evidence in evidence_rows:
+            if self.get_notification_for_evidence(
+                    evidence["id"]) is not None:
+                continue
+            job = self.get_job(evidence["job_id"]) or {
+                "id": evidence["job_id"]}
+            if module is not None:
+                payload = module.build_notification_payload(
+                    job, evidence,
+                    base_url=settings.get("tracker_base_url"),
+                    tz=settings.get("timezone"),
+                    channel=settings.get("channel", "agent_chat"))
+            else:
+                payload = _fallback_alert_payload(job, evidence, settings)
+            reason = ("historical evidence from before submission "
+                      "alerts; never alerted")
+            payload["suppressed_reason"] = reason
+            payload["deferred_until"] = None
+            with self._lock:
+                cur = self._conn.execute(
+                    "INSERT OR IGNORE INTO notification_outbox"
+                    "(evidence_id, job_id, status, channel, payload, "
+                    "suppressed_reason, created_at) "
+                    "VALUES (?, ?, 'suppressed', ?, ?, ?, ?)",
+                    (evidence["id"], evidence["job_id"],
+                     settings.get("channel", "agent_chat"),
+                     json.dumps(payload, ensure_ascii=False), reason,
+                     _now()))
+                self._conn.commit()
+            created += 1 if cur.rowcount else 0
+        return {"created_suppressed": created,
+                "total": len(self.list_notifications())}
+
+    def notification_report(self) -> dict:
+        rows = self.list_notifications()
+        counts = {status: 0 for status in NOTIFICATION_STATUSES}
+        for row in rows:
+            counts[row["status"]] = counts.get(row["status"], 0) + 1
+        return {"total": len(rows), "counts": counts,
+                "pending_due": len(self.list_pending_notifications()),
+                "settings": self.get_notification_settings()}
 
     # -- per-application dispatch ---------------------------------------
     def _dispatch_dict(self, row) -> dict:
@@ -2132,6 +2673,7 @@ class Store:
             "cursors": self.all_cursors(),
             "submission_evidence": self.list_submission_evidence(),
             "evidence_manifest": self.evidence_manifest(),
+            "notification_outbox": self.list_notifications(),
             "dispatch_tasks": self.list_dispatch(),
         }
         return strip_secrets(bundle)
@@ -2296,10 +2838,51 @@ class Store:
                 if payload.get("packet_id") in packet_id_map:
                     payload["packet_id"] = packet_id_map[
                         payload["packet_id"]]
+                # Imported evidence is history. It never alerts,
+                # whatever source the bundle recorded.
                 self.record_submission_evidence(
-                    job_id, payload, allow_incomplete=True)
+                    job_id, payload, allow_incomplete=True,
+                    notification_suppressed_reason=(
+                        "imported evidence; historical, never alerted"))
                 restored += 1
             counts["submission_evidence"] = restored
+
+            restored = 0
+            for note in bundle.get("notification_outbox") or []:
+                job_id = job_id_map.get(note.get("job_id"),
+                                        note.get("job_id"))
+                if job_id is None or self.get_job(job_id) is None:
+                    continue
+                evidence = self.get_submission_evidence(job_id)
+                if evidence is None:
+                    continue
+                row = self.get_notification_for_evidence(evidence["id"])
+                if row is None:
+                    continue
+                status = note.get("status")
+                if status == "pending":
+                    # An alert still pending in the bundle is history
+                    # here. Suppress it rather than alerting late.
+                    status = "suppressed"
+                    note = {**note, "suppressed_reason": (
+                        "imported pending alert; historical, "
+                        "never alerted")}
+                if status in NOTIFICATION_STATUSES:
+                    with self._lock:
+                        self._conn.execute(
+                            "UPDATE notification_outbox SET "
+                            "status = ?, sent_at = ?, attempts = ?, "
+                            "last_error = ?, suppressed_reason = ? "
+                            "WHERE id = ?",
+                            (status, note.get("sent_at"),
+                             int(note.get("attempts") or 0),
+                             note.get("last_error"),
+                             note.get("suppressed_reason")
+                             or row.get("suppressed_reason"),
+                             row["id"]))
+                        self._conn.commit()
+                    restored += 1
+            counts["notification_outbox"] = restored
 
             restored = 0
             for task in bundle.get("dispatch_tasks") or []:

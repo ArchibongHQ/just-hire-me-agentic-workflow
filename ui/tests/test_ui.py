@@ -503,6 +503,87 @@ class UiTest(unittest.TestCase):
         for fg, bg in pairs:
             self.assertGreaterEqual(ratio(fg, bg), 4.5, (fg, bg))
 
+    # -- submission alerts and tracker deep link (v0.5.0) ----------
+    def test_tracker_deep_link_jumps_page_opens_evidence(self):
+        self._seed_many(30)
+        # The demo applied role sits early; add a late applied role
+        # so its row is past the first tracker page of 25.
+        late_id = int(self.store.save_job({
+            "company": "Example Late Co", "title": "Late Nurse",
+            "location": "Lagos, Nigeria", "fit_score": 91,
+            "apply_url": "https://example.com/jobs/late/apply",
+            "status": "pending",
+            "workflow_stage": "awaiting_approval"}))
+        result = self.store.record_submission(late_id, {
+            "cv_as_sent": "Demo CV as sent.",
+            "cover_letter_as_sent": "Demo cover letter.",
+            "screening_qa": [{"question": "Authorised?",
+                              "answer": "Yes"}],
+            "salary_answer": {"value": 90000, "currency": "USD",
+                              "source": "benchmark"},
+            "apply_route": "external_ats",
+            "apply_url": "https://example.com/jobs/late/apply",
+            "submitted_at": "2026-12-12T06:42:00+00:00",
+            "confirmation_receipt": "Thank you for applying.",
+            "attempt_chain": [{"event": "submitted"}]})
+        evidence_id = result["evidence"]["id"]
+        note = result["notification"]
+        self.assertEqual(note["status"], "pending")
+        self.assertIn(f"/tracker?job={late_id}#evidence-{evidence_id}",
+                      note["payload"]["tracker_url"])
+        _, _, page = self.client.request(
+            "GET", f"/tracker?job={late_id}")
+        total = len(self.store.list_jobs())
+        self.assertIn(f"Showing 26-{total} of {total}", page)
+        self.assertIn("Showing the submission for Late Nurse", page)
+        self.assertIn(f'id="job-row-{late_id}" class="highlight"', page)
+        self.assertIn(f'class="card highlight" id="job-{late_id}"', page)
+        self.assertIn(f'<details id="evidence-{evidence_id}" open>',
+                      page)
+        self.assertIn("Confirmation receipt: Thank you", page)
+        # An explicit page still wins over the deep link focus.
+        _, _, first = self.client.request(
+            "GET", f"/tracker?job={late_id}&p_tracker=1")
+        self.assertIn("Showing 1-25 of", first)
+        # A stale link says so plainly and still shows the tracker.
+        _, _, stale = self.client.request("GET", "/tracker?job=99999")
+        self.assertIn("not on this tracker", stale)
+
+    def test_settings_submission_alerts_toggle(self):
+        _, _, page = self.client.request("GET", "/settings")
+        self.assertIn("Submission alerts", page)
+        self.assertIn("ON by default", page)
+        self.assertIn('action="/settings/notifications"', page)
+        # Locked: the change is refused.
+        _, location, _ = self.client.request(
+            "POST", "/settings/notifications",
+            {"csrf": csrf_of(page), "channel": "agent_chat"})
+        self.assertIn("err=", location)
+        self.unlock()
+        _, _, page = self.client.request("GET", "/settings")
+        _, location, _ = self.client.request(
+            "POST", "/settings/notifications",
+            {"csrf": csrf_of(page), "channel": "webhook",
+             "webhook_url": "https://hooks.example.com/alerts",
+             "quiet_hours_start": "22:00", "quiet_hours_end": "07:00",
+             "timezone": "Africa/Lagos",
+             "tracker_base_url": "http://localhost:8766"})
+        self.assertIn("Submission+alerts+OFF", location)
+        saved = self.store.get_notification_settings()
+        self.assertFalse(saved["enabled"])
+        self.assertEqual(saved["channel"], "webhook")
+        self.assertEqual(saved["quiet_hours_start"], "22:00")
+        # A bad quiet-hours pair is refused with the reason.
+        _, _, page = self.client.request("GET", "/settings")
+        _, location, _ = self.client.request(
+            "POST", "/settings/notifications",
+            {"csrf": csrf_of(page), "enabled": "1",
+             "channel": "agent_chat", "quiet_hours_start": "22:00",
+             "timezone": "Africa/Lagos",
+             "tracker_base_url": "http://localhost:8766"})
+        self.assertIn("err=", location)
+        self.assertFalse(
+            self.store.get_notification_settings()["enabled"])
 
 
 if __name__ == "__main__":

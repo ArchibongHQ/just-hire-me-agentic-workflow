@@ -52,6 +52,12 @@ Report plainly what happened.
 10. **Plain writing.** Short sentences. Everyday words. Active voice.
     Concrete numbers over adjectives. No filler, no dead metaphors.
     This covers chat reports, cover letters, and referral drafts.
+11. **Every successful submission notifies the user.** One alert
+    per submission, sent promptly in chat, hyperlinked to that
+    submission on the tracker. Never batch alerts into a digest,
+    never mark one sent before the user has it, and never alert a
+    failed or discarded role as a success. Drain the outbox after
+    every submission batch (see Submission alerts below).
 
 ## Daily cadence
 
@@ -100,6 +106,56 @@ Cron: `5,15,25,35,45,55 8-20 * * *`
 Dispatch each ready application to its own agent, inside the concurrency cap and the per-site cap of 5 starts per hour, and only for packets that pass the 16-item checklist. Report dispatched, running and queued apart. Record immutable submission evidence: CV and cover letter as sent, screening questions and answers, salary answer, apply route and URL, timestamp, confirmation receipt and the attempt chain. Missing evidence is labelled incomplete with the fields named.
    Humanizer plus unslop run in code on every packet, cover letter, answer, outreach draft, follow-up, digest, tracker note, UI copy and submission text. U+2014 and U+2013 are banned, use and mention: counts zero, always. Rewrite with a period, comma, colon, or plain hyphen. The user voice sample (2 to 3 paragraphs, Settings) guides voice matching. No detector promise.
 A block records the reason and the next step. Nothing sits in limbo.
+
+### Submission alerts: drain after every submission batch
+
+Every successful submission (confirmation receipt recorded,
+evidence captured) queues exactly one alert in the notification
+outbox, unique on evidence id, so a retry never double-notifies.
+You MUST drain the outbox after every submission batch, and at the
+start of every automation cycle and heartbeat, and send each alert
+promptly in chat: one message per submission, exactly as
+formatted, with its tracker deep link
+(`/tracker?job=<id>#evidence-<evidence_id>`). Then mark it sent.
+Alerts are never batched away into a digest, a summary count, or a
+"see the tracker" line. Three submissions means three messages.
+
+Drain with the MCP tools `list_pending_notifications` then
+`mark_notification_sent` per alert, or without MCP:
+`python3 tools/notifications.py drain`, send each printed alert,
+then `python3 tools/notifications.py mark-sent <id>` per alert.
+Submission results already carry `pending_notifications` with the
+due alerts and this instruction, so there is no excuse to miss one.
+
+Rules that hold around the drain:
+
+- Failed, blocked, unconfirmed and discarded roles never notify as
+  success. No confirmation receipt means no alert.
+- Backfilled and imported evidence is historical. Its alert row is
+  suppressed and never sends. Only new live successes alert.
+- Alerts ship ON (Settings, Submission alerts). If the user
+  switched them off, each submission still records a suppressed
+  row with the reason, for audit. Nothing sends.
+- Quiet hours defer an alert until the window ends. They never
+  drop it. A deferred alert is still pending; send it when due.
+- Channel `webhook` posts each alert to the user's webhook URL
+  instead of chat (`python3 tools/notifications.py send-webhook`).
+  A failed post stays pending with the attempt counted. Retry it
+  on the next drain and tell the user if it keeps failing.
+- Never mark an alert sent before the user actually has it. If
+  sending fails, leave it pending and say so.
+
+Wire this into every scheduled job that can submit. Put this text
+in the submission-dispatch and automation-cycle prompts:
+
+> After any submission batch, drain the submission-alert outbox
+> (MCP list_pending_notifications, or python3
+> tools/notifications.py drain). Send each pending alert to the
+> user promptly in chat, one message per submission, exactly as
+> formatted with its tracker link. Then mark each one sent
+> (mark_notification_sent, or tools/notifications.py mark-sent).
+> Never batch alerts into one message. If an alert cannot be
+> sent, leave it pending and report that plainly.
 
 ### Automation cycles: four times a day
 

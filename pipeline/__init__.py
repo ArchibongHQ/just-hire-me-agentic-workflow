@@ -65,6 +65,13 @@ from .auto_apply import (
     evaluate_automatic_application,
 )
 from .tiers import TIER_TABLE, build_handoff_packet, classify_submission
+from .notifications import (
+    NOTIFICATION_CHANNELS, NOTIFICATION_DEFAULTS, NOTIFICATION_STATUSES,
+    build_notification_payload, confirmation_summary,
+    format_submission_alert, format_submitted_time, in_quiet_hours,
+    quiet_hours_defer_until, send_webhook, tracker_deep_link,
+    validate_notification_settings,
+)
 from .tracker import (
     COVER_LETTER_MODES, DISPLAY_STATUS, DISPLAY_STATUS_VALUES,
     RESUME_FORM_VALUES, RESUME_UPLOAD_VALUES, STATUS_VOCABULARY,
@@ -95,6 +102,12 @@ __all__ = [
     "capture_receipt", "receipt_path", "validate_receipt_file",
     "MAX_RETRIES", "decide_retry",
     "TIER_TABLE", "build_handoff_packet", "classify_submission",
+    "NOTIFICATION_CHANNELS", "NOTIFICATION_DEFAULTS",
+    "NOTIFICATION_STATUSES", "build_notification_payload",
+    "confirmation_summary", "format_submission_alert",
+    "format_submitted_time", "in_quiet_hours",
+    "quiet_hours_defer_until", "send_webhook", "tracker_deep_link",
+    "validate_notification_settings",
     "HOST_CAP_PER_HOUR", "heal_candidates", "triage_queues",
     "HANDOFF_OUTCOMES", "DiscardedRoleError", "apply_handoff_outcome",
     "assert_not_discarded", "handoff_digest_lines",
