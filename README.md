@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.4.9](https://img.shields.io/badge/status-v0.4.9-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.5.0](https://img.shields.io/badge/status-v0.5.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -114,6 +114,17 @@ the first hunt until you confirm.
   never silently complete. The tracker row expands to show it, with
   a download, and exports carry an evidence manifest. Backfill
   builds records from packets and answers where held.
+- **Tells you about every successful submission.** One alert per
+  submission, sent promptly in chat by your agent, never batched
+  into a digest. It names the company, role, location, submitted
+  time in your timezone, route, fit and the confirmation wording,
+  and links straight to that submission on the tracker
+  (`/tracker?job=<id>#evidence-<evidence_id>`): the tracker jumps
+  to the right page, highlights the row, and opens the evidence
+  panel. Alerts ship ON in Settings. Quiet hours defer an alert
+  until the window ends, a webhook channel can replace chat, and
+  failed or discarded roles never notify as success. Backfilled
+  history never alerts. Only new live successes do.
 - **One agent per application.** Every approved role creates its own
   dispatch task and agent record. Batch claiming is retired.
   Concurrency is governed by a CPU and load cap, each site takes at
@@ -330,6 +341,8 @@ token, so automation without the token cannot approve anything.
 
 ![Tracker evidence: CV, cover letter, screening answers and receipt under the row](docs/screenshots/tracker-evidence.png)
 
+![Tracker deep link from a submission alert: highlighted row, evidence panel open](docs/screenshots/tracker-deeplink.png)
+
 ![Settings tab: profile, keyword lists, salary benchmark](docs/screenshots/settings.png)
 
 ![Settings: automatic applications toggle off by default, voice sample](docs/screenshots/settings-auto-apply.png)
@@ -476,21 +489,21 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 50 MCP tools (stdio + Streamable HTTP), 37 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 54 MCP tools (stdio + Streamable HTTP), 41 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
 | `discovery/` | ATS/feed/community/alert adapters, source registry, health, scheduler. | Your agent |
-| `pipeline/` | Consent model, automatic-applications preset, handoff discard, per-application dispatch, queue triage, preflight, audit, follow-up drafts, funnel metrics, tracker. | Your agent |
+| `pipeline/` | Consent model, automatic-applications preset, handoff discard, per-application dispatch, queue triage, preflight, audit, follow-up drafts, funnel metrics, tracker, submission-alert format and webhook sender. | Your agent |
 | `jaw_platform/` | Extra MCP tools, LLM adapters, cost cap, digest, dashboard data, evals, launcher. | Your agent |
 | `docs/playbooks/` | LinkedIn profile rebuild and credential/visa evidence playbooks. You do the profile actions. | You |
-| `state/` | Portable state store: jobs, packets, profile, referrals, events, cursors, benchmark, immutable submission evidence, dispatch records. One SQLite file. | Everything |
-| `ui/` | The board: Review, Pipeline, Providers, Referrals, Tracker, Settings. Movement tiles, tracker human-detail columns with SHADE and connections, expandable evidence with download, automatic-applications toggle and parameters. Standard library only. | You |
+| `state/` | Portable state store: jobs, packets, profile, referrals, events, cursors, benchmark, immutable submission evidence, dispatch records, submission-alert outbox. One SQLite file. | Everything |
+| `ui/` | The board: Review, Pipeline, Providers, Referrals, Tracker, Settings. Movement tiles, tracker human-detail columns with SHADE and connections, expandable evidence with download, tracker deep links from submission alerts, automatic-applications toggle and parameters, submission-alert settings. Standard library only. | You |
 | `runner/` | Browser submission runner (Playwright/Chromium): form fill and upload on external apply pages only. | Your agent |
 | `email/` | Email lane: IMAP alert scan and confirmation checks for Outlook, Yahoo, self-hosted mail. | Your agent |
 | `conformance/` | Mock MCP client harness plus one install-test script per agent family. | Setup |
 | `export/` | Secret-free JSON bundle export/import with evidence manifest and dispatch records, plus a template bundle. |
-| `tools/` | Humanizer skill installer: downloads blader/humanizer SKILL.md into your skills folder and verifies it, with a labelled offline fallback. | You / your agent |
+| `tools/` | Humanizer skill installer (verified download, labelled offline fallback), submission-alert drain (`tools/notifications.py list/drain/mark-sent/send-webhook`), screenshot capture on fictional data. | You / your agent |
 
 Rules live in [RULEBOOK.md](RULEBOOK.md). Daily practice lives in
 [AGENT-MANUAL.md](AGENT-MANUAL.md). The tool contract lives in
@@ -772,9 +785,9 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.4.9 (618 unit tests): writing gate 6, state 36,
-MCP server 41, UI 20, email 23, runner 15, scoring 62, writing 65,
-discovery 60, pipeline 110, jaw_platform 21, providers 159, plus the export
+Test counts at v0.5.0 (644 unit tests): writing gate 6, state 36,
+MCP server 44, UI 22, email 23, runner 15, scoring 62, writing 65,
+discovery 60, pipeline 131, jaw_platform 21, providers 159, plus the export
 round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail

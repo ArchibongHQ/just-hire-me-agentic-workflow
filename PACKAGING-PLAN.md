@@ -244,6 +244,36 @@ profile, lists, benchmark, hunt times, and approval mode.
   read, 7 provider read), 8 user-only. Checklist stays 16 hard
   items, U+2014 and U+2013 stay at zero.
 
+## Submission-success notifications (v0.5.0)
+
+- Every successful submission (confirmation receipt recorded,
+  evidence captured) queues exactly one alert in the notification
+  outbox: state schema v6 `notification_outbox`, unique on
+  evidence id so retries never double-notify. One alert per
+  submission, never batched away. Failed, blocked, unconfirmed and
+  discarded roles never notify as success.
+- Alert content: company, role, location, submitted time in the
+  user timezone (Africa/Lagos WAT default), route, fit,
+  confirmation summary, and a tracker deep link
+  (`/tracker?job=<id>#evidence-<evidence_id>`). The tracker jumps
+  pagination to the row, highlights row and card, and opens the
+  evidence panel. Format lives in `pipeline/notifications.py` and
+  runs the mandatory humanizer plus unslop gate.
+- Delivery is agent-agnostic: MCP `list_pending_notifications`,
+  `mark_notification_sent`, `get_notification_settings`,
+  `update_notification_settings` (54 tools: 41 workflow, 6 extra
+  read, 7 provider read), plus `tools/notifications.py`
+  list/drain/mark-sent/send-webhook/settings. The agent MUST drain
+  after every submission batch and send each alert promptly in
+  chat; the wiring text ships in AGENT-MANUAL.md and
+  SETUP-FOR-AGENTS.md for cron and agent prompts.
+- Settings: alerts ON by default, channel agent_chat or webhook
+  (stdlib urllib POST, failure stays pending with attempts
+  counted), quiet hours defer never drop, tracker_base_url for
+  alert links. Toggle off enqueues suppressed with the reason.
+  Existing, backfilled and imported evidence is suppressed
+  historical and never alerts; only new live successes do.
+
 ## GitHub release steps
 
 Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
@@ -251,8 +281,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.4.7`.
-2. Attach `just-hire-me-agentic-workflow-v0.4.7.zip`.
+1. Releases → Draft a new release → tag `v0.5.0`.
+2. Attach `just-hire-me-agentic-workflow-v0.5.0.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.

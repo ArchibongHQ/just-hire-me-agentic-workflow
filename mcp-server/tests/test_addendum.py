@@ -1,4 +1,4 @@
-"""Addendum tools: handoff discard and automatic applications."""
+"""Addendum tools: handoff discard, automatic applications, alerts."""
 
 import json
 import os
@@ -164,6 +164,72 @@ class HandoffDiscardToolTest(AddendumCase):
             "job_id": other, "outcome": "captcha",
             "reason": "Turnstile present"})
         self.assertTrue(result["discarded"])
+
+
+class SubmissionNotificationToolTest(AddendumCase):
+    def test_success_queues_alert_drain_and_mark_sent(self):
+        settings = self.ok("get_notification_settings")
+        self.assertTrue(settings["settings"]["enabled"])
+        self.assertEqual(settings["settings"]["channel"],
+                         "agent_chat")
+        job_id = self.save_job()
+        result = self.ok("save_submission_result", {
+            "job_id": job_id, "outcome": "submitted",
+            "confirmation": "Thank you. Your application has "
+                            "been received."})
+        note = result["notification"]
+        self.assertEqual(note["status"], "pending")
+        self.assertIn(f"/tracker?job={job_id}#evidence-",
+                      note["tracker_url"])
+        self.assertIn("[View submission on tracker]",
+                      note["message"])
+        self.assertEqual(
+            result["pending_notifications"]["pending_due"], 1)
+        pending = self.ok("list_pending_notifications")
+        self.assertEqual(pending["pending_due"], 1)
+        self.assertEqual(pending["notifications"][0]["id"],
+                         note["id"])
+        self.assertIn("one message per submission",
+                      pending["instruction"])
+        sent = self.ok("mark_notification_sent",
+                       {"notification_id": note["id"]})
+        self.assertEqual(sent["notification"]["status"], "sent")
+        self.assertEqual(
+            self.ok("list_pending_notifications")["pending_due"], 0)
+        # Marking again is a no-op, never a second alert.
+        again = self.ok("mark_notification_sent",
+                        {"notification_id": note["id"]})
+        self.assertEqual(again["notification"]["attempts"], 1)
+
+    def test_failed_and_discarded_never_notify(self):
+        failed_id = self.save_job(company="Failco")
+        self.ok("save_submission_result", {
+            "job_id": failed_id, "outcome": "failed",
+            "reason": "form error"})
+        discarded_id = self.save_job(company="Wallco")
+        self.ok("save_submission_result", {
+            "job_id": discarded_id, "outcome": "needs_handoff",
+            "reason": "CAPTCHA challenge"})
+        pending = self.ok("list_pending_notifications")
+        self.assertEqual(pending["pending_due"], 0)
+
+    def test_update_settings_validation_and_toggle(self):
+        self.err("update_notification_settings",
+                 {"settings": {"channel": "webhook"}})
+        saved = self.ok("update_notification_settings", {
+            "settings": {"enabled": False,
+                         "quiet_hours_start": "22:00",
+                         "quiet_hours_end": "07:00",
+                         "timezone": "Africa/Lagos"}})
+        self.assertFalse(saved["settings"]["enabled"])
+        job_id = self.save_job()
+        result = self.ok("save_submission_result", {
+            "job_id": job_id, "outcome": "submitted",
+            "confirmation": "Application received."})
+        self.assertEqual(result["notification"]["status"],
+                         "suppressed")
+        self.assertEqual(
+            self.ok("list_pending_notifications")["pending_due"], 0)
 
 
 if __name__ == "__main__":

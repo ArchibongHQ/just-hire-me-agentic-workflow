@@ -124,7 +124,7 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-50 tools: one per action in `../ACTION-API.md` (37 workflow actions,
+54 tools: one per action in `../ACTION-API.md` (41 workflow actions,
 6 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).
@@ -152,6 +152,10 @@ snake_case; the server also accepts the action spellings
 | `check_stuck_submissions` | `checkstucksubmissions` | Over 4 hours: failed + one queued retry |
 | `save_submission_result` | `savesubmissionresult` | Confirmation wording, exact block reason, or a handoff outcome that discards the role |
 | `refresh_application_status` | `refreshapplicationstatus` | Honest not-configured without an email lane |
+| `list_pending_notifications` | `listpendingnotifications` | Drain submission alerts after every batch; one message per submission, never batched |
+| `mark_notification_sent` | `marknotificationsent` | Mark one alert delivered; idempotent |
+| `get_notification_settings` | `getnotificationsettings` | Alert settings and outbox counts; alerts ship ON |
+| `update_notification_settings` | `updatenotificationsettings` | Enabled, channel, webhook URL, quiet hours, timezone, tracker base URL |
 | `send_heartbeat` | `sendheartbeat` | Builds and logs the digest, naming discarded roles with reasons; sends nothing itself |
 | `update_profile` | `updateprofile` | Contact, master resume, mode, keyword lists, answers |
 | `import_resume_file` | `importresumefile` | Text, `.txt`/`.md`/`.docx`; PDF gets an honest error |

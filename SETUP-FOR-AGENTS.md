@@ -307,6 +307,10 @@ five hunts, morning digest, tailoring dispatch, submission dispatch,
 automation cycles, heartbeats. If your platform cannot schedule, say
 so: everything runs when asked, and the freshness edge shrinks.
 
+Save the user's timezone as the `timezone` setting. Submission
+alerts show the submitted time in that timezone (Africa/Lagos, WAT,
+is the default until the user names another).
+
 Check: list every schedule with its next run in the user's timezone.
 
 ## Step 11: Pause. Ask for the approval mode
@@ -340,6 +344,47 @@ Start the board screens for the user (ui/README.md):
   then happen through you, with the same token guard.
 
 Check: the user opens the board and sees their profile in Settings.
+
+## Step 11c: Submission alerts. Confirm, then wire the drain
+
+Every successful submission notifies the user: one alert per
+submission, sent promptly in chat, hyperlinked to that submission
+on the tracker (`/tracker?job=<id>#evidence-<evidence_id>`).
+Alerts ship ON, channel agent chat. Ask exactly:
+
+> "Every successful application will send you one alert here,
+> linked to that submission on the tracker. That is on by default.
+> Do you want quiet hours, when alerts wait until morning, or a
+> webhook URL instead of chat alerts? Most people keep chat alerts
+> with no quiet hours."
+
+Save what they choose with `update_notification_settings` (MCP) or
+Settings, Submission alerts: enabled, channel (`agent_chat` or
+`webhook` plus `webhook_url`), `quiet_hours_start` and
+`quiet_hours_end` (24h local; quiet hours defer, never drop),
+timezone, and `tracker_base_url` set to the address the user
+actually opens the board at (default http://localhost:8766). If
+the board is reachable at another host or port, the base URL must
+match it or alert links will not open.
+
+Then wire the drain into every schedule that can submit. Add this
+text to the submission-dispatch and automation-cycle job prompts,
+word for word:
+
+> After any submission batch, drain the submission-alert outbox
+> (MCP list_pending_notifications, or python3
+> tools/notifications.py drain). Send each pending alert to the
+> user promptly in chat, one message per submission, exactly as
+> formatted with its tracker link. Then mark each one sent
+> (mark_notification_sent, or tools/notifications.py mark-sent).
+> Never batch alerts into one message. If an alert cannot be
+> sent, leave it pending and report that plainly.
+
+Check: `get_notification_settings` (or
+`python3 tools/notifications.py settings`) reads back what the
+user chose, and `list_pending_notifications` shows zero waiting
+before the first hunt. Historical and backfilled submissions never
+alert; only new live successes do.
 
 ## Step 12: Final report. First hunt only on confirmation
 

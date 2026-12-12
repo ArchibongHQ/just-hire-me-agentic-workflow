@@ -169,3 +169,20 @@ application, with status, site, wait reason, ETA and attempts.
 Exports carry both tables plus an evidence manifest. The voice
 sample setting (`get_voice_sample` / `set_voice_sample`) feeds
 humanizer voice matching.
+
+## Submission alerts (schema v6)
+
+`notification_outbox` holds one alert per successful submission,
+unique on evidence id: status (pending, sent, suppressed, failed),
+channel (agent_chat or webhook), the formatted message and tracker
+deep link in the payload, suppressed reason, quiet-hours
+deferred_until, attempts and last error. Recording evidence with a
+confirmation receipt enqueues the alert; no receipt, no alert.
+Backfilled, imported and other historical evidence lands
+suppressed, as does every submission while alerts are switched
+off. `list_pending_notifications()` is the drain,
+`mark_notification_sent()` clears a delivered alert, and
+`attempt_webhook_delivery()` posts to the configured webhook,
+keeping failures pending. Settings live under `submission_alerts`
+(ON by default) with `tracker_base_url` and `timezone` alongside.
+Exports carry the outbox; imports never re-alert history.
