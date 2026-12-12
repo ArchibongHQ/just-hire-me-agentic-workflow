@@ -195,17 +195,28 @@ Do not proceed to personal data on a failing harness.
 
 Ask exactly:
 
-> "Please share your master CV file (PDF, Word, or plain text), or paste
-> its full text. This is the original every tailored resume is built
-> from. Nothing is ever removed from it, so it must be complete and true."
+> "Please share your master CV file as PDF and Word (DOCX) if you
+> have both, or paste its full text. Your file is the design: every
+> application uploads that file with words edited inside it, never a
+> plain re-render. Nothing is ever removed from it, so it must be
+> complete and true."
 
-- Import it (`import_resume_file` / `update_profile`). Read back what was
-  extracted: name, email, phone, LinkedIn, location, and the full text.
+- Import each twin (`import_resume_file` with content_base64, or
+  `set_master_file`). The bytes store as the master design with
+  hash, size and pages; check `get_master_file_status` and read the
+  twin status back. A PDF-only master uploads unchanged with
+  keywords in the cover letter and answers, so ask for the DOCX
+  twin for in-file tailoring. Read back what was extracted: name,
+  email, phone, LinkedIn, location, and the full text.
+- Text only, no file: say plainly that packets then need the user
+  consent setting allow_text_fallback (Settings, default OFF) for a
+  labelled text fallback. Only the user turns it on.
 - Ask the user to confirm or correct every field. Fix extraction errors
   with the user's words, never your guess.
 - If a field is missing, leave it empty and list it as missing.
 
-Check: "has master resume" is true, and the user has confirmed the text.
+Check: "has master resume" is true, master file status names the
+twins held, and the user has confirmed the text.
 
 ## Step 6: Pause. Ask how email access works
 

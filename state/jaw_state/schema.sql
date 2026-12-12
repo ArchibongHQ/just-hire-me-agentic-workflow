@@ -1,7 +1,16 @@
 -- Final schema snapshot. The canonical definition lives in
 -- jaw_state/store.py as versioned migrations; this file is for reading.
 -- Regenerate after a migration change; do not edit by hand.
--- Schema version 3 (tracker human-detail columns on jobs).
+-- Schema version 7 (master CV file twins, packet CV files,
+-- evidence CV file lineage columns).
+
+CREATE TRIGGER submission_evidence_no_delete
+BEFORE DELETE ON submission_evidence
+BEGIN SELECT RAISE(ABORT, 'submission evidence is immutable'); END;
+
+CREATE TRIGGER submission_evidence_no_update
+BEFORE UPDATE ON submission_evidence
+BEGIN SELECT RAISE(ABORT, 'submission evidence is immutable'); END;
 
 CREATE TABLE checklist_results (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -19,6 +28,27 @@ CREATE TABLE cursors (
     name TEXT PRIMARY KEY,
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE dispatch_tasks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
+    packet_id INTEGER REFERENCES packets(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL DEFAULT 'application',
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN ('queued','dispatched','running','completed',
+                          'blocked','failed','discarded')),
+    site TEXT,
+    agent_id TEXT,
+    wait_reason TEXT,
+    eta_at TEXT,
+    attempts TEXT NOT NULL DEFAULT '[]',
+    result TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    dispatched_at TEXT,
+    started_at TEXT,
+    finished_at TEXT
 );
 
 CREATE TABLE events (
@@ -90,6 +120,56 @@ CREATE TABLE jobs (
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 , connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT, discard_reason TEXT, discard_source TEXT, discarded_at TEXT);
+
+CREATE TABLE master_files (
+    format TEXT PRIMARY KEY CHECK (format IN ('pdf','docx')),
+    filename TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    page_count INTEGER,
+    headings TEXT NOT NULL DEFAULT '[]',
+    content BLOB NOT NULL,
+    uploaded_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE notification_outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    evidence_id INTEGER NOT NULL UNIQUE
+        REFERENCES submission_evidence(id) ON DELETE RESTRICT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE RESTRICT,
+    status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (status IN ('pending','sent','suppressed','failed')),
+    channel TEXT NOT NULL DEFAULT 'agent_chat'
+        CHECK (channel IN ('agent_chat','webhook')),
+    payload TEXT NOT NULL DEFAULT '{}',
+    suppressed_reason TEXT,
+    deferred_until TEXT,
+    created_at TEXT NOT NULL,
+    sent_at TEXT,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT
+);
+
+CREATE TABLE packet_files (
+    packet_id INTEGER PRIMARY KEY
+        REFERENCES packets(id) ON DELETE CASCADE,
+    job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
+    filename TEXT,
+    format TEXT,
+    source TEXT,
+    sha256 TEXT,
+    master_format TEXT,
+    master_sha256 TEXT,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    page_count INTEGER,
+    headings TEXT NOT NULL DEFAULT '[]',
+    proof TEXT NOT NULL DEFAULT '{}',
+    flags TEXT NOT NULL DEFAULT '[]',
+    content BLOB,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
 
 CREATE TABLE packets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -175,13 +255,49 @@ CREATE TABLE settings (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE submission_evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE RESTRICT,
+    packet_id INTEGER REFERENCES packets(id) ON DELETE SET NULL,
+    dispatch_id INTEGER,
+    cv_as_sent TEXT,
+    cover_letter_as_sent TEXT,
+    cover_letter_mode TEXT,
+    screening_qa TEXT NOT NULL DEFAULT '[]',
+    salary_answer TEXT NOT NULL DEFAULT '{}',
+    apply_route TEXT,
+    apply_url TEXT,
+    submitted_at TEXT,
+    confirmation_receipt TEXT,
+    attempt_chain TEXT NOT NULL DEFAULT '[]',
+    completeness TEXT NOT NULL DEFAULT 'incomplete'
+        CHECK (completeness IN ('complete','incomplete')),
+    missing_fields TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT 'live',
+    content_hash TEXT NOT NULL,
+    recorded_at TEXT NOT NULL
+, cv_file_sha256 TEXT, cv_file_size_bytes INTEGER, cv_file_page_count INTEGER, cv_file_format TEXT, cv_filename TEXT, cv_master_sha256 TEXT, cv_design_proof TEXT);
+
 CREATE INDEX idx_checklist_packet ON checklist_results(packet_id, id);
 
+CREATE INDEX idx_dispatch_status_site
+    ON dispatch_tasks(status, site);
+
 CREATE INDEX idx_events_job ON events(job_id, id);
+
+CREATE INDEX idx_evidence_job ON submission_evidence(job_id);
 
 CREATE INDEX idx_jobs_company_title ON jobs(lower(company), lower(title));
 
 CREATE INDEX idx_jobs_status_ring ON jobs(status, ring);
+
+CREATE INDEX idx_notifications_job
+    ON notification_outbox(job_id);
+
+CREATE INDEX idx_notifications_status
+    ON notification_outbox(status, id);
+
+CREATE INDEX idx_packet_files_job ON packet_files(job_id);
 
 CREATE INDEX idx_packets_job ON packets(job_id, status);
 

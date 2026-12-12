@@ -124,7 +124,7 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-54 tools: one per action in `../ACTION-API.md` (41 workflow actions,
+59 tools: one per action in `../ACTION-API.md` (46 workflow actions,
 6 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).
@@ -158,7 +158,12 @@ snake_case; the server also accepts the action spellings
 | `update_notification_settings` | `updatenotificationsettings` | Enabled, channel, webhook URL, quiet hours, timezone, tracker base URL |
 | `send_heartbeat` | `sendheartbeat` | Builds and logs the digest, naming discarded roles with reasons; sends nothing itself |
 | `update_profile` | `updateprofile` | Contact, master resume, mode, keyword lists, answers |
-| `import_resume_file` | `importresumefile` | Text, `.txt`/`.md`/`.docx`; PDF gets an honest error |
+| `import_resume_file` | `importresumefile` | Master CV import: PDF/DOCX bytes store as the design, twins apart; text extracts for analysis |
+| `set_master_file` | `setmasterfile` | Store one master twin (PDF or DOCX bytes) |
+| `get_master_file_status` | `getmasterfilestatus` | Twins, size, pages, hash, consent; read-only |
+| `download_master_file` | `downloadmasterfile` | One master twin as base64; read-only |
+| `get_packet_file` | `getpacketfile` | Exact packet CV file to upload, with lineage; never re-render |
+| `set_allow_text_fallback` | `setallowtextfallback` | **User-only** consent for labelled text fallback, default OFF |
 | `set_application_details` | `setapplicationdetails` | Method + proof link; applied only with proof |
 | `update_tracker_row` | `updatetrackerrow` | Notes, follow-up, salary answer, knockout Q&A, connections, cover letter mode, resume variant/upload/form, latest word, contact, SHADE, priority, flag |
 | `approve_all_roles` | `approveallroles` | **User-only** |

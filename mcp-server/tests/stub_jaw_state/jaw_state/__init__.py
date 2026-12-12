@@ -8,6 +8,7 @@ JAW_TEST_USE_STUB=1. In-memory only; the path argument is accepted and
 ignored. The real store is preferred whenever it is present.
 """
 import copy
+import hashlib
 import itertools
 import json
 from datetime import datetime, timezone
@@ -29,6 +30,8 @@ class Store:
         self.checklists = {}
         self.screening = []
         self.scan_runs = []
+        self.master_files = {}
+        self.packet_files = {}
         self._job_ids = itertools.count(1)
         self._packet_ids = itertools.count(1)
 
@@ -195,6 +198,72 @@ class Store:
                        metadata={"parameter_match": proof})
         return copy.deepcopy(row)
 
+
+    # master CV file twins and packet CV files -------------------------
+    def get_allow_text_fallback(self):
+        return self.get_setting("allow_text_fallback", False) is True
+
+    def set_allow_text_fallback(self, allowed):
+        self.set_setting("allow_text_fallback", bool(allowed))
+        return bool(allowed)
+
+    def set_master_file(self, meta, content):
+        fmt = str(meta.get("format") or "").lower()
+        row = dict(meta)
+        row.pop("text", None)
+        row["data"] = bytes(content)
+        row["sha256"] = hashlib.sha256(content).hexdigest()
+        row["size_bytes"] = len(content)
+        row["sha256_short"] = row["sha256"][:12]
+        self.master_files[fmt] = row
+        return self.get_master_file(fmt)
+
+    def get_master_file(self, fmt, include_content=False):
+        row = self.master_files.get(str(fmt or "").lower())
+        if not row:
+            return None
+        out = copy.deepcopy(row)
+        if not include_content:
+            out.pop("data", None)
+        return out
+
+    def list_master_files(self, include_content=False):
+        return {fmt: self.get_master_file(fmt, include_content)
+                for fmt in ("pdf", "docx")}
+
+    def master_file_status(self):
+        files = self.list_master_files()
+        held = [f for f, m in files.items() if m]
+        return {"files": files, "held_formats": held,
+                "twin_status": "stub master file status",
+                "allow_text_fallback":
+                    self.get_allow_text_fallback()}
+
+    def save_packet_file(self, packet_id, job_id, meta, content=None):
+        row = dict(meta or {})
+        row["packet_id"] = packet_id
+        row["job_id"] = job_id
+        row["data"] = bytes(content) if content is not None else None
+        if content is not None:
+            row["sha256"] = hashlib.sha256(content).hexdigest()
+            row["size_bytes"] = len(content)
+        self.packet_files[packet_id] = row
+        return self.get_packet_file(packet_id)
+
+    def get_packet_file(self, packet_id, include_content=False):
+        row = self.packet_files.get(packet_id)
+        if row is None:
+            try:
+                row = self.packet_files.get(int(packet_id))
+            except (TypeError, ValueError):
+                row = None
+        if not row:
+            return None
+        out = copy.deepcopy(row)
+        if not include_content:
+            out.pop("data", None)
+        return out
+
     # packets --------------------------------------------------------------
     def save_packet(self, packet):
         data = dict(packet)
@@ -233,6 +302,7 @@ class Store:
             "rewordings": out.get("diff_rewordings") or [],
             "removed": out.get("diff_removed") or [],
         }
+        out["packet_file"] = self.get_packet_file(out.get("id"))
         return out
 
     def get_packet(self, packet_id):

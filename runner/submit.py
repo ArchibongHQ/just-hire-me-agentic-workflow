@@ -9,6 +9,10 @@ answers used, salary answer, route, URL, timestamp, confirmation
 receipt, attempt chain) for the immutable evidence store.
 It never applies inside LinkedIn, never bypasses a CAPTCHA, never logs in
 or creates an account, and never guesses an answer to a screening question.
+The CV upload is the exact packet file built from the user master file:
+when packet_files carries cv_file lineage, a text re-render or a hash
+mismatch is refused before navigation. Evidence records the uploaded
+file hash, size, format, filename and master hash.
 
 Library use:
     from submit import submit_application
@@ -22,8 +26,12 @@ request.json shape:
     {
       "job": {"id": 1, "packet_id": 2, "title": "...", "company": "...",
               "apply_url": "https://boards.example.com/jobs/1/apply"},
-      "packet_files": {"cv": "/path/cv.pdf",
-                       "cover_letter": "/path/cover.pdf"},
+      "packet_files": {"cv": "/path/First-Last-Role-Resume.docx",
+                       "cover_letter": "/path/cover.pdf",
+                       "cv_file": {"source": "docx_master_tailored",
+                                   "format": "docx",
+                                   "sha256": "...",
+                                   "master_sha256": "..."}},
       "profile": {"first_name": "...", "last_name": "...",
                   "email": "...", "phone": "...",
                   "linkedin_url": "https://www.linkedin.com/in/...",
@@ -52,6 +60,7 @@ Outcome dict (always returned, never raised for a blocked page):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import glob
 import json
 import os
@@ -527,6 +536,75 @@ def _detect_gate(page, body_text):
 # Main entry point
 # --------------------------------------------------------------------------
 
+def cv_file_guard(packet_files):
+    """Refusal reason when the CV file does not trace to the master.
+
+    packet_files["cv_file"] carries the lineage recorded when the
+    packet was built. A formatted master (PDF/DOCX) with a text file
+    to upload is a plain re-render and refuses. A recorded hash that
+    does not match the file bytes refuses: upload the exact packet
+    file, never a substitute. No lineage recorded means the caller
+    is a legacy text flow; the checklist gate upstream decides."""
+    meta = (packet_files or {}).get("cv_file")
+    if not isinstance(meta, dict) or not meta:
+        return None
+    path = (packet_files.get("cv") or packet_files.get("resume")
+            or "")
+    suffix = Path(str(path)).suffix.lower().lstrip(".")
+    source = str(meta.get("source") or "")
+    master_format = str(meta.get("master_format") or "")
+    if source in ("no_master_file", "blocked_no_accepted_format"):
+        return ("Packet CV file is blocked: "
+                + "; ".join(meta.get("flags") or [source])
+                + ". Nothing was uploaded.")
+    if master_format in ("pdf", "docx") and suffix in (
+            "txt", "md", "text", ""):
+        return ("CV file to upload is a text re-render, but a "
+                f"{master_format} master file is held. Upload the "
+                "exact packet file built from the master; never "
+                "substitute a plain regenerated copy.")
+    expected = meta.get("sha256")
+    if expected and path and Path(str(path)).exists():
+        actual = hashlib.sha256(
+            Path(str(path)).read_bytes()).hexdigest()
+        if actual != expected:
+            return ("CV file hash does not match the packet file "
+                    "recorded from the master. Upload the exact "
+                    "packet file; never a substitute.")
+    return None
+
+
+def _cv_file_evidence(packet_files):
+    """Uploaded CV file facts for evidence, hashed from the bytes."""
+    meta = (packet_files or {}).get("cv_file") or {}
+    path = (packet_files.get("cv") or packet_files.get("resume")
+            or "")
+    evidence = {}
+    if path and Path(str(path)).exists():
+        data = Path(str(path)).read_bytes()
+        evidence = {
+            "cv_file_sha256": hashlib.sha256(data).hexdigest(),
+            "cv_file_size_bytes": len(data),
+            "cv_filename": Path(str(path)).name,
+            "cv_file_format": Path(str(path)).suffix.lower()
+                .lstrip("."),
+        }
+    if isinstance(meta, dict) and meta:
+        evidence.setdefault("cv_file_page_count",
+                            meta.get("page_count"))
+        evidence["cv_master_sha256"] = meta.get("master_sha256")
+        evidence["cv_design_proof"] = {
+            "source": meta.get("source"),
+            "master_format": meta.get("master_format"),
+            "flags": meta.get("flags") or [],
+            **(meta.get("proof") or {})}
+        if meta.get("filename"):
+            evidence["cv_filename"] = meta["filename"]
+        if meta.get("format"):
+            evidence["cv_file_format"] = meta["format"]
+    return evidence
+
+
 def submit_application(job, packet_files, profile, checklist=None, *,
                        answer_bank=None, salary_answer=None, data_dir=None,
                        store=None, headless=True, screenshot_dir=None,
@@ -569,6 +647,15 @@ def submit_application(job, packet_files, profile, checklist=None, *,
         return _outcome("refused_checklist", job, url,
                         blocked_reason=reason,
                         failed_checklist_items=failed_items)
+
+    # 2a. Master CV file guard: exact packet file or refuse.
+    guard_reason = cv_file_guard(packet_files)
+    if guard_reason:
+        return _outcome(
+            "refused_master_file", job, url,
+            blocked_reason=guard_reason,
+            failed_checklist_items=[
+                "resume_proof_add_only: " + guard_reason])
 
     # 2b. Writing gate: humanizer plus unslop, banned dashes zero
     # in profile text, answers, and readable packet text files.
@@ -907,6 +994,7 @@ def submit_application(job, packet_files, profile, checklist=None, *,
                     {"at": now.isoformat(), "event": outcome_name,
                      "site": site, "url": page.url,
                      "screenshot_path": shot}],
+                **_cv_file_evidence(packet_files),
             }
             if outcome_name == "submitted_unconfirmed":
                 result["blocked_reason"] = (

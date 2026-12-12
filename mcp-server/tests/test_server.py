@@ -81,6 +81,11 @@ class ToolCase(unittest.TestCase):
             "name": "Alex Example", "email": "alex@example.com",
             "phone": "+10000000000", "master_resume": MASTER,
             "home_country": "Nigeria"}})
+        # Text-only fixture: the user consents to the labelled text
+        # fallback, as Settings would record. Master-file tests turn
+        # this off and upload real file twins instead.
+        self.call("set_allow_text_fallback",
+                  {"allowed": True, **USER})
 
     def tearDown(self):
         if self._old_runner is None:
@@ -122,16 +127,16 @@ class ToolCase(unittest.TestCase):
 
 
 class TestToolList(ToolCase):
-    def test_54_tools_and_8_user_only(self):
+    def test_59_tools_and_9_user_only(self):
         response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
                                     "method": "tools/list"})
         tools = response["result"]["tools"]
-        self.assertEqual(len(tools), 54)
+        self.assertEqual(len(tools), 59)
         user_only = [t["name"] for t in tools
                      if t.get("annotations", {}).get("userOnly")]
         self.assertEqual(sorted(user_only),
                          sorted(server.USER_ONLY_TOOLS))
-        self.assertEqual(len(user_only), 8)
+        self.assertEqual(len(user_only), 9)
         for tool in tools:
             self.assertIn("inputSchema", tool)
 
@@ -337,10 +342,12 @@ class TestBatchesAndStubs(ToolCase):
             "content_base64": base64.b64encode(
                 buffer.getvalue()).decode()})
         self.assertGreater(result["chars"], 10)
-        message = self.err("import_resume_file", {
+        result = self.ok("import_resume_file", {
             "filename": "resume.pdf",
-            "content_base64": base64.b64encode(b"%PDF-fake").decode()})
-        self.assertIn("PDF", message)
+            "content_base64": base64.b64encode(
+                b"%PDF-1.4 fake").decode()})
+        self.assertEqual(result["master_file"]["format"], "pdf")
+        self.assertIn("unchanged", result["note"])
 
     def test_linkedin_external_link_refused(self):
         job_id = self.save_job()["saved"][0]["id"]
@@ -433,7 +440,7 @@ class TestTransports(unittest.TestCase):
                          if line.strip()]
             self.assertEqual([r["id"] for r in responses], [1, 2, 3])
             self.assertEqual(
-                len(responses[1]["result"]["tools"]), 54)
+                len(responses[1]["result"]["tools"]), 59)
 
     def test_http_initialize_tools_list_health(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -476,7 +483,7 @@ class TestTransports(unittest.TestCase):
                 self.assertEqual(status, 202)
                 status, listed = post({"jsonrpc": "2.0", "id": 2,
                                        "method": "tools/list"})
-                self.assertEqual(len(listed["result"]["tools"]), 54)
+                self.assertEqual(len(listed["result"]["tools"]), 59)
             finally:
                 proc.terminate()
                 try:

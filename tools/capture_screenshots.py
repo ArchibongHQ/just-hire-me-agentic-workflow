@@ -47,6 +47,7 @@ PAGES = [
     ("tracker-deeplink", "/tracker", 1440, 1100),
     ("settings", "/settings", 1440, 1200),
     ("settings-auto-apply", "/settings", 1440, 1200),
+    ("settings-master-cv", "/settings", 1440, 1200),
     ("review-phone", "/review", 390, 844),
     ("tracker-phone", "/tracker", 390, 844),
     ("review-dark", "/review?theme=dark", 1440, 1000),
@@ -206,6 +207,14 @@ def main():
                             ".includes('submission evidence: complete')) { "
                             "d.open = true; d.scrollIntoView(); break; } } }")
                         page.wait_for_timeout(300)
+                    if name == "settings-master-cv":
+                        page.evaluate(
+                            "() => { for (const h of "
+                            "document.querySelectorAll('h3')) { "
+                            "if (h.textContent.includes("
+                            "'Master CV file')) { "
+                            "h.scrollIntoView(); break; } } }")
+                        page.wait_for_timeout(200)
                     if name == "settings-auto-apply":
                         page.evaluate(
                             "() => { for (const h of "
@@ -215,6 +224,17 @@ def main():
                             "h.scrollIntoView(); break; } } }")
                         page.wait_for_timeout(200)
                     text = page.inner_text("body")
+                    if name == "settings-master-cv" and (
+                            "both PDF and DOCX twins held" not in text
+                            or "Allow labelled text fallback"
+                            not in text):
+                        raise SystemExit(
+                            "master CV card missing twin status "
+                            "or consent control")
+                    if name == "pipeline" and (
+                            "Packet CV file:" not in page.content()):
+                        raise SystemExit(
+                            "packet CV file line missing on pipeline")
                     for bad in ("\u2014", "\u2013"):
                         if bad in text:
                             raise SystemExit(

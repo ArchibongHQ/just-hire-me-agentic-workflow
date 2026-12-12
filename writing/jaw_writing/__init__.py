@@ -7,7 +7,8 @@ import this package. MIT licence; see the package root LICENSE.
 
 Binding rules: add-only resume (master lines never removed or
 rewritten), never invent (gaps are questions for the user), over-length
-flagged never cut, and no detector or ATS-score promise is ever made.
+flagged never cut, the uploaded master CV file is the design and
+tailoring edits words inside it (never a plain re-render), and no detector or ATS-score promise is ever made.
 """
 
 from ._common import master_headings
@@ -21,6 +22,19 @@ from .cover_letter import (
     render_cover_letter,
 )
 from .import_cv import build_cv, detect_sections, import_cv_report
+from .master_file import (
+    MASTER_FORMATS,
+    NO_MASTER_FLAG,
+    PDF_UNCHANGED_FLAG,
+    TEXT_FALLBACK_FLAG,
+    build_packet_file,
+    clean_resume_filename,
+    detect_format,
+    docx_headings,
+    extract_docx_text as extract_master_docx_text,
+    inspect_master_file,
+    tailor_docx_bytes,
+)
 from .packet import (
     add_portfolio_proof,
     audit_metrics,
@@ -103,6 +117,17 @@ __all__ = [
     "humanize",
     "mandatory_writing_pass",
     "master_headings",
+    "MASTER_FORMATS",
+    "NO_MASTER_FLAG",
+    "PDF_UNCHANGED_FLAG",
+    "TEXT_FALLBACK_FLAG",
+    "build_packet_file",
+    "clean_resume_filename",
+    "detect_format",
+    "docx_headings",
+    "extract_master_docx_text",
+    "inspect_master_file",
+    "tailor_docx_bytes",
     "import_cv_report",
     "logistics_paragraph",
     "master_fingerprint",

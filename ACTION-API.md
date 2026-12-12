@@ -19,6 +19,7 @@ Only the user's own tap or message may invoke them.
 | `overridefit` | "Move to approval anyway" for one filtered or skipped role. Moves it to awaiting approval. Does not approve it. | role id |
 | `promotefrommanualbrowse` | Move one manual-browse role (ring 3, unknown, stale) into the approval queue. Does not approve it. | role id |
 | `updatepacket` | User edits a packet still at "ready". Editing an approved packet returns it to "ready" for re-approval. | packet id, edited resume and/or cover letter |
+| `setallowtextfallback` | User consent for a labelled text fallback when no master CV file is held. DEFAULT OFF. Nobody enables it for the user. With a master file held it changes nothing: packets upload the file built from the master. | allowed boolean |
 | `setautomaticaapplications` | Turn the automatic-applications toggle on or off and edit its preset parameters (fit threshold, rings, eligibility, whitelist/blacklist, salary floor, country rules, daily limit). DEFAULT OFF. Nobody enables it for the user. ON, fitting roles auto-tailor and apply; caps, the 16-item checklist, LinkedIn hunt-only, no duplicates and the CAPTCHA stop still apply, and every auto-approval is audit-logged with parameter match proof. | settings object |
 
 ## Read actions
@@ -87,8 +88,8 @@ environment only and default to zero paid spend.
 |---|---|---|
 | `driveworkflow` | One agent per application: watchdog, then, only when the automatic-applications toggle is ON, auto-approve preset-fitting roles with audit proof; one dispatch record per approved role, tailor each, then dispatch sends under the CPU and load cap and 5 starts per hour per site. Dispatched, running and queued reported apart. OFF, the manual approval guard is unchanged. | none |
 | `runautomationcycle` | One full self-driving pass: per-application dispatch, email scan, discovery, watchdog, one-line summary. | none |
-| `preparepacket` | Tailor one approved role: add-only resume edit, cover letter, reviewer pass, requirement-evidence map, anti-sameness pass, diff proof. Refuses non-approved and country-restricted roles. | role id |
-| `savepacket` | Save a packet produced outside the board (for example by an agent in chat) with the same reviewer fields. Lands at "ready"; still needs materials approval unless Auto mode is on. | role id, tailored resume, cover letter, scores, notes |
+| `preparepacket` | Tailor one approved role: add-only resume edit, cover letter, reviewer pass, requirement-evidence map, anti-sameness pass, diff proof, and the exact packet CV file built from the master file (words inside the DOCX, or PDF master unchanged with the flag). Refuses non-approved and country-restricted roles. | role id, optional accepted CV formats |
+| `savepacket` | Save a packet produced outside the board (for example by an agent in chat) with the same reviewer fields. Pass added_keywords so words are edited inside the DOCX master; the packet carries the exact CV file to upload. Lands at "ready"; still needs materials approval unless Auto mode is on. | role id, tailored resume, cover letter, scores, notes, added keywords |
 | `submitallready` | Per-application dispatch: watchdog first, one dispatch record and agent per ready role, checklist per role, CPU and load concurrency cap, 5 starts per hour per site, queued roles carry wait reasons and ETA. Auto mode auto-approves materials; packet-review mode sends only approved packets. | none |
 | `requestsubmission` | Start the browser agent for one role whose packet is approved and checklist-clean. Records confirmation wording as proof. Blocks are recorded, never bypassed. | role id |
 | `checkstucksubmissions` | Watchdog: roles submitting over 4 hours get an email confirmation check; none found means failed plus one queued retry. | none |
@@ -110,7 +111,11 @@ environment only and default to zero paid spend.
 | Action | Purpose | Inputs |
 |---|---|---|
 | `updateprofile` | Save profile: contact details, master resume text, submit mode, target companies, keyword lists, answer bank, salary benchmark. | profile fields |
-| `importresumefile` | Import an uploaded resume file (PDF, Word, plain text). Extracts text, parses contact details and a clean master resume. Nothing invented; missing fields stay empty. | file |
+| `importresumefile` | Import the master CV. PDF and DOCX bytes store as the master design, twins apart, with hash, size, pages and headings; text extracts for tailoring analysis. A PDF with a thin text layer still stores and uploads unchanged. Plain text imports as text only. Nothing invented; missing fields stay empty. | file |
+| `setmasterfile` | Store one master CV twin (PDF or DOCX bytes). The file is the design; packets edit words inside it or upload the PDF unchanged. | filename, file bytes |
+| `getmasterfilestatus` | Master twins held, filename, size, pages, hash, twin status, allow_text_fallback consent. Read-only. | none |
+| `downloadmasterfile` | Download one stored master twin with metadata. Read-only. | format |
+| `getpacketfile` | The exact CV file a packet uploads, with filename, format, hash lineage and design proof. Upload this exact file; never re-render from text. | packet id or role id |
 | `setapplicationdetails` | Record how an application was sent and the proof link. Can mark a role applied when a real confirmation exists. | role id, method, proof link |
 | `updatetrackerrow` | Edit tracker fields: notes, follow-up date, salary, industry, role family, work mode, location, connections, cover letter mode (yes/no/website/no option/unknown), resume variant, resume upload, resume form (yes/no/Indeed/unknown), latest word and date, contact name, contact email (verified or user-entered only, never guessed), SHADE, priority, flag. | role id, fields |
 
@@ -125,6 +130,10 @@ environment only and default to zero paid spend.
   parked, retried, or resubmitted, and never counted in sitting
   totals. The digest names it.
 - Sending refuses packets that fail the 16-item checklist.
+- Upload the exact packet CV file (`getpacketfile`). The master
+  file is the design: DOCX words edited in place, PDF master
+  unchanged with the flag, never a plain re-render. A text fallback
+  needs the user consent setting and no master file held.
 - Packet save, packet update, outreach drafts, and heartbeat
   digests, tracker notes and UI copy run the mandatory humanizer plus unslop pass (mandatory_writing_pass) in code, with the user voice sample when set. U+2014 and U+2013 are banned, use and mention: checklist item 4 fails unless both counts are zero.
 - Dispatch shape is part of the contract: one agent per application, one dispatch record per approved role, CPU and load concurrency cap, 5 starts per hour per site. Dispatched, running and queued reported apart. A timeout leaves a role queued, never failed.
@@ -140,7 +149,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 54 tools, the 41 workflow actions, the
+stdio and Streamable HTTP: 59 tools, the 46 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 

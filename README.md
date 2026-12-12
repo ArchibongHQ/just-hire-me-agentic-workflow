@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.5.0](https://img.shields.io/badge/status-v0.5.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.5.1](https://img.shields.io/badge/status-v0.5.1-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -73,13 +73,23 @@ the first hunt until you confirm.
   line, headings and short lines included, must survive (98 percent
   of content tokens per line, numbers and contact details exact, a
   renamed heading counts as removed). Every packet carries the
-  proof: "Removed from master: nothing." Rendering keeps your
-  headings verbatim and in order; where your file format cannot be
-  preserved, the fallback is labelled, never a silent plain
-  regeneration, and a plain tiny regenerated CV hard-fails the
-  checklist. Over-length against your master pages is flagged,
-  never cut. Unsupported keywords are listed as missing, never
-  claimed.
+  proof: "Removed from master: nothing."
+- **Uploads your master file, design intact.** Share your CV as PDF
+  and Word (DOCX) and both twins are stored as uploaded. Each
+  packet uploads the exact file built from your master, named
+  First-Last-Role-Resume: with a DOCX, supported keywords are
+  edited into the words inside your file, styles and layout
+  untouched (styles.xml byte-identical, headings verbatim). With a
+  PDF only, your PDF uploads unchanged, hash equal to the master,
+  keywords go in the cover letter and answers, and the packet is
+  flagged to upload the DOCX twin for in-file tailoring. A plain
+  regenerated substitute never ships: a packet file under a quarter
+  of your formatted master size hard-fails the checklist, and a
+  text re-render fails whenever a master file is held. No master
+  file means a labelled text fallback only with your consent
+  setting on (default off). Over-length against your master pages
+  is flagged, never cut. Unsupported keywords are listed as
+  missing, never claimed.
 - **Maps every requirement to evidence.** Each job requirement points
   at the exact resume line that proves it, or says "Not found, not
   claimed."
@@ -106,7 +116,9 @@ the first hunt until you confirm.
   against your email, then retried once. Every send keeps the exact
   confirmation wording as proof.
 - **Keeps immutable submission evidence.** Every submitted
-  application stores the CV and cover letter as sent, screening
+  application stores the CV and cover letter as sent, the uploaded
+  CV file hash, size, pages, format, filename, master hash and
+  design proof, screening
   questions and answers, the salary answer, apply route and URL,
   timestamp, confirmation receipt and the attempt chain, with a
   content hash. It cannot be edited or deleted. A submission with
@@ -785,9 +797,9 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.5.0 (644 unit tests): writing gate 6, state 36,
-MCP server 44, UI 22, email 23, runner 15, scoring 62, writing 65,
-discovery 60, pipeline 131, jaw_platform 21, providers 159, plus the export
+Test counts at v0.5.1 (678 unit tests): writing gate 6, state 40,
+MCP server 49, UI 25, email 23, runner 18, scoring 62, writing 76,
+discovery 60, pipeline 139, jaw_platform 21, providers 159, plus the export
 round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail

@@ -26,13 +26,18 @@ double-notify. The agent drains the outbox after every submission
 batch and sends each alert promptly in chat, one message per
 submission, hyperlinked to that submission on the tracker. Failed
 and discarded roles never notify as success. Backfilled and other
-historical evidence is suppressed, never alerted. Alerts ship ON;
+historical evidence is suppressed, never alerted. The master CV
+file the user uploads (PDF and/or DOCX twins, migration v7) is
+stored as bytes with its hash; packets carry the exact tailored
+file built from it, and evidence records that file hash lineage.
+Alerts ship ON;
 turning them off enqueues suppressed rows with the reason kept for
 audit, and quiet hours defer delivery instead of dropping it.
 """
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -129,6 +134,8 @@ __all__ = [
     "NOTIFICATION_CHANNELS",
     "NOTIFICATION_STATUSES",
     "NOTIFICATION_DEFAULTS",
+    "MASTER_FILE_FORMATS",
+    "PACKET_FILE_SOURCES",
 ]
 
 RINGS = ("ring1", "ring2", "ring3", "unknown", "stale")
@@ -519,8 +526,64 @@ CREATE INDEX IF NOT EXISTS idx_notifications_status
 CREATE INDEX IF NOT EXISTS idx_notifications_job
     ON notification_outbox(job_id);
 """
+
+# Master CV file preservation (migration v7). The file the user
+# uploads is the design: original PDF and/or DOCX bytes are stored
+# with hash, size, page count and headings, twins kept apart. Each
+# packet carries the exact tailored file built from the master
+# (words edited inside the DOCX, or the PDF master bytes unchanged),
+# never a plain re-render. Evidence gains the uploaded file hash,
+# size, pages, format, filename, master hash and design proof.
+MASTER_FILE_FORMATS = ("pdf", "docx")
+PACKET_FILE_SOURCES = (
+    "docx_master_tailored", "docx_master_tailored_converted",
+    "pdf_master_unchanged", "text_fallback_labelled",
+    "agent_supplied_file", "no_master_file",
+    "blocked_no_accepted_format",
+)
+_SCHEMA_V7 = """
+CREATE TABLE IF NOT EXISTS master_files (
+    format TEXT PRIMARY KEY CHECK (format IN ('pdf','docx')),
+    filename TEXT NOT NULL,
+    sha256 TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    page_count INTEGER,
+    headings TEXT NOT NULL DEFAULT '[]',
+    content BLOB NOT NULL,
+    uploaded_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS packet_files (
+    packet_id INTEGER PRIMARY KEY
+        REFERENCES packets(id) ON DELETE CASCADE,
+    job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
+    filename TEXT,
+    format TEXT,
+    source TEXT,
+    sha256 TEXT,
+    master_format TEXT,
+    master_sha256 TEXT,
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    page_count INTEGER,
+    headings TEXT NOT NULL DEFAULT '[]',
+    proof TEXT NOT NULL DEFAULT '{}',
+    flags TEXT NOT NULL DEFAULT '[]',
+    content BLOB,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_packet_files_job ON packet_files(job_id);
+ALTER TABLE submission_evidence ADD COLUMN cv_file_sha256 TEXT;
+ALTER TABLE submission_evidence ADD COLUMN cv_file_size_bytes INTEGER;
+ALTER TABLE submission_evidence ADD COLUMN cv_file_page_count INTEGER;
+ALTER TABLE submission_evidence ADD COLUMN cv_file_format TEXT;
+ALTER TABLE submission_evidence ADD COLUMN cv_filename TEXT;
+ALTER TABLE submission_evidence ADD COLUMN cv_master_sha256 TEXT;
+ALTER TABLE submission_evidence ADD COLUMN cv_design_proof TEXT;
+"""
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
-              (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6)]
+              (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
+              (7, _SCHEMA_V7)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -811,6 +874,8 @@ class Store:
                     continue
                 if version == 4:
                     self._migrate_v4_discard()
+                elif version == 7:
+                    self._migrate_v7_master_files()
                 elif version == 3:
                     # Add only the columns that are missing, so a
                     # half-migrated file still opens cleanly.
@@ -908,6 +973,32 @@ class Store:
                 "ON jobs(lower(company), lower(title))")
         finally:
             self._conn.execute("PRAGMA foreign_keys = ON")
+
+
+    def _migrate_v7_master_files(self) -> None:
+        """Master/packet CV file tables plus evidence file columns.
+
+        Column adds are checked first, so a half-migrated file still
+        opens cleanly (same pattern as v3)."""
+        tables, _, _ = _SCHEMA_V7.partition(
+            "ALTER TABLE submission_evidence")
+        self._conn.executescript(tables)
+        existing = {
+            row[1] for row in self._conn.execute(
+                "PRAGMA table_info(submission_evidence)")
+        }
+        for column, kind in (
+                ("cv_file_sha256", "TEXT"),
+                ("cv_file_size_bytes", "INTEGER"),
+                ("cv_file_page_count", "INTEGER"),
+                ("cv_file_format", "TEXT"),
+                ("cv_filename", "TEXT"),
+                ("cv_master_sha256", "TEXT"),
+                ("cv_design_proof", "TEXT")):
+            if column not in existing:
+                self._conn.execute(
+                    f"ALTER TABLE submission_evidence ADD COLUMN "
+                    f"{column} {kind}")
 
     def close(self) -> None:
         with self._lock:
@@ -1074,6 +1165,178 @@ class Store:
         self.set_setting("tracker_base_url", merged["tracker_base_url"])
         self.set_setting("timezone", merged["timezone"])
         return merged
+
+
+    # -- master CV file and packet CV files ----------------------------
+    # The uploaded master file is the design. Original bytes are
+    # stored per format twin (PDF and DOCX apart) with hash, size,
+    # page count and headings. Packets carry the exact tailored file
+    # built from the master. A text render is a labelled fallback
+    # only under the user consent setting allow_text_fallback, which
+    # ships false and seeding never turns on.
+    def get_allow_text_fallback(self) -> bool:
+        return self.get_setting("allow_text_fallback", False) is True
+
+    def set_allow_text_fallback(self, allowed: bool) -> bool:
+        self.set_setting("allow_text_fallback", bool(allowed))
+        return bool(allowed)
+
+    @staticmethod
+    def _master_file_dict(row, include_content=False) -> dict:
+        entry = dict(row)
+        entry["headings"] = _json_value(entry.get("headings"), [])
+        entry["sha256_short"] = str(entry.get("sha256") or "")[:12]
+        if include_content:
+            entry["data"] = bytes(entry.pop("content") or b"")
+        else:
+            entry.pop("content", None)
+        return entry
+
+    def set_master_file(self, meta: dict, content: bytes) -> dict:
+        """Store one master twin. ``meta`` carries format, filename,
+        sha256, size_bytes, page_count, headings (inspect first)."""
+        fmt = str((meta or {}).get("format") or "").lower()
+        if fmt not in MASTER_FILE_FORMATS:
+            raise ValueError("master file format must be pdf or docx")
+        content = bytes(content or b"")
+        if not content:
+            raise ValueError("master file bytes are empty")
+        digest = hashlib.sha256(content).hexdigest()
+        if meta.get("sha256") and meta["sha256"] != digest:
+            raise ValueError("master file hash does not match bytes")
+        now = _now()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO master_files(format, filename, sha256, "
+                "size_bytes, page_count, headings, content, "
+                "uploaded_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, "
+                "?, ?, ?) ON CONFLICT(format) DO UPDATE SET "
+                "filename = excluded.filename, "
+                "sha256 = excluded.sha256, "
+                "size_bytes = excluded.size_bytes, "
+                "page_count = excluded.page_count, "
+                "headings = excluded.headings, "
+                "content = excluded.content, "
+                "uploaded_at = excluded.uploaded_at, "
+                "updated_at = excluded.updated_at",
+                (fmt, str(meta.get("filename") or f"master.{fmt}"),
+                 digest, len(content), meta.get("page_count"),
+                 json.dumps(list(meta.get("headings") or [])),
+                 content, now, now))
+            self._conn.commit()
+        return self.get_master_file(fmt)
+
+    def get_master_file(self, fmt: str,
+                        include_content: bool = False):
+        row = self._conn.execute(
+            "SELECT * FROM master_files WHERE format = ?",
+            (str(fmt or "").lower(),)).fetchone()
+        return self._master_file_dict(row, include_content) \
+            if row else None
+
+    def list_master_files(self, include_content: bool = False) -> dict:
+        """Master twins keyed by format: {"pdf": meta|None, ...}."""
+        return {fmt: self.get_master_file(fmt, include_content)
+                for fmt in MASTER_FILE_FORMATS}
+
+    def master_file_status(self) -> dict:
+        files = self.list_master_files()
+        held = [fmt for fmt, meta in files.items() if meta]
+        if len(held) == 2:
+            twin = "both PDF and DOCX twins held"
+        elif held == ["docx"]:
+            twin = "DOCX only: in-file word tailoring available"
+        elif held == ["pdf"]:
+            twin = ("PDF only: master uploaded unchanged, upload a "
+                    "DOCX twin for in-file tailoring")
+        else:
+            twin = "no master CV file held"
+        return {"files": files, "held_formats": held,
+                "twin_status": twin,
+                "allow_text_fallback":
+                    self.get_allow_text_fallback()}
+
+    def clear_master_file(self, fmt: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute(
+                "DELETE FROM master_files WHERE format = ?",
+                (str(fmt or "").lower(),))
+            self._conn.commit()
+        return bool(cur.rowcount)
+
+    @staticmethod
+    def _packet_file_dict(row, include_content=False) -> dict:
+        entry = dict(row)
+        entry["headings"] = _json_value(entry.get("headings"), [])
+        entry["proof"] = _json_value(entry.get("proof"), {})
+        entry["flags"] = _json_value(entry.get("flags"), [])
+        if include_content:
+            entry["data"] = bytes(entry.pop("content") or b"") \
+                if entry.get("content") is not None else None
+        else:
+            entry.pop("content", None)
+        return entry
+
+    def save_packet_file(self, packet_id: int, job_id, meta: dict,
+                         content: bytes = None) -> dict:
+        """Store the exact CV file this packet uploads, with lineage.
+
+        Content may be None for a blocked or agent-supplied file
+        recorded by metadata only; the checklist gate then decides
+        from the metadata and source, and no bytes are invented."""
+        meta = dict(meta or {})
+        if content is not None:
+            content = bytes(content)
+            digest = hashlib.sha256(content).hexdigest()
+            if meta.get("sha256") and meta["sha256"] != digest:
+                raise ValueError(
+                    "packet file hash does not match bytes")
+            meta["sha256"] = digest
+            meta["size_bytes"] = len(content)
+        now = _now()
+        with self._lock:
+            self._conn.execute(
+                "INSERT INTO packet_files(packet_id, job_id, "
+                "filename, format, source, sha256, master_format, "
+                "master_sha256, size_bytes, page_count, headings, "
+                "proof, flags, content, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?) ON CONFLICT(packet_id) DO UPDATE SET "
+                "job_id = excluded.job_id, "
+                "filename = excluded.filename, "
+                "format = excluded.format, "
+                "source = excluded.source, "
+                "sha256 = excluded.sha256, "
+                "master_format = excluded.master_format, "
+                "master_sha256 = excluded.master_sha256, "
+                "size_bytes = excluded.size_bytes, "
+                "page_count = excluded.page_count, "
+                "headings = excluded.headings, "
+                "proof = excluded.proof, flags = excluded.flags, "
+                "content = excluded.content, "
+                "updated_at = excluded.updated_at",
+                (packet_id, job_id, meta.get("filename"),
+                 meta.get("format"), meta.get("source"),
+                 meta.get("sha256"), meta.get("master_format"),
+                 meta.get("master_sha256"),
+                 int(meta.get("size_bytes") or 0),
+                 meta.get("page_count"),
+                 json.dumps(list(meta.get("headings") or [])),
+                 json.dumps(meta.get("proof") or {}),
+                 json.dumps(list(meta.get("flags") or [])),
+                 content, now, now))
+            self._conn.commit()
+        return self.get_packet_file(packet_id)
+
+    def get_packet_file(self, packet_id: int,
+                        include_content: bool = False):
+        if packet_id is None:
+            return None
+        row = self._conn.execute(
+            "SELECT * FROM packet_files WHERE packet_id = ?",
+            (packet_id,)).fetchone()
+        return self._packet_file_dict(row, include_content) \
+            if row else None
 
     # -- seeds ---------------------------------------------------------
     def seed_defaults(self) -> None:
@@ -1648,6 +1911,10 @@ class Store:
             "rewordings": packet["diff_rewordings"],
             "removed": packet["diff_removed"],
         }
+        try:
+            packet["packet_file"] = self.get_packet_file(packet["id"])
+        except Exception:
+            packet["packet_file"] = None
         return packet
 
     def get_packet(self, packet_id: int) -> Optional[dict]:
@@ -1975,6 +2242,8 @@ class Store:
         for key in ("screening_qa", "attempt_chain", "missing_fields"):
             entry[key] = _json_value(entry.get(key), [])
         entry["salary_answer"] = _json_value(entry.get("salary_answer"), {})
+        entry["cv_design_proof"] = _json_value(
+            entry.get("cv_design_proof"), {})
         return entry
 
     def get_submission_evidence(self, job_id: int) -> Optional[dict]:
@@ -2003,6 +2272,12 @@ class Store:
                  "apply_url": r.get("apply_url"),
                  "completeness": r["completeness"],
                  "missing_fields": r["missing_fields"],
+                 "cv_filename": r.get("cv_filename"),
+                 "cv_file_format": r.get("cv_file_format"),
+                 "cv_file_sha256": r.get("cv_file_sha256"),
+                 "cv_file_size_bytes": r.get("cv_file_size_bytes"),
+                 "cv_file_page_count": r.get("cv_file_page_count"),
+                 "cv_master_sha256": r.get("cv_master_sha256"),
                  "source": r.get("source"),
                  "content_hash": r["content_hash"],
                  "recorded_at": r["recorded_at"]}
@@ -2058,6 +2333,29 @@ class Store:
                     "value": job.get("salary_answer"),
                     "currency": job.get("salary_answer_currency"),
                     "source": job.get("salary_answer_source")}
+        # CV file lineage: explicit evidence wins, else the packet
+        # file row is the record of the exact file uploaded.
+        packet_file = None
+        if data.get("packet_id"):
+            try:
+                packet_file = self.get_packet_file(data["packet_id"])
+            except Exception:
+                packet_file = None
+        if packet_file:
+            data.setdefault("cv_file_sha256", packet_file.get("sha256"))
+            data.setdefault("cv_file_size_bytes",
+                            packet_file.get("size_bytes"))
+            data.setdefault("cv_file_page_count",
+                            packet_file.get("page_count"))
+            data.setdefault("cv_file_format", packet_file.get("format"))
+            data.setdefault("cv_filename", packet_file.get("filename"))
+            data.setdefault("cv_master_sha256",
+                            packet_file.get("master_sha256"))
+            data.setdefault("cv_design_proof", {
+                "source": packet_file.get("source"),
+                "master_format": packet_file.get("master_format"),
+                "flags": packet_file.get("flags") or [],
+                **(packet_file.get("proof") or {})})
         missing = self._evidence_missing(data)
         if missing and not allow_incomplete:
             raise ValueError(
@@ -2079,6 +2377,13 @@ class Store:
             "submitted_at": data.get("submitted_at"),
             "confirmation_receipt": data.get("confirmation_receipt"),
             "attempt_chain": data.get("attempt_chain") or [],
+            "cv_file_sha256": data.get("cv_file_sha256"),
+            "cv_file_size_bytes": data.get("cv_file_size_bytes"),
+            "cv_file_page_count": data.get("cv_file_page_count"),
+            "cv_file_format": data.get("cv_file_format"),
+            "cv_filename": data.get("cv_filename"),
+            "cv_master_sha256": data.get("cv_master_sha256"),
+            "cv_design_proof": data.get("cv_design_proof") or {},
             "completeness": "incomplete" if missing else "complete",
             "missing_fields": missing,
             "source": str(data.get("source") or "live"),
@@ -2093,9 +2398,12 @@ class Store:
                 "cover_letter_mode, screening_qa, salary_answer, "
                 "apply_route, apply_url, submitted_at, "
                 "confirmation_receipt, attempt_chain, completeness, "
-                "missing_fields, source, content_hash, recorded_at) "
+                "missing_fields, source, content_hash, recorded_at, "
+                "cv_file_sha256, cv_file_size_bytes, "
+                "cv_file_page_count, cv_file_format, cv_filename, "
+                "cv_master_sha256, cv_design_proof) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
-                "?, ?, ?)",
+                "?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (job_id, canonical["packet_id"],
                  canonical["dispatch_id"], canonical["cv_as_sent"],
                  canonical["cover_letter_as_sent"],
@@ -2107,7 +2415,14 @@ class Store:
                  canonical["confirmation_receipt"],
                  json.dumps(canonical["attempt_chain"]),
                  canonical["completeness"], json.dumps(missing),
-                 canonical["source"], digest, _now()))
+                 canonical["source"], digest, _now(),
+                 canonical["cv_file_sha256"],
+                 canonical["cv_file_size_bytes"],
+                 canonical["cv_file_page_count"],
+                 canonical["cv_file_format"],
+                 canonical["cv_filename"],
+                 canonical["cv_master_sha256"],
+                 json.dumps(canonical["cv_design_proof"])))
             self._conn.commit()
         self.add_event(
             "submission_evidence_recorded",
@@ -2675,6 +2990,20 @@ class Store:
             "evidence_manifest": self.evidence_manifest(),
             "notification_outbox": self.list_notifications(),
             "dispatch_tasks": self.list_dispatch(),
+            "master_files": [
+                {**{k: v for k, v in meta.items() if k != "data"},
+                 "content_base64": base64.b64encode(
+                     meta["data"]).decode()}
+                for meta in self.list_master_files(
+                    include_content=True).values() if meta],
+            "packet_files": [
+                {**{k: v for k, v in row.items() if k != "data"},
+                 "content_base64": base64.b64encode(
+                     row["data"]).decode() if row.get("data")
+                 else None}
+                for row in (self.get_packet_file(
+                    packet["id"], include_content=True)
+                    for packet in self.list_packets()) if row],
         }
         return strip_secrets(bundle)
 
@@ -2717,6 +3046,10 @@ class Store:
                     self._conn.execute(f"DELETE FROM {table}")
                 self._conn.commit()
             for key, value in (bundle.get("settings") or {}).items():
+                if key == "allow_text_fallback":
+                    # Consent travels as a record, never as ON: the
+                    # user turns it on again on the new machine.
+                    value = False
                 if key == "automatic_applications" and isinstance(
                         value, dict):
                     # The preset travels; the ON state does not.
@@ -2771,6 +3104,32 @@ class Store:
                 if old_id is not None:
                     packet_id_map[old_id] = new_id
             counts["packets"] = len(bundle.get("packets") or [])
+
+            restored = 0
+            for meta in bundle.get("master_files") or []:
+                content = meta.get("content_base64")
+                if not content:
+                    continue
+                self.set_master_file(
+                    meta, base64.b64decode(content))
+                restored += 1
+            counts["master_files"] = restored
+
+            restored = 0
+            for row in bundle.get("packet_files") or []:
+                packet_id = packet_id_map.get(row.get("packet_id"),
+                                              row.get("packet_id"))
+                if packet_id is None \
+                        or self.get_packet(packet_id) is None:
+                    continue
+                job_id = job_id_map.get(row.get("job_id"),
+                                        row.get("job_id"))
+                content = row.get("content_base64")
+                self.save_packet_file(
+                    packet_id, job_id, row,
+                    base64.b64decode(content) if content else None)
+                restored += 1
+            counts["packet_files"] = restored
 
             for referral in bundle.get("referrals") or []:
                 payload = {k: v for k, v in referral.items()

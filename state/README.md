@@ -31,6 +31,11 @@ gives a throwaway database, which the tests use.
 | `screening_answers` | Screening questions and answers per role, with knockout flags. |
 | `salary_benchmark` | Region by level, floor-target-stretch, with currency and period. |
 | `cursors` | Batch cursors, so each pass resumes where the last stopped. |
+| `master_files` | Master CV twins as uploaded (PDF and DOCX apart): original bytes, sha256, size, page count, headings, uploaded_at. The file is the design. |
+| `packet_files` | The exact CV file each packet uploads: clean filename, format, source, file and master hash lineage, size, pages, headings, design proof, flags, bytes. |
+| `submission_evidence` | Immutable evidence per submission, including uploaded CV file hash, size, pages, format, filename, master hash and design proof. |
+| `dispatch_tasks` | One dispatch record per approved application. |
+| `notification_outbox` | One submission-success alert per evidence record. |
 
 The schema lives in `jaw_state/store.py` as versioned migrations.
 `jaw_state/schema.sql` is a readable snapshot of the final schema.
