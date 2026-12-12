@@ -32,7 +32,10 @@ from submit import submit_application
 outcome = submit_application(
     job={"id": 1, "packet_id": 2, "title": "...", "company": "...",
          "apply_url": "https://boards.example.com/jobs/1/apply"},
-    packet_files={"cv": "/path/cv.pdf", "cover_letter": "/path/cover.pdf"},
+    packet_files={"cv": "/path/First-Last-Role-Resume.docx",
+              "cover_letter": "/path/cover.pdf",
+              "cv_file": {"source": "docx_master_tailored",
+                          "sha256": "...", "master_sha256": "..."}},
     profile={"first_name": "...", "last_name": "...", "email": "...",
              "phone": "...", "linkedin_url": "https://www.linkedin.com/in/...",
              "location": "..."},
@@ -138,3 +141,6 @@ Never test-submit to a real employer. Fixtures only.
   record and agent. Approval and tracking belong to the workflow
   around it. A submitted outcome returns an evidence payload for
   the immutable evidence store.
+  The CV upload is the exact packet file built from the master
+  file: a text re-render or hash mismatch refuses before
+  navigation, and evidence hashes the uploaded bytes.

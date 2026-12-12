@@ -29,6 +29,11 @@ Safety model, same as the MCP layer:
   so no tab grows into endless scroll. Density and theme are
   query params saved to a cookie; dark follows the system by
   default. No JavaScript is needed for any of it.
+- Settings carries the master CV file card: PDF and DOCX twins
+  with size, pages and hash, upload and download, plus the
+  allow_text_fallback consent (OFF by default). Pipeline packet
+  cards show the exact CV file to upload with a download; the
+  design is the uploaded master, never a plain re-render.
 - Submission alerts deep-link here: /tracker?job=<id> with an
   #evidence-<evidence_id> fragment jumps pagination to the page
   holding that row, highlights the row and its card, and opens
@@ -370,6 +375,35 @@ def stage(job):
         return "manual_browse" if job.get("ring") in ("ring3", "unknown") \
             else "awaiting_approval"
     return status
+
+
+def _master_file_module():
+    """Master CV file module by path, or None when unavailable."""
+    import importlib.util
+    path = (Path(__file__).resolve().parent.parent / "writing"
+            / "jaw_writing" / "master_file.py")
+    if not path.exists():
+        return None
+    if "jaw_master_file" in sys.modules:
+        return sys.modules["jaw_master_file"]
+    spec = importlib.util.spec_from_file_location(
+        "jaw_master_file", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["jaw_master_file"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _file_size(size):
+    try:
+        size = int(size)
+    except (TypeError, ValueError):
+        return "unknown size"
+    if size >= 1024 * 1024:
+        return f"{size / 1024 / 1024:.1f} MB ({size} bytes)"
+    if size >= 1024:
+        return f"{size / 1024:.1f} KB ({size} bytes)"
+    return f"{size} bytes"
 
 
 class App:
@@ -819,7 +853,8 @@ class App:
             f'{esc(packet.get("status"))}, ATS {esc(packet.get("ats_score"))}'
             f'</summary>'
             f'<div class="meta">{esc(proof)}</div>'
-            f'<div class="meta">Keywords matched: '
+            + self.packet_file_html(packet)
+            + f'<div class="meta">Keywords matched: '
             f'{esc(", ".join(map(str, packet.get("keywords_matched") or [])))}'
             f'</div><div class="meta">Keywords missing (not claimed): '
             f'{esc(", ".join(map(str, packet.get("keywords_missing") or [])))}'
@@ -833,6 +868,79 @@ class App:
               f'<details><summary>Cover letter</summary>'
               f'<pre>{esc(packet.get("cover_letter"))}</pre></details>'
             + buttons + "</details>")
+
+    def packet_file_html(self, packet):
+        meta = packet.get("packet_file")
+        if not meta and hasattr(self.store, "get_packet_file"):
+            meta = self.store.get_packet_file(packet["id"])
+        if not meta:
+            return ('<div class="meta">Packet CV file: none built. '
+                    'Upload a master PDF or DOCX in Settings, or '
+                    'turn on the text fallback consent there. '
+                    'Nothing is re-rendered silently.</div>')
+        flags = "; ".join(meta.get("flags") or [])
+        download = ""
+        if meta.get("sha256") and meta.get("size_bytes"):
+            download = (f' <a href="/packets/{packet["id"]}/cv-file">'
+                        'Download packet CV file</a>')
+        return (
+            f'<div class="meta">Packet CV file: '
+            f'{esc(meta.get("filename") or "not built")} '
+            f'({esc(meta.get("format") or "no format")}, '
+            f'{esc(_file_size(meta.get("size_bytes")))}, '
+            f'pages {esc(meta.get("page_count") or "unknown")}, '
+            f'source {esc(meta.get("source") or "unknown")}, '
+            f'hash {esc(str(meta.get("sha256") or "")[:12])}, '
+            f'master hash '
+            f'{esc(str(meta.get("master_sha256") or "")[:12])}). '
+            f'Upload this exact file; never re-render it.'
+            + (f' Flag: {esc(flags)}.' if flags else "")
+            + download + '</div>')
+
+    def master_file_card(self, handler):
+        status = {"files": {}, "twin_status": "unavailable",
+                  "allow_text_fallback": False}
+        if hasattr(self.store, "master_file_status"):
+            status = self.store.master_file_status()
+        rows = ""
+        for fmt in ("pdf", "docx"):
+            meta = (status.get("files") or {}).get(fmt)
+            if meta:
+                rows += (
+                    f'<div class="meta">{fmt.upper()} master: '
+                    f'{esc(meta.get("filename"))}, '
+                    f'{esc(_file_size(meta.get("size_bytes")))}, '
+                    f'pages {esc(meta.get("page_count") or "unknown")}'
+                    f', hash {esc(meta.get("sha256_short") or "")}, '
+                    f'uploaded {esc(meta.get("uploaded_at"))}. '
+                    f'<a href="/settings/master-file/{fmt}">'
+                    f'Download {fmt.upper()} master</a></div>')
+            else:
+                rows += (f'<div class="meta">{fmt.upper()} master: '
+                         'not held.</div>')
+        csrf = self.csrf(handler)
+        fallback_on = status.get("allow_text_fallback") is True
+        return f"""
+<div class="card"><h3>Master CV file</h3>
+<div class="meta">Your uploaded file is the design. Packets edit
+words inside the DOCX master, or upload the PDF master unchanged
+with a flag; a plain re-render is never substituted. Upload both
+twins when you have them. Twin status: {esc(status.get("twin_status"))}.</div>
+{rows}
+<form method="post" action="/settings/master-file"
+ enctype="multipart/form-data">
+<input type="hidden" name="csrf" value="{csrf}">
+<label>Upload master CV (PDF or DOCX)</label>
+<input type="file" name="master_file" accept=".pdf,.docx">
+<br><button>Store master file</button></form>
+<form method="post" action="/settings/text-fallback">
+<input type="hidden" name="csrf" value="{csrf}">
+<label><input type="checkbox" name="allow_text_fallback" value="1"
+{"checked" if fallback_on else ""}> Allow labelled text fallback
+when no master CV file is held (consent, OFF by default; with a
+master file held packets always use it)</label>
+<br><button>Save text fallback consent</button></form></div>
+"""
 
     # -- Providers ----------------------------------------------------
     def provider_context(self):
@@ -1332,7 +1440,17 @@ class App:
             f'{esc(str(record.get("content_hash"))[:16])}.</div>'
             f'<div class="meta">Confirmation receipt: '
             f'{esc(record.get("confirmation_receipt"))}</div>'
-            f'<div class="meta">Salary answer: '
+            + (f'<div class="meta">CV file as sent: '
+               f'{esc(record.get("cv_filename"))} '
+               f'({esc(record.get("cv_file_format"))}, '
+               f'{esc(_file_size(record.get("cv_file_size_bytes")))}, '
+               f'pages {esc(record.get("cv_file_page_count") or "unknown")}'
+               f', file hash '
+               f'{esc(str(record.get("cv_file_sha256") or "")[:12])}, '
+               f'master hash '
+               f'{esc(str(record.get("cv_master_sha256") or "")[:12])})'
+               '</div>' if record.get("cv_file_sha256") else "")
+            + f'<div class="meta">Salary answer: '
             f'{esc(salary.get("value") or salary.get("answer"))} '
             f'{esc(salary.get("currency"))} '
             f'({esc(salary.get("source"))})</div>'
@@ -1593,6 +1711,7 @@ class App:
 <label>Master resume (tailoring only ever adds to this; nothing is removed)</label>
 <textarea name="master_resume" rows="12">{esc(store.get_setting('master_resume', ''))}</textarea>
 <br><button>Save profile</button></form></div>
+{self.master_file_card(handler)}
 
 <div class="card"><h3>Keyword lists</h3>
 <div class="meta">One keyword per line. Whitelisted titles always reach
@@ -2070,7 +2189,87 @@ you would accept.</div>
                     row["period"], row["floor"], row["target"],
                     row["stretch"])
             return "/settings?ok=Salary+benchmark+saved."
+        if path == "/settings/text-fallback":
+            allowed = form.get("allow_text_fallback", [""])[0] == "1"
+            self.store.set_allow_text_fallback(allowed)
+            self.store.add_event(
+                "allow_text_fallback_setting",
+                "labelled text fallback consent turned "
+                + ("ON by the user in Settings" if allowed
+                   else "OFF by the user in Settings"))
+            state = "ON" if allowed else "OFF"
+            return f"/settings?ok=Text+fallback+consent+{state}."
+        if path == "/settings/master-file":
+            upload = form.get("_master_file") or {}
+            filename = upload.get("filename") or ""
+            data = upload.get("data") or b""
+            if not filename or not data:
+                raise ValueError(
+                    "Choose a PDF or DOCX master file first.")
+            module = _master_file_module()
+            if module is None:
+                raise ValueError("Master file module unavailable.")
+            try:
+                meta = module.inspect_master_file(data, filename)
+            except ValueError as exc:
+                raise ValueError(str(exc))
+            self.store.set_master_file(meta, data)
+            if meta["text"].strip() \
+                    and meta["text_extraction"] != "thin":
+                self.store.set_setting("master_resume", meta["text"])
+            self.store.add_event(
+                "master_file_stored",
+                f"{filename}: {meta['format']} master stored in "
+                f"Settings, {meta['size_bytes']} bytes, sha256 "
+                f"{meta['sha256'][:12]}")
+            return ("/settings?ok=Master+"
+                    f"{meta['format'].upper()}+file+stored.")
         raise ValueError("Unknown action.")
+
+
+def _parse_multipart(raw: bytes, content_type: str) -> dict:
+    """Minimal multipart/form-data parse for the master upload.
+
+    Text fields land as {name: [value]} like parse_qs; the file
+    field lands as {"_master_file": {"filename", "data"}}. Stdlib
+    only; the upload is one small CV file on a local board."""
+    boundary = ""
+    for part in content_type.split(";"):
+        part = part.strip()
+        if part.startswith("boundary="):
+            boundary = part[len("boundary="):].strip('"')
+    form = {}
+    if not boundary:
+        return form
+    marker = ("--" + boundary).encode()
+    for chunk in raw.split(marker):
+        if not chunk or chunk in (b"--", b"--\r\n", b"\r\n"):
+            continue
+        # Remove exactly the delimiter CRLF each side; file bytes
+        # themselves are never trimmed.
+        if chunk.startswith(b"\r\n"):
+            chunk = chunk[2:]
+        if chunk.endswith(b"--"):
+            chunk = chunk[:-2]
+        if chunk.endswith(b"\r\n"):
+            chunk = chunk[:-2]
+        head, sep, body = chunk.partition(b"\r\n\r\n")
+        if not sep:
+            continue
+        disposition = head.decode("utf-8", "replace")
+        name_match = __import__("re").search(
+            r'name="([^"]+)"', disposition)
+        if not name_match:
+            continue
+        name = name_match.group(1)
+        file_match = __import__("re").search(
+            r'filename="([^"]*)"', disposition)
+        if file_match is not None:
+            form["_master_file"] = {
+                "filename": file_match.group(1), "data": body}
+        else:
+            form[name] = [body.decode("utf-8", "replace")]
+    return form
 
 
 def make_handler(app):
@@ -2129,6 +2328,51 @@ def make_handler(app):
                     return self.send_body(app.tracker(self))
                 if path == "/settings":
                     return self.send_body(app.settings(self))
+                parts_dl = [p for p in path.split("/") if p]
+                if len(parts_dl) == 3 and parts_dl[0] == "settings" \
+                        and parts_dl[1] == "master-file" \
+                        and parts_dl[2] in ("pdf", "docx"):
+                    stored = app.store.get_master_file(
+                        parts_dl[2], include_content=True) \
+                        if hasattr(app.store, "get_master_file") \
+                        else None
+                    if not stored:
+                        return self.send_body(
+                            "No master file held.", status=404)
+                    data = stored.pop("data")
+                    ctype = ("application/pdf" if parts_dl[2] == "pdf"
+                             else "application/vnd.openxmlformats-"
+                                  "officedocument.wordprocessingml."
+                                  "document")
+                    return self.send_body(
+                        data, ctype,
+                        extra={"Content-Disposition":
+                               "attachment; filename="
+                               + str(stored.get("filename")
+                                     or f"master.{parts_dl[2]}")})
+                if len(parts_dl) == 3 and parts_dl[0] == "packets" \
+                        and parts_dl[2] == "cv-file":
+                    stored = app.store.get_packet_file(
+                        int(parts_dl[1]), include_content=True) \
+                        if hasattr(app.store, "get_packet_file") \
+                        else None
+                    if not stored or not stored.get("data"):
+                        return self.send_body(
+                            "No packet CV file held.", status=404)
+                    data = stored.pop("data")
+                    ctype = {
+                        "pdf": "application/pdf",
+                        "docx": "application/vnd.openxmlformats-"
+                                "officedocument.wordprocessingml."
+                                "document",
+                    }.get(stored.get("format"),
+                          "text/plain; charset=utf-8")
+                    return self.send_body(
+                        data, ctype,
+                        extra={"Content-Disposition":
+                               "attachment; filename="
+                               + str(stored.get("filename")
+                                     or "Resume.pdf")})
                 if path == "/tracker/export.csv":
                     out = io.StringIO()
                     writer = csv.DictWriter(out, fieldnames=TRACKER_FIELDS)
@@ -2180,8 +2424,12 @@ def make_handler(app):
         def do_POST(self):
             path = urlparse(self.path).path
             length = int(self.headers.get("Content-Length") or 0)
-            form = parse_qs(self.rfile.read(length).decode("utf-8",
-                                                           "replace"))
+            raw = self.rfile.read(length)
+            ctype = self.headers.get("Content-Type", "")
+            if ctype.startswith("multipart/form-data"):
+                form = _parse_multipart(raw, ctype)
+            else:
+                form = parse_qs(raw.decode("utf-8", "replace"))
             try:
                 target = app.handle_post(self, path, form)
             except (ValueError, PermissionError) as exc:

@@ -9,8 +9,11 @@ Usage: JAW_DB_PATH=/tmp/demo.db python3 ui/seed_demo.py
 Then:  JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
 """
 
+import hashlib
+import io
 import os
 import sys
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -20,6 +23,70 @@ from jaw_state import Store  # noqa: E402
 
 def hours_ago(n):
     return (datetime.now(timezone.utc) - timedelta(hours=n)).isoformat()
+
+
+def _demo_master_docx():
+    """Fictional styled DOCX master for the demo board."""
+    document = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:document xmlns:w="http://schemas.openxmlformats.org/'
+        'wordprocessingml/2006/main"><w:body>'
+        '<w:p><w:pPr><w:pStyle w:val="Title"/></w:pPr><w:r>'
+        '<w:t>Demo Candidate</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>demo@example.com | Toronto, Canada</w:t>'
+        '</w:r></w:p>'
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r>'
+        '<w:t>Experience</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>Registered nurse, 6 years in acute care. '
+        'Triage lead for a 40-bed unit.</w:t></w:r></w:p>'
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r>'
+        '<w:t>Areas of Expertise</w:t></w:r></w:p>'
+        '<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>triage, patient '
+        'assessment, IV therapy</w:t></w:r></w:p>'
+        '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r>'
+        '<w:t>Education</w:t></w:r></w:p>'
+        '<w:p><w:r><w:t>BSc Nursing, Example University.</w:t>'
+        '</w:r></w:p>'
+        '<w:sectPr/></w:body></w:document>')
+    styles = (
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        '<w:styles xmlns:w="http://schemas.openxmlformats.org/'
+        'wordprocessingml/2006/main">'
+        '<w:style w:styleId="Title"><w:name w:val="Title"/></w:style>'
+        '<w:style w:styleId="Heading1"><w:name w:val="heading 1"/>'
+        '</w:style></w:styles>')
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("[Content_Types].xml", "<Types/>")
+        archive.writestr("word/document.xml", document)
+        archive.writestr("word/styles.xml", styles)
+        archive.writestr("docProps/app.xml",
+                         "<Properties><Pages>2</Pages></Properties>")
+    return buffer.getvalue()
+
+
+def _demo_master_pdf():
+    """Fictional 2-page PDF master twin for the demo board."""
+    return (b"%PDF-1.4\n1 0 obj<</Type /Catalog>>endobj\n"
+            b"2 0 obj<</Type /Page>>endobj\n"
+            b"3 0 obj<</Type /Page>>endobj\n"
+            b"trailer<</Root 1 0 R>>\n%%EOF\n"
+            + b"% demo padding " * 400)
+
+
+def _seed_master_files(store):
+    docx = _demo_master_docx()
+    pdf = _demo_master_pdf()
+    headings = ["Experience", "Areas of Expertise", "Education"]
+    store.set_master_file(
+        {"format": "docx", "filename": "Demo-Candidate-Resume.docx",
+         "sha256": hashlib.sha256(docx).hexdigest(),
+         "page_count": 2, "headings": headings}, docx)
+    store.set_master_file(
+        {"format": "pdf", "filename": "Demo-Candidate-Resume.pdf",
+         "sha256": hashlib.sha256(pdf).hexdigest(),
+         "page_count": 2, "headings": headings}, pdf)
+    return docx, headings
 
 
 def seed(store):
@@ -39,6 +106,7 @@ def seed(store):
                       "Demo Candidate\nRegistered nurse, 6 years in "
                       "acute care. Triage lead for a 40-bed unit.\n"
                       "Skills: triage, patient assessment, IV therapy.")
+    master_docx, master_headings = _seed_master_files(store)
     store.set_whitelist(["Registered Nurse", "Associate Product Manager"])
     store.set_blacklist(["gambling"])
 
@@ -132,6 +200,16 @@ def seed(store):
         {"item": "External apply page only", "passed": True, "detail": ""},
         {"item": "Salary answer from benchmark or posting range",
          "passed": True, "detail": "CAD 112,000 from posting range"}])
+    store.save_packet_file(packet, approved, {
+        "filename": "Demo-Candidate-Senior-Nurse-Resume.docx",
+        "format": "docx", "source": "docx_master_tailored",
+        "master_format": "docx",
+        "master_sha256": hashlib.sha256(master_docx).hexdigest(),
+        "page_count": 2, "headings": master_headings,
+        "proof": {"method": "docx_words_only_tailoring",
+                  "removed_from_master": "nothing",
+                  "styles_xml_byte_identical": True},
+        "flags": []}, master_docx)
     store.set_setting("exec_cards", [
         {"name": "Example Nurse Manager", "title": "Nurse Manager",
          "company": "Example Health Network",
@@ -221,6 +299,16 @@ def seed(store):
         "keywords_matched": ["triage", "charge nurse"],
         "keywords_missing": [], "diff_additions": ["charge nurse"],
         "diff_rewordings": [], "diff_removed": []})
+    store.save_packet_file(applied_packet, applied, {
+        "filename": "Demo-Candidate-Charge-Nurse-Resume.docx",
+        "format": "docx", "source": "docx_master_tailored",
+        "master_format": "docx",
+        "master_sha256": hashlib.sha256(master_docx).hexdigest(),
+        "page_count": 2, "headings": master_headings,
+        "proof": {"method": "docx_words_only_tailoring",
+                  "removed_from_master": "nothing",
+                  "styles_xml_byte_identical": True},
+        "flags": []}, master_docx)
     store.record_submission(applied, {
         "packet_id": applied_packet,
         "cv_as_sent": "Demo Candidate\nRegistered nurse, 6 years in "

@@ -131,6 +131,36 @@ a shipped default.
   over-length is a warning in the diff proof, never a cut. A plain
   tiny regenerated CV (byte size collapsed, headings missing)
   hard-fails item 3 and PDF verification.
+- The master CV file is the design. The user uploads it as PDF
+  and/or DOCX; both twins are stored as bytes with hash, size, page
+  count and headings. When a vacancy asks for a CV upload, the
+  packet uploads the exact file built from that master, design and
+  format unchanged, after words are edited and ATS keywords added:
+  - DOCX master: only word/document.xml text runs change. Supported
+    keywords join the expertise or skills section in a run copying
+    the neighbouring run style. Styles, fonts, theme, sections and
+    layout stay as uploaded; styles.xml is byte-identical, headings
+    verbatim, proof line "Removed from master: nothing."
+  - DOCX twin plus a PDF-only vacancy: the tailored DOCX converts
+    with LibreOffice when installed, keeping the design. No
+    converter and a PDF twin held: the PDF master goes up unchanged
+    with the flag. No converter and no PDF twin: blocked with the
+    reason named, never a plain re-render.
+  - PDF master only: the master PDF bytes upload unchanged, hash
+    equal to the master hash. A PDF is fixed-layout; editing its
+    text layer without touching the design cannot be promised, so
+    supported keywords go in the cover letter and answers and the
+    packet is flagged: "PDF master uploaded unchanged, keywords in
+    cover letter/answers, upload DOCX twin for in-file tailoring."
+  - No master file: a text render is a labelled fallback only, and
+    only when the user consent setting allow_text_fallback is true
+    (default false, user-only to change). With a master file held,
+    consent changes nothing: a regenerated-from-text CV fails.
+- Packet CV files carry a clean name (First-Last-Role-Resume.pdf or
+  .docx), hash lineage to the master, and design proof. Agents and
+  the runner upload that exact file and never re-render it.
+  Submission evidence records file hash, size, pages, format,
+  filename, master hash and the design proof.
 - Unsupported keywords are listed as missing. Never claimed. Never invented.
 
 ## Requirement-evidence map
@@ -282,7 +312,16 @@ on the card and in the activity log, counted separately in summaries.
    no invented facts, unsupported keywords listed as missing.
    Comparison is normalised: case, accents, dash variants, bullets,
    punctuation, and line reflow are not removal. A reworded line that
-   keeps its substance is a rewording, not a removal.
+   keeps its substance is a rewording, not a removal. This item also
+   carries the master CV file gate: the uploaded file traces to the
+   master file (same format family, or a DOCX master converted to
+   PDF with the converter named in the proof; headings verbatim;
+   page count equal to the master or flagged over-length; hash
+   lineage recorded). A packet file under 25 percent of a formatted
+   master byte size is a plain regeneration and hard-fails. A
+   regenerated-from-text file fails whenever a master file exists,
+   and with no master file passes only as a labelled fallback under
+   the user consent setting allow_text_fallback.
 4. Writing: plain words, short sentences, active voice, claim first,
    concrete numbers, no dead metaphors, no filler. Humanizer plus
    unslop pass ran on the packet. U+2014 count is zero: that
@@ -326,7 +365,7 @@ on the card and in the activity log, counted separately in summaries.
 ## Dispatch, watchdog, summaries
 
 - One agent per application. Every approved role creates its own dispatch task and agent record; batch claiming is retired. Concurrency is governed by a CPU and load cap. Dispatched, running and queued are reported apart, queued roles carry wait reasons and ETA, and a timeout leaves a role queued, never failed. Safety caps do not move: at most 5 applications per hour per site, no duplicate apply, CAPTCHA stop (a handoff outcome, which discards the role), LinkedIn hunt-only, approval by the user or the user's automatic-applications preset only.
-- Every submitted application records immutable evidence: CV and cover letter as sent, screening questions and answers, salary answer, apply route and URL, timestamp, confirmation receipt and attempt chain. Recording a submission without evidence is refused, or labelled incomplete with missing fields named. Evidence never updates or deletes; backfill from packets and answers labels what is missing.
+- Every submitted application records immutable evidence: CV and cover letter as sent, the uploaded CV file hash, size, pages, format, filename, master hash and design proof, screening questions and answers, salary answer, apply route and URL, timestamp, confirmation receipt and attempt chain. Recording a submission without evidence is refused, or labelled incomplete with missing fields named. Evidence never updates or deletes; backfill from packets and answers labels what is missing.
 - Deadline/timeout errors are scheduling retries. The role stays queued.
   They are never stamped as tailoring failures needing a human.
 - Stuck-send watchdog: over 4 hours at "submitting" with no outcome

@@ -274,6 +274,39 @@ profile, lists, benchmark, hunt times, and approval mode.
   Existing, backfilled and imported evidence is suppressed
   historical and never alerts; only new live successes do.
 
+## Master CV file preservation (v0.5.1)
+
+- The uploaded master CV file is the design. PDF and DOCX twins
+  store as bytes in state schema v7 (`master_files`: hash, size,
+  page count, headings, uploaded_at), apart per format. Import
+  extracts text for analysis and never discards the file; a PDF
+  with a thin text layer still stores and uploads unchanged.
+- Packets carry the exact CV file to upload (`packet_files`:
+  clean First-Last-Role-Resume name, hash lineage, design proof,
+  flags). DOCX tailoring edits only word/document.xml text runs:
+  supported keywords join the expertise or skills section in the
+  neighbouring run style, every other zip entry byte-identical,
+  styles.xml included, headings verbatim, removed: nothing. A
+  PDF-only vacancy with a DOCX master converts via LibreOffice
+  when installed. PDF master only uploads unchanged with the flag
+  "PDF master uploaded unchanged, keywords in cover
+  letter/answers, upload DOCX twin for in-file tailoring." No
+  master file means a labelled text fallback only under the user
+  consent setting allow_text_fallback (default false, user-only).
+- Checklist item 3 (still 16) gates the file: same format family
+  or converter proof, headings verbatim, pages equal or flagged
+  over-length, hash lineage recorded, under 25 percent of a
+  formatted master byte size hard-fails, text re-render fails
+  whenever a master file exists. The runner refuses a text
+  re-render or hash mismatch before navigation and hashes the
+  uploaded bytes into evidence. Evidence records file hash, size,
+  pages, format, filename, master hash and design proof.
+- MCP: 59 tools (46 workflow, 6 extra read, 7 provider read), 9
+  user-only. New: set_master_file, get_master_file_status,
+  download_master_file, get_packet_file, set_allow_text_fallback.
+  Settings shows the master file card with upload, download and
+  consent; packet cards show the exact file with a download.
+
 ## GitHub release steps
 
 Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
@@ -281,8 +314,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases → Draft a new release → tag `v0.5.0`.
-2. Attach `just-hire-me-agentic-workflow-v0.5.0.zip`.
+1. Releases, Draft a new release, tag `v0.5.1`.
+2. Attach `just-hire-me-agentic-workflow-v0.5.1.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.

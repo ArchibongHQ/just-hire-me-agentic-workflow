@@ -499,6 +499,7 @@ _SELF_HEAL = {
     "external_apply_page_only": "hunt_external_link",
     "resume_proof_add_only": "re_tailor_add_only",
     "resume_add_only_proof": "re_tailor_add_only",
+    "master_cv_file": "rebuild_packet_file_from_master",
     "cover_letter_correct": "reword_cover_letter",
     "cover_letter_correct_company_role": "reword_cover_letter",
 }
@@ -555,3 +556,130 @@ def clean_legacy_packet(packet, recheck=None):
     if recheck is not None:
         result["recheck"] = recheck(cleaned)
     return result
+
+
+def master_cv_file_check(masters=None, packet_file=None,
+                         allow_text_fallback=False,
+                         rendered_bytes=None, master_headings_list=None):
+    """Master CV file gate, inside checklist item 3 (still 16 items).
+
+    The uploaded file must trace to the master file the user
+    uploaded: same format family (a DOCX master converted to PDF by a
+    named converter counts, with the proof on record), master
+    headings verbatim, page count equal to the master or flagged
+    over-length, hash lineage recorded, and never a tiny plain
+    regeneration: under 25 percent of a formatted master byte size
+    hard-fails. A regenerated-from-text file fails whenever a master
+    file exists. With no master file it passes only as a labelled
+    fallback under the user consent setting allow_text_fallback,
+    which defaults false.
+    """
+    masters = masters or {}
+    packet_file = packet_file or {}
+    failures, warnings = [], []
+    master = None
+    master_format = packet_file.get("master_format")
+    if master_format and masters.get(master_format):
+        master = masters[master_format]
+    elif masters:
+        # Lineage must name its master; fall back to the only twin
+        # held so the size and heading checks still bite.
+        master = next(iter(masters.values()))
+    source = str(packet_file.get("source") or "")
+    fmt = str(packet_file.get("format") or "").lower().lstrip(".")
+    size = packet_file.get("size_bytes") or rendered_bytes
+    proof = packet_file.get("proof") or {}
+    if isinstance(proof, str):
+        proof = {}
+    if not masters:
+        if source == "text_fallback_labelled" or fmt in (
+                "txt", "md", "text"):
+            if allow_text_fallback:
+                warnings.append(
+                    "labelled text fallback: no master CV file held "
+                    "and allow_text_fallback consent is true")
+                return {"passed": True, "failures": [],
+                        "warnings": warnings,
+                        "detail": "; ".join(warnings),
+                        "source": source or "text_fallback_labelled"}
+            failures.append(
+                "regenerated-from-text CV with no master file and "
+                "no user consent: upload a master PDF or DOCX, or "
+                "turn on allow_text_fallback in Settings")
+        else:
+            failures.append(
+                "no master CV file held and no packet CV file: "
+                "upload a master PDF or DOCX before sending, or "
+                "the user turns on allow_text_fallback consent")
+        return {"passed": False, "failures": failures,
+                "warnings": warnings,
+                "detail": "; ".join(failures), "source": source}
+    # A master file exists: text regeneration never passes.
+    if source in ("text_fallback_labelled", "no_master_file",
+                  "blocked_no_accepted_format") or fmt in (
+                      "txt", "md", "text", ""):
+        failures.append(
+            "packet CV does not trace to the master file "
+            f"(source: {source or 'missing'}, format: "
+            f"{fmt or 'missing'}): upload the exact packet file "
+            "built from the master, never a text re-render")
+        return {"passed": False, "failures": failures,
+                "warnings": warnings,
+                "detail": "; ".join(failures), "source": source}
+    if master is not None:
+        if packet_file.get("master_sha256") != master.get("sha256"):
+            failures.append(
+                "hash lineage missing or mismatched: packet file "
+                "does not record the stored master hash")
+        master_fmt = str(master.get("format") or "")
+        converted = (
+            master_fmt == "docx" and fmt == "pdf"
+            and bool(proof.get("converter")))
+        if fmt != master_fmt and not converted:
+            failures.append(
+                f"format family changed: master is {master_fmt}, "
+                f"packet file is {fmt}, with no converter proof")
+        master_size = master.get("size_bytes")
+        byte_ratio = None
+        if size and master_size:
+            byte_ratio = round(size / master_size, 4)
+            if byte_ratio < BYTE_COLLAPSE_RATIO:
+                failures.append(
+                    f"plain regenerated CV: packet file is {size} "
+                    f"bytes against a {master_size}-byte formatted "
+                    f"master (ratio {byte_ratio}, under "
+                    f"{BYTE_COLLAPSE_RATIO}); that is not the "
+                    "master copy or format")
+        headings = list(master_headings_list
+                        or master.get("headings") or [])
+        file_headings = list(packet_file.get("headings") or [])
+        if headings and file_headings:
+            missing = [h for h in headings if h not in file_headings]
+            if missing:
+                failures.append(
+                    "master headings missing or renamed in packet "
+                    "file: " + ", ".join(missing))
+        master_pages = master.get("page_count")
+        file_pages = packet_file.get("page_count")
+        if master_pages and file_pages and file_pages > master_pages:
+            warnings.append(
+                f"packet CV is {file_pages} pages against a "
+                f"{master_pages}-page master; flagged over-length "
+                "for the user, never cut to fit")
+        if source == "pdf_master_unchanged":
+            if packet_file.get("sha256") != master.get("sha256"):
+                failures.append(
+                    "PDF master path must upload the master bytes "
+                    "unchanged: file hash differs from master hash")
+            else:
+                warnings.append(
+                    "PDF master uploaded unchanged, keywords in "
+                    "cover letter/answers, upload DOCX twin for "
+                    "in-file tailoring")
+    if not packet_file.get("sha256"):
+        failures.append("packet CV file hash not recorded")
+    detail = "; ".join(failures + warnings) or (
+        "packet CV file traces to the master file: same format "
+        "family, headings verbatim, hash lineage recorded")
+    return {"passed": not failures, "failures": failures,
+            "warnings": warnings, "detail": detail, "source": source}

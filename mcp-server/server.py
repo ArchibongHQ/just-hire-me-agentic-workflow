@@ -14,7 +14,12 @@ Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
   user_initiated=true. If JAW_USER_TOKEN is unset they refuse everything.
   Refusals are logged as `approval_blocked` events.
 - Tailoring refuses roles the user has not approved and
-  country-restricted roles. Tailoring is add-only.
+  country-restricted roles. Tailoring is add-only. The master CV
+  file the user uploaded (PDF and/or DOCX twins) is the design:
+  packets carry the exact tailored file built from it, words edited
+  inside the DOCX or the PDF master bytes unchanged with a flag,
+  never a plain re-render. A text fallback is labelled and needs
+  the user consent setting allow_text_fallback (default false).
 - Sending refuses packets that fail the 16-item checklist.
 - One agent per application. Every approved application creates its
   own dispatch task and agent record. Concurrency is governed by a
@@ -84,7 +89,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.5.0"
+SERVER_VERSION = "0.5.1"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -143,6 +148,7 @@ USER_ONLY_TOOLS = {
     "approve_all_roles", "approve_all_packets", "set_job_status",
     "decide_packet", "override_fit", "promote_from_manual_browse",
     "update_packet", "set_automatic_applications",
+    "set_allow_text_fallback",
 }
 
 # ACTION-API.md name -> tool name (snake_case). Documented in README too.
@@ -174,6 +180,11 @@ ACTION_NAME_MAP = {
     "sendheartbeat": "send_heartbeat",
     "updateprofile": "update_profile",
     "importresumefile": "import_resume_file",
+    "setmasterfile": "set_master_file",
+    "getmasterfilestatus": "get_master_file_status",
+    "downloadmasterfile": "download_master_file",
+    "getpacketfile": "get_packet_file",
+    "setallowtextfallback": "set_allow_text_fallback",
     "setapplicationdetails": "set_application_details",
     "updatetrackerrow": "update_tracker_row",
     "scorejobfit": "score_job_fit",
@@ -863,6 +874,122 @@ def _cover_letter_module():
             return None
 
 
+def _master_file_module():
+    """Master CV file preservation module, loaded by path.
+
+    Returns None when the writing package is missing; callers fail
+    closed on file tailoring rather than re-rendering from text."""
+    import importlib.util
+    path = (Path(__file__).resolve().parents[1] / "writing"
+            / "jaw_writing" / "master_file.py")
+    if not path.exists():
+        return None
+    name = "jaw_master_file"
+    if name in sys.modules:
+        return sys.modules[name]
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _masters_with_content(ctx):
+    store = ctx.db.store
+    fn = getattr(store, "list_master_files", None)
+    if not callable(fn):
+        return {}
+    files = fn(include_content=True) or {}
+    return {fmt: meta for fmt, meta in files.items() if meta}
+
+
+def _packet_file_public(meta):
+    if not meta:
+        return None
+    return {k: v for k, v in dict(meta).items()
+            if k not in ("data", "content")}
+
+
+def build_and_store_packet_file(ctx, job, packet, fields):
+    """Build the exact CV file this packet uploads and store it.
+
+    Words are edited inside the DOCX master, or the PDF master bytes
+    go up unchanged with the flag. Agent-supplied file metadata
+    (cv_file) is recorded as supplied and gated by lineage; its
+    bytes are stored when content_base64 rides along. Nothing here
+    re-renders a formatted master from text."""
+    store = ctx.db.store
+    save = getattr(store, "save_packet_file", None)
+    if not callable(save) or not packet.get("id"):
+        return None
+    supplied = fields.get("cv_file") if isinstance(
+        fields.get("cv_file"), dict) else None
+    if supplied:
+        meta = {
+            "filename": supplied.get("filename"),
+            "format": str(supplied.get("format") or "").lower()
+                .lstrip("."),
+            "source": supplied.get("source")
+                or "agent_supplied_file",
+            "sha256": supplied.get("sha256"),
+            "master_format": supplied.get("master_format"),
+            "master_sha256": supplied.get("master_sha256"),
+            "size_bytes": supplied.get("size_bytes") or 0,
+            "page_count": supplied.get("page_count"),
+            "headings": as_list(supplied.get("headings")),
+            "proof": as_dict(supplied.get("proof")),
+            "flags": as_list(supplied.get("flags")),
+        }
+        content = None
+        if supplied.get("content_base64"):
+            content = base64.b64decode(supplied["content_base64"])
+        return _packet_file_public(
+            save(packet["id"], job.get("id"), meta, content))
+    module = _master_file_module()
+    if module is None:
+        meta = {"filename": None, "format": None,
+                "source": "no_master_file", "sha256": None,
+                "master_format": None, "master_sha256": None,
+                "size_bytes": 0, "page_count": None, "headings": [],
+                "proof": {"method": "unavailable"},
+                "flags": ["master file module unavailable; packet "
+                          "file not built, nothing re-rendered"]}
+        return _packet_file_public(
+            save(packet["id"], job.get("id"), meta, None))
+    profile = ctx.profile()
+    name = str(first(profile, "full_name", "name", default="")
+               or "").strip()
+    if not name:
+        name = " ".join(str(profile.get(k) or "").strip()
+                        for k in ("first_name", "last_name")).strip()
+    accepted = (fields.get("accepted_cv_formats")
+                or job.get("accepted_cv_formats")
+                or job.get("cv_formats"))
+    built = module.build_packet_file(
+        _masters_with_content(ctx),
+        keywords=as_list(fields.get("added_keywords")),
+        candidate_name=name,
+        role_title=job_title(job),
+        accepted_formats=as_list(accepted) if accepted else None,
+        allow_text_fallback=ctx.allow_text_fallback(),
+        tailored_text=packet_resume(packet))
+    meta = {k: built.get(k) for k in (
+        "filename", "format", "source", "sha256", "master_format",
+        "master_sha256", "size_bytes", "page_count", "headings",
+        "proof", "flags")}
+    meta["keywords_in_file"] = built.get("keywords_in_file") or []
+    meta["keywords_for_cover_letter"] = (
+        built.get("keywords_for_cover_letter") or [])
+    meta["upload_instruction"] = built.get("upload_instruction")
+    stored = save(packet["id"], job.get("id"), meta, built.get("data"))
+    public = _packet_file_public(stored)
+    public["keywords_in_file"] = meta["keywords_in_file"]
+    public["keywords_for_cover_letter"] = (
+        meta["keywords_for_cover_letter"])
+    public["upload_instruction"] = meta["upload_instruction"]
+    return public
+
+
 def _today_wat():
     """Today in Nigerian time (WAT, Africa/Lagos), for the letter date."""
     try:
@@ -1237,8 +1364,29 @@ def run_checklist(ctx, job: dict, packet: dict):
                     else f"removed from master: {removed[:5]}")
     if format_check["detail"] not in proof_detail:
         proof_detail += "; " + format_check["detail"]
-    add(3, bool(resume) and not removed and format_check["passed"],
-        proof_detail)
+    # Item 3 also carries the master CV file gate, still one of 16:
+    # the uploaded file traces to the master file (same format
+    # family, headings verbatim, pages equal or flagged, hash
+    # lineage), a tiny plain regeneration hard-fails, and a text
+    # re-render fails whenever a master file exists.
+    masters = {}
+    list_masters = getattr(ctx.db.store, "list_master_files", None)
+    if callable(list_masters):
+        masters = {fmt: meta for fmt, meta in
+                   (list_masters() or {}).items() if meta}
+    packet_file = packet.get("packet_file")
+    if not packet_file:
+        get_file = getattr(ctx.db.store, "get_packet_file", None)
+        if callable(get_file) and packet.get("id"):
+            packet_file = get_file(packet["id"])
+    file_check = checks.master_cv_file_check(
+        masters=masters, packet_file=packet_file or {},
+        allow_text_fallback=ctx.allow_text_fallback(),
+        rendered_bytes=first(fmt_source, "rendered_bytes",
+                             "pdf_bytes"))
+    proof_detail += "; " + file_check["detail"]
+    add(3, bool(resume) and not removed and format_check["passed"]
+        and file_check["passed"], proof_detail)
 
     writing = checks.writing_check(
         cover, resume, BANNED_PHRASES, company=company, title=title,
@@ -1416,6 +1564,19 @@ class Context:
         profile = self.profile()
         return str(first(profile, "master_resume", "resume_text",
                          "master_resume_text", default="") or "")
+
+    def master_file_status(self) -> dict:
+        fn = getattr(self.db.store, "master_file_status", None)
+        if callable(fn):
+            return fn()
+        return {"files": {"pdf": None, "docx": None},
+                "held_formats": [],
+                "twin_status": "no master CV file held",
+                "allow_text_fallback": False}
+
+    def allow_text_fallback(self) -> bool:
+        fn = getattr(self.db.store, "get_allow_text_fallback", None)
+        return bool(fn()) if callable(fn) else False
 
     def submit_mode(self) -> str:
         mode = self.db.get_setting("submit_mode", None) or \
@@ -1706,6 +1867,7 @@ def tool_get_workflow_state(ctx, args):
         "referrals": referrals,
         "checklist_blocks": checklist_blocks,
         "submit_mode": ctx.submit_mode(),
+        "master_file_status": ctx.master_file_status(),
         "pending_notifications": _pending_notifications_block(ctx),
     }
 
@@ -1726,6 +1888,7 @@ def tool_list_jobs(ctx, args):
             "profile": {k: v for k, v in ctx.profile().items()
                         if k != "master_resume"},
             "master_resume_present": bool(ctx.master_resume()),
+            "master_file_status": ctx.master_file_status(),
             "recent_events": ctx.db.list_events(
                 int(args.get("event_limit") or 20))}
 
@@ -1892,6 +2055,10 @@ def store_packet(ctx, job, packet_fields):
         packet.setdefault("status", "ready")
     packet_id = ctx.db.save_packet(packet)
     packet["id"] = packet_id
+    # The packet carries the exact CV file to upload, built from
+    # the master file. Upload that file; never re-render from text.
+    packet["packet_file"] = build_and_store_packet_file(
+        ctx, job, packet, packet)
     if packet_status(packet) == "approved":
         set_status(ctx, job, "ready_to_submit")
     ctx.log("packet_saved",
@@ -1929,6 +2096,8 @@ def tool_prepare_packet(ctx, args):
         raise ToolError("no master resume saved. Set one with "
                         "update_profile or import_resume_file first.")
     fields = tailor_packet(job, ctx.profile(), master)
+    if args.get("accepted_cv_formats"):
+        fields["accepted_cv_formats"] = args["accepted_cv_formats"]
     packet = store_packet(ctx, job, fields)
     return {"packet_id": packet.get("id"), "job_id": job.get("id"),
             "status": packet_status(packet),
@@ -1939,8 +2108,10 @@ def tool_prepare_packet(ctx, args):
             "requirement_evidence_map": fields["requirement_evidence_map"],
             "banned_phrases_found": fields["banned_phrases_found"],
             "tailoring_method": fields["tailoring_method"],
+            "packet_file": packet.get("packet_file"),
             "note": "Deterministic stub, no LLM call. Agents may supply "
-                    "a better packet through save_packet."}
+                    "a better packet through save_packet. Upload the "
+                    "exact packet CV file; never re-render it."}
 
 
 def tool_save_packet(ctx, args):
@@ -1986,6 +2157,8 @@ def tool_save_packet(ctx, args):
         "banned_phrases_found": banned_phrases_in(resume + "\n" + cover),
         "tailoring_method": "agent_supplied",
         "status": "ready",
+        "cv_file": args.get("cv_file"),
+        "accepted_cv_formats": args.get("accepted_cv_formats"),
     }
     if fields["keyword_coverage_percent"] is None:
         fields["keyword_coverage_percent"] = fields["scores"].get(
@@ -1994,8 +2167,10 @@ def tool_save_packet(ctx, args):
     return {"packet_id": packet.get("id"), "job_id": job.get("id"),
             "status": packet_status(packet), "diff_proof": diff,
             "banned_phrases_found": fields["banned_phrases_found"],
+            "packet_file": packet.get("packet_file"),
             "note": "Packet still needs materials approval unless Auto "
-                    "mode is on."}
+                    "mode is on. Upload the exact packet CV file; "
+                    "never re-render it from text."}
 
 
 # -- submission tools --------------------------------------------------------
@@ -2041,16 +2216,35 @@ def load_runner():
 
 
 def write_packet_files(ctx, job, packet):
-    """Write resume/cover text files for the runner to upload."""
+    """Write the exact packet CV file for the runner to upload.
+
+    The CV is the stored packet file bytes under its clean
+    First-Last-Role-Resume name, never a text re-render. Only a
+    labelled text fallback (no master file, user consent true)
+    writes resume text, and it says so in the returned metadata."""
     base = Path(os.environ.get("JAW_PACKET_DIR")
                 or Path(__file__).resolve().parent / "packet-files")
     folder = base / f"job-{job.get('id')}-packet-{packet.get('id')}"
     folder.mkdir(parents=True, exist_ok=True)
-    resume_path = folder / "resume.txt"
     cover_path = folder / "cover-letter.txt"
-    resume_path.write_text(packet_resume(packet), encoding="utf-8")
     cover_path.write_text(packet_cover(packet), encoding="utf-8")
-    return {"cv": str(resume_path), "cover_letter": str(cover_path)}
+    get_file = getattr(ctx.db.store, "get_packet_file", None)
+    stored = get_file(packet["id"], include_content=True) \
+        if callable(get_file) and packet.get("id") else None
+    if stored and stored.get("data"):
+        filename = stored.get("filename") or (
+            "Resume." + str(stored.get("format") or "pdf"))
+        resume_path = folder / Path(filename).name
+        resume_path.write_bytes(stored["data"])
+        return {"cv": str(resume_path),
+                "cover_letter": str(cover_path),
+                "cv_file": _packet_file_public(stored)}
+    resume_path = folder / "resume.txt"
+    resume_path.write_text(packet_resume(packet), encoding="utf-8")
+    return {"cv": str(resume_path), "cover_letter": str(cover_path),
+            "cv_file": _packet_file_public(stored) or {
+                "source": "text_fallback_labelled",
+                "format": "txt", "filename": "resume.txt"}}
 
 
 def call_runner(ctx, job, packet, checklist_items):
@@ -2152,6 +2346,23 @@ def build_evidence(ctx, job, packet=None, confirmation="",
             (dispatch or {}).get("attempts") or []),
         "source": "live",
     }
+    get_file = getattr(_store(ctx), "get_packet_file", None)
+    packet_file = get_file(packet["id"]) if callable(get_file) \
+        and packet and packet.get("id") else None
+    if packet_file:
+        evidence.update({
+            "cv_file_sha256": packet_file.get("sha256"),
+            "cv_file_size_bytes": packet_file.get("size_bytes"),
+            "cv_file_page_count": packet_file.get("page_count"),
+            "cv_file_format": packet_file.get("format"),
+            "cv_filename": packet_file.get("filename"),
+            "cv_master_sha256": packet_file.get("master_sha256"),
+            "cv_design_proof": {
+                "source": packet_file.get("source"),
+                "master_format": packet_file.get("master_format"),
+                "flags": packet_file.get("flags") or [],
+                **(packet_file.get("proof") or {})},
+        })
     for key, value in supplied.items():
         if value not in (None, "", []):
             evidence[key] = value
@@ -2483,7 +2694,9 @@ def tool_request_submission(ctx, args):
             "checklist hard fail for job "
             f"{job.get('id')}: "
             + ", ".join(f["name"] for f in result["failed_items"])
-            + ". No send started.")
+            + ". No send started. Details: "
+            + "; ".join(f"{f['name']}: {f['detail']}"
+                        for f in result["failed_items"]))
     return result
 
 
@@ -2887,6 +3100,12 @@ def tool_update_profile(ctx, args):
     fields = args.get("profile") if isinstance(args.get("profile"), dict) \
         else {k: v for k, v in args.items()
               if k not in ("user_token", "user_initiated")}
+    if "allow_text_fallback" in fields:
+        raise ToolError(
+            "allow_text_fallback is user consent for a labelled "
+            "text fallback. It is set only through the user-only "
+            "set_allow_text_fallback tool or Settings, never by "
+            "the agent for the user.")
     if "automatic_applications" in fields:
         raise ToolError(
             "automatic applications are set only through the "
@@ -2909,6 +3128,7 @@ def tool_update_profile(ctx, args):
     return {"profile": {k: v for k, v in profile.items()
                         if k != "master_resume"},
             "master_resume_present": bool(ctx.master_resume()),
+            "master_file_status": ctx.master_file_status(),
             "submit_mode": ctx.submit_mode(),
             "board_moves_from_keyword_recheck": moved}
 
@@ -2921,34 +3141,28 @@ def extract_docx_text(data: bytes) -> str:
     return re.sub(r"\n{3,}", "\n\n", xml).strip()
 
 
-def tool_import_resume_file(ctx, args):
-    filename = str(args.get("filename") or "resume.txt")
-    text = str(args.get("text") or "")
-    if not text and args.get("content_base64"):
-        try:
-            data = base64.b64decode(args["content_base64"])
-        except Exception as exc:
-            raise ToolError(f"content_base64 is not valid base64: {exc}")
-        lower = filename.lower()
-        if lower.endswith(".docx"):
-            try:
-                text = extract_docx_text(data)
-            except Exception as exc:
-                raise ToolError(f"could not read .docx file: {exc}")
-        elif lower.endswith(".pdf"):
-            raise ToolError(
-                "PDF text extraction is not built into this stdlib-only "
-                "server. Paste the resume text, or import .txt/.md/.docx. "
-                "Nothing was saved.")
-        else:
-            text = data.decode("utf-8", "replace")
-    if not text.strip():
-        raise ToolError("no resume text supplied. Pass text, or "
-                        "content_base64 with a filename.")
+def _store_master_upload(ctx, filename, data):
+    """Inspect and store one master CV file twin. Returns metadata."""
+    module = _master_file_module()
+    if module is None:
+        raise ToolError(
+            "master file module unavailable; the file was not "
+            "stored and nothing was re-rendered from text")
+    try:
+        meta = module.inspect_master_file(data, filename)
+    except ValueError as exc:
+        raise ToolError(str(exc))
+    stored = ctx.db.store.set_master_file(meta, data)
+    return meta, stored
+
+
+def _apply_master_text(ctx, filename, text):
+    """Update master text and parsed profile fields from extracted
+    text. Nothing invented; missing fields stay empty."""
     email_match = re.search(r"[\w.+-]+@[\w-]+\.[\w.]+", text)
     phone_match = re.search(r"(\+?\d[\d\s()-]{7,}\d)", text)
-    first_line = next((ln.strip() for ln in text.splitlines() if ln.strip()),
-                      "")
+    first_line = next((ln.strip() for ln in text.splitlines()
+                       if ln.strip()), "")
     profile = ctx.profile()
     found = {}
     if email_match:
@@ -2964,12 +3178,153 @@ def tool_import_resume_file(ctx, args):
     ctx.db.set_setting("master_resume", text)
     profile["master_resume"] = text
     ctx.db.set_setting("profile", profile)
+    return found
+
+
+def tool_import_resume_file(ctx, args):
+    """Import the master CV. PDF/DOCX bytes are stored as the master
+    file (the design), twins apart; extracted text feeds tailoring
+    analysis. A PDF is never refused and never re-rendered: with a
+    thin text layer the file still stores, and the reply asks for
+    pasted text or a DOCX twin for analysis while the PDF itself
+    uploads unchanged."""
+    filename = str(args.get("filename") or "resume.txt")
+    text = str(args.get("text") or "")
+    master_file = None
+    if args.get("content_base64"):
+        try:
+            data = base64.b64decode(args["content_base64"])
+        except Exception as exc:
+            raise ToolError(f"content_base64 is not valid base64: {exc}")
+        module = _master_file_module()
+        fmt = module.detect_format(data, filename) if module else ""
+        if fmt in ("pdf", "docx"):
+            meta, stored = _store_master_upload(ctx, filename, data)
+            master_file = stored
+            if not text:
+                text = meta["text"]
+            ctx.log("master_file_stored",
+                    f"{filename}: {fmt} master stored, "
+                    f"{meta['size_bytes']} bytes, sha256 "
+                    f"{meta['sha256'][:12]}, pages "
+                    f"{meta['page_count']}")
+            if meta["text_extraction"] == "thin" and not text.strip():
+                return {
+                    "filename": filename, "chars": 0,
+                    "master_file": master_file,
+                    "master_file_status": ctx.master_file_status(),
+                    "parsed_fields": {},
+                    "note": "Master PDF stored as uploaded; it will "
+                            "upload unchanged. Its text layer is "
+                            "thin, so paste the resume text or "
+                            "upload the DOCX twin for tailoring "
+                            "analysis. Nothing was re-rendered."}
+        elif fmt == "text" or filename.lower().endswith(
+                (".txt", ".md", ".text")):
+            if not text:
+                text = data.decode("utf-8", "replace")
+        else:
+            raise ToolError(
+                "could not recognise the file as PDF, DOCX or text. "
+                "Nothing was saved.")
+    if not text.strip():
+        raise ToolError("no resume text supplied. Pass text, or "
+                        "content_base64 with a filename.")
+    found = _apply_master_text(ctx, filename, text)
     ctx.log("resume_imported",
             f"{filename}: {len(text)} chars; found {sorted(found)}")
     return {"filename": filename, "chars": len(text),
             "parsed_fields": found,
-            "note": "Nothing invented; missing fields stay empty."}
+            "master_file": master_file,
+            "master_file_status": ctx.master_file_status(),
+            "note": "Nothing invented; missing fields stay empty. "
+                    + ("The master file bytes are stored and packets "
+                       "upload the exact file built from them."
+                       if master_file else
+                       "Text-only master: upload the PDF or DOCX "
+                       "master file so packets keep your design, "
+                       "or the user turns on allow_text_fallback.")}
 
+
+def tool_set_master_file(ctx, args):
+    filename = str(args.get("filename") or "")
+    if not args.get("content_base64"):
+        raise ToolError("set_master_file needs filename and "
+                        "content_base64 with the PDF or DOCX bytes")
+    try:
+        data = base64.b64decode(args["content_base64"])
+    except Exception as exc:
+        raise ToolError(f"content_base64 is not valid base64: {exc}")
+    meta, stored = _store_master_upload(ctx, filename, data)
+    found = {}
+    if meta["text"].strip() and meta["text_extraction"] != "thin":
+        found = _apply_master_text(ctx, filename, meta["text"])
+    ctx.log("master_file_stored",
+            f"{filename}: {meta['format']} master stored, "
+            f"{meta['size_bytes']} bytes, sha256 "
+            f"{meta['sha256'][:12]}")
+    return {"master_file": stored,
+            "master_file_status": ctx.master_file_status(),
+            "parsed_fields": found,
+            "text_extraction": meta["text_extraction"],
+            "note": "Master file stored as uploaded. Packets upload "
+                    "the exact file built from it; never a plain "
+                    "re-render."}
+
+
+def tool_get_master_file_status(ctx, args):
+    return {"master_file_status": ctx.master_file_status()}
+
+
+def tool_download_master_file(ctx, args):
+    fmt = str(args.get("format") or "").lower().lstrip(".")
+    if fmt not in ("pdf", "docx"):
+        raise ToolError("format must be pdf or docx")
+    stored = ctx.db.store.get_master_file(fmt, include_content=True)
+    if not stored:
+        raise ToolError(f"no {fmt} master file held")
+    data = stored.pop("data")
+    return {"master_file": stored,
+            "content_base64": base64.b64encode(data).decode()}
+
+
+def tool_get_packet_file(ctx, args):
+    packet_id = args.get("packet_id")
+    if packet_id is None and args.get("job_id") is not None:
+        packet = latest_packet_for(ctx, args["job_id"])
+        packet_id = packet.get("id") if packet else None
+    if packet_id is None:
+        raise ToolError("get_packet_file needs packet_id or job_id")
+    stored = ctx.db.store.get_packet_file(
+        packet_id, include_content=True)
+    if not stored:
+        raise ToolError(f"no packet CV file stored for packet "
+                        f"{packet_id}; prepare the packet again")
+    data = stored.pop("data", None)
+    return {"packet_id": packet_id,
+            "packet_file": stored,
+            "content_base64": base64.b64encode(data).decode()
+                if data else None,
+            "upload_instruction": (
+                "Upload this exact file. Never re-render the CV "
+                "from text, never substitute a plain regenerated "
+                "copy.")}
+
+
+def tool_set_allow_text_fallback(ctx, args):
+    ctx.require_user("set_allow_text_fallback", args)
+    allowed = args.get("allowed")
+    if not isinstance(allowed, bool):
+        raise ToolError("allowed must be true or false")
+    ctx.db.store.set_allow_text_fallback(allowed)
+    ctx.log("allow_text_fallback_setting",
+            "labelled text fallback consent turned "
+            + ("ON by the user" if allowed else "OFF by the user"))
+    return {"allow_text_fallback": allowed,
+            "master_file_status": ctx.master_file_status(),
+            "note": "Consent covers only the no-master-file case. "
+                    "With a master file held, packets always upload "
+                    "the file built from it."}
 
 def tool_set_application_details(ctx, args):
     job = ctx.db.get_job(args.get("job_id"))
@@ -3667,11 +4022,16 @@ TOOLS = [
      _schema(), tool_run_automation_cycle),
     ("prepare_packet", "Tailor one approved role with the deterministic "
      "add-only stub (no LLM): supported keywords added, diff proof with "
-     "removed=[], requirement-evidence map, banned-phrase check. "
+     "removed=[], requirement-evidence map, banned-phrase check, and "
+     "the exact packet CV file built from the master file. "
      "Refuses non-approved and country-restricted roles.",
-     _schema(_JOB_ID, ["job_id"]), tool_prepare_packet),
+     _schema({**_JOB_ID,
+              "accepted_cv_formats": {"type": "array"}},
+             ["job_id"]), tool_prepare_packet),
     ("save_packet", "Save an agent-produced packet with reviewer fields. "
-     "Lands at ready; needs materials approval unless Auto mode is on.",
+     "Pass added_keywords so words are edited inside the DOCX master; "
+     "the packet carries the exact CV file to upload. Lands at ready; "
+     "needs materials approval unless Auto mode is on.",
      _schema({**_JOB_ID, "tailored_resume": {"type": "string"},
               "cover_letter": {"type": "string"},
               "scores": {"type": "object"},
@@ -3679,7 +4039,9 @@ TOOLS = [
               "requirement_evidence_map": {"type": "array"},
               "added_keywords": {"type": "array"},
               "missing_keywords": {"type": "array"},
-              "keyword_coverage_percent": {"type": "number"}},
+              "keyword_coverage_percent": {"type": "number"},
+              "accepted_cv_formats": {"type": "array"},
+              "cv_file": {"type": "object"}},
              ["job_id", "tailored_resume", "cover_letter"]),
      tool_save_packet),
     ("submit_all_ready", "Per-application dispatch: watchdog first, one "
@@ -3791,12 +4153,42 @@ TOOLS = [
      "blacklist, home_country, target companies, answer bank, salary "
      "benchmark. Saving keyword lists re-checks the board.",
      _schema({"profile": {"type": "object"}}), tool_update_profile),
-    ("import_resume_file", "Import a resume: plain text via text, or "
-     "content_base64 + filename (.txt/.md/.docx). PDF returns an honest "
-     "error. Nothing invented.",
+    ("import_resume_file", "Import the master CV: content_base64 + "
+     "filename stores PDF and/or DOCX master bytes as the design "
+     "(twins apart, hash and pages recorded) and extracts text for "
+     "tailoring. Plain text via text or .txt/.md. A PDF with a thin "
+     "text layer still stores and uploads unchanged. Nothing "
+     "invented, nothing re-rendered.",
      _schema({"filename": {"type": "string"}, "text": {"type": "string"},
               "content_base64": {"type": "string"}}),
      tool_import_resume_file),
+    ("set_master_file", "Store one master CV file twin (PDF or DOCX "
+     "bytes, content_base64 + filename). The file is the design; "
+     "packets edit words inside it or upload the PDF unchanged.",
+     _schema({"filename": {"type": "string"},
+              "content_base64": {"type": "string"}},
+             ["filename", "content_base64"]),
+     tool_set_master_file),
+    ("get_master_file_status", "Master CV file status: PDF/DOCX "
+     "twins held, filename, size, pages, hash, twin status, and "
+     "the allow_text_fallback consent setting. Read-only.",
+     _schema(), tool_get_master_file_status),
+    ("download_master_file", "Download one stored master CV twin "
+     "as base64 with its metadata. Read-only.",
+     _schema({"format": {"type": "string",
+                         "enum": ["pdf", "docx"]}}, ["format"]),
+     tool_download_master_file),
+    ("get_packet_file", "The exact CV file a packet uploads, as "
+     "base64 with filename, format, hash lineage and design proof. "
+     "Upload this exact file; never re-render from text.",
+     _schema({**_JOB_ID, "packet_id": {"type": "integer"}}),
+     tool_get_packet_file),
+    ("set_allow_text_fallback", "USER-ONLY. Consent for a labelled "
+     "text fallback when no master CV file is held. Default false; "
+     "only the user turns it on. With a master file held it changes "
+     "nothing: packets upload the file built from the master.",
+     _schema({"allowed": {"type": "boolean"}}, ["allowed"]),
+     tool_set_allow_text_fallback),
     ("set_application_details", "Record how an application was sent and "
      "the proof link. Marks applied only with real confirmation.",
      _schema({**_JOB_ID, "method": {"type": "string"},

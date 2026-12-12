@@ -15,3 +15,6 @@ data/
 # Sync metadata
 *.muse-github-snapshot-sync.json
 *.muse-github-snapshot-sync.json.tmp-*
+
+# Packet CV files written for the runner
+packet-files/

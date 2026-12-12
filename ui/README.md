@@ -43,7 +43,9 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
   state), outreach draft view, tracker and drafts. You send every
   message yourself; nothing sends from here.
 - **Tracker**: every role in one scrollable detailed table (connections, cover letter, resume variant/upload/form, salary range, status pill, latest word, contact, SHADE, priority, flag, plus fit, ring, ATS, eligibility, source, follow-up), editable human fields, CSV and JSON export with every column. Submission alerts deep-link here (`/tracker?job=<id>#evidence-<evidence_id>`): pagination jumps to the row, row and card highlight, evidence panel opens.
-- **Settings**: profile and master resume, keyword whitelist and
+- **Settings**: profile and master resume, master CV file card
+  (PDF/DOCX twins with size, pages and hash, upload and download,
+  text fallback consent OFF by default), keyword whitelist and
   blacklist, packet mode (approve each, or Auto after role approval),
   automatic applications (toggle OFF by default, confirm tick to
   turn on, preset parameters editable), submission alerts (ON by

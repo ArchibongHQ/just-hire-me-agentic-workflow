@@ -27,6 +27,8 @@ class AddendumCase(unittest.TestCase):
             "name": "Alex Example", "email": "alex@example.com",
             "phone": "+10000000000", "master_resume": MASTER,
             "home_country": "Nigeria"}})
+        # Text-only fixture: user consent for the labelled fallback.
+        self.ok("set_allow_text_fallback", {"allowed": True, **USER})
 
     def tearDown(self):
         if self._old is None:

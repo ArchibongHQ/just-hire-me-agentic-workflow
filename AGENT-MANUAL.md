@@ -52,7 +52,17 @@ Report plainly what happened.
 10. **Plain writing.** Short sentences. Everyday words. Active voice.
     Concrete numbers over adjectives. No filler, no dead metaphors.
     This covers chat reports, cover letters, and referral drafts.
-11. **Every successful submission notifies the user.** One alert
+11. **Upload the exact packet CV file.** The master CV file the
+    user uploaded is the design. Each packet carries the file built
+    from it: words edited inside the DOCX master (styles and layout
+    untouched), or the PDF master bytes unchanged with the flag
+    "PDF master uploaded unchanged, keywords in cover
+    letter/answers, upload DOCX twin for in-file tailoring." Get it
+    with `get_packet_file` and upload that exact file. Never
+    re-render the CV from text, never substitute a plain copy, and
+    never turn on allow_text_fallback for the user: that consent is
+    user-only and covers only the no-master-file case.
+12. **Every successful submission notifies the user.** One alert
     per submission, sent promptly in chat, hyperlinked to that
     submission on the tracker. Never batch alerts into a digest,
     never mark one sent before the user has it, and never alert a
