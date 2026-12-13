@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.6.2](https://img.shields.io/badge/status-v0.6.2-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.6.3](https://img.shields.io/badge/status-v0.6.3-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -832,8 +832,8 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.6.2 (733 unit tests): writing gate 6, windows compat 8, state 40,
-MCP server 57, UI 25, email 23, runner 18, scoring 85, writing 80,
+Test counts at v0.6.3 (734 unit tests): writing gate 6, windows compat 8, state 40,
+MCP server 57, UI 25, email 23, runner 18, scoring 85, writing 81,
 discovery 60, pipeline 142, jaw_platform 21, providers 159,
 self_improve 9, plus the export
 round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need
