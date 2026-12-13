@@ -70,12 +70,38 @@ def proof_fit(jd_text: str, master_text: str,
     demanded = demanded_proof(jd_text, extra)
     if not demanded:
         return {"score": None, "demanded": [], "matched": [],
-                "missing": [],
+                "missing": [], "vocabulary_bonus": 0,
                 "detail": "job description demands no recognisable proof"}
     master_low = (master_text or "").lower()
     matched = [t for t in demanded if _evidenced(t, master_low, extra)]
     missing = [t for t in demanded if t not in matched]
-    return {"score": round(100.0 * len(matched) / len(demanded), 1),
+    jd_low = (jd_text or "").lower()
+    vocab_hits = [t for t in proof_vocabulary(master_text)
+                  if re.search(r"\b" + re.escape(t) + r"\b", jd_low)]
+    bonus = min(VOCABULARY_CAP, len(vocab_hits))
+    score = min(100.0, round(100.0 * len(matched) / len(demanded), 1)
+                + bonus)
+    return {"score": score, "vocabulary_bonus": bonus,
+            "vocabulary_hits": vocab_hits,
             "demanded": demanded, "matched": matched, "missing": missing,
             "detail": f"{len(matched)}/{len(demanded)} proof demands "
-                      "evidenced in master"}
+                      f"evidenced in master; vocabulary bonus "
+                      f"+{bonus} (capped at {VOCABULARY_CAP})"}
+
+
+# Domain vocabulary families. A term enters a user's vocabulary only
+# when their own master contains it: CV-sourced, never assumed.
+VOCABULARY_TERMS = [
+    "dispatch", "pricing", "marketplace", "cold start",
+    "payment rails", "payments", "kyc", "aml", "alternative credit",
+    "credit scoring", "sql", "prd", "underwriting", "logistics",
+    "fintech", "lending", "onboarding", "retention", "conversion",
+    "experimentation", "roadmap", "stakeholder", "api", "platform",
+]
+VOCABULARY_CAP = 5  # points; vocabulary never outweighs evidence
+
+
+def proof_vocabulary(master_text: str) -> list[str]:
+    low = (master_text or "").lower()
+    return [term for term in VOCABULARY_TERMS
+            if re.search(r"\b" + re.escape(term) + r"\b", low)]
