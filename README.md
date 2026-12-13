@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.6.0](https://img.shields.io/badge/status-v0.6.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.6.1](https://img.shields.io/badge/status-v0.6.1-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -562,6 +562,17 @@ pip install -r runner/requirements.txt
 playwright install chromium
 ```
 
+Windows (PowerShell; `py -3` avoids the Microsoft Store python stub):
+
+```powershell
+py -3 tools\install_humanizer.py
+$env:JAW_DB_PATH = "$HOME\just-hire-me.db"
+$env:JAW_USER_TOKEN = "choose-a-long-random-token"
+py -3 conformance\run_conformance.py --http-port 8765
+.\mcp-server\run.bat        # or: powershell -ExecutionPolicy Bypass -File .\mcp-server\run.ps1
+py -3 ui\server.py          # http://127.0.0.1:8766
+```
+
 Then follow [SETUP-AGENTS.md](SETUP-AGENTS.md) for your agent family,
 or [SETUP-MUSE.md](SETUP-MUSE.md) inside Muse. Try the board with
 fictional data first: `JAW_DB_PATH=/tmp/demo.db python3 ui/seed_demo.py`.
@@ -570,7 +581,7 @@ fictional data first: `JAW_DB_PATH=/tmp/demo.db python3 ui/seed_demo.py`.
 
 | Variable | Used by | Meaning |
 |---|---|---|
-| `JAW_DB_PATH` | state, MCP, UI, runner, export | Path to the SQLite state file. Back this up; it is your board. |
+| `JAW_DB_PATH` | state, MCP, UI, runner, export | Path to the SQLite state file. Default: `jaw.db` in the package root, shared by MCP, UI and tools. Back this up with its `-wal` and `-shm` sidecars; it is your board. |
 | `JAW_USER_TOKEN` | MCP, UI | Your approval token. Unset means every user-only action is refused. Never commit it, never paste it in chat. |
 | `JAW_HTTP_PORT` | MCP | Serve MCP over Streamable HTTP on this port instead of stdio. |
 | `JAW_UI_HOST` / `JAW_UI_PORT` | UI | Bind address and port. Default `127.0.0.1:8766`. Keep it local. |
@@ -810,7 +821,7 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.6.0 (718 unit tests): writing gate 6, state 40,
+Test counts at v0.6.1 (726 unit tests): writing gate 6, windows compat 8, state 40,
 MCP server 57, UI 25, email 23, runner 18, scoring 85, writing 76,
 discovery 60, pipeline 139, jaw_platform 21, providers 159,
 self_improve 9, plus the export

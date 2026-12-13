@@ -37,7 +37,7 @@ class AuditTests(unittest.TestCase):
             trail.append(Attempt(job_id=2, outcome="blocked_captcha",
                                  blocked_reason="captcha"))
             self.assertTrue(trail.verify_chain())
-            self.assertNotIn(TOKEN, path.read_text())
+            self.assertNotIn(TOKEN, path.read_text(encoding="utf-8"))
             reloaded = AuditTrail(path)
             self.assertTrue(reloaded.verify_chain())
             self.assertEqual(len(reloaded.records(job_id=1)), 1)
@@ -249,7 +249,7 @@ class ReceiptTests(unittest.TestCase):
                                       outcome="blocked_captcha",
                                       blocked_reason="captcha")
             self.assertTrue(validate_receipt_file(receipt.screenshot_path))
-            sidecar = json.loads(Path(receipt.sidecar_path).read_text())
+            sidecar = json.loads(Path(receipt.sidecar_path).read_text(encoding="utf-8"))
             self.assertEqual(sidecar["outcome"], "blocked_captcha")
             self.assertTrue(sidecar["contains_personal_data"])
             failed = capture_receipt(BrokenPage(), tmp, job_id=9,

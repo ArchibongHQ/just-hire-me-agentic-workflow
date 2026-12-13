@@ -178,9 +178,16 @@ def handle(msg):
     return {"jsonrpc": "2.0", "id": mid, "result": result}
 
 
+def _content_length(headers, cap=10_000_000):
+    """Clamped Content-Length: malformed/negative must not hang a thread."""
+    try:
+        return max(0, min(cap, int(headers.get("Content-Length") or 0)))
+    except (TypeError, ValueError):
+        return 0
+
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        body = self.rfile.read(_content_length(self.headers))
         try:
             resp = handle(json.loads(body or b"{}"))
         except Exception as exc:  # noqa: BLE001
@@ -198,6 +205,11 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    for stream in (sys.stdin, sys.stdout):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
     port = os.environ.get("JAW_HTTP_PORT")
     if port:  # HTTP-only process, mirroring the real server
         HTTPServer(("127.0.0.1", int(port)), Handler).serve_forever()

@@ -84,7 +84,7 @@ def install(target=None, url=SOURCE_URL, timeout=30):
         if "humaniz" not in text.lower() or len(text.strip()) < 200:
             raise ValueError("downloaded file does not read as the "
                              "humanizer skill")
-        skill_file.write_text(text, encoding="utf-8")
+        skill_file.write_text(text, encoding="utf-8", newline="\n")
         ok, detail = verify(skill_file)
         manifest.update(status="installed" if ok else "verify_failed",
                         detail=detail,

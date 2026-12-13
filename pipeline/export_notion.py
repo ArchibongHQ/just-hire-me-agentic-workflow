@@ -103,7 +103,8 @@ def write_notion_export(rows, directory) -> dict:
         "json": directory / "notion_export.json",
         "schema": directory / "notion_schema.json",
     }
-    paths["csv"].write_text(export["csv_text"], encoding="utf-8")
+    paths["csv"].write_text(export["csv_text"], encoding="utf-8",
+                            newline="")
     paths["json"].write_text(export["json_text"], encoding="utf-8")
     paths["schema"].write_text(json.dumps(export["property_schema"],
                                           indent=2), encoding="utf-8")

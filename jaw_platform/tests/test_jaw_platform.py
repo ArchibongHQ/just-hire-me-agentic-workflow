@@ -312,7 +312,7 @@ class TestSnippetsEvalsReleaseCampaigns(unittest.TestCase):
             out = release.write_release_files(root, "0.3.0",
                                               generated_at="2026-01-15")
             self.assertEqual(out["file_count"], 2)
-            manifest = json.loads(Path(out["manifest"]).read_text())
+            manifest = json.loads(Path(out["manifest"]).read_text(encoding="utf-8"))
             self.assertTrue(release.verify_manifest(root, manifest)["ok"])
             (root / "a.txt").write_text("changed")
             drift = release.verify_manifest(root, manifest)

@@ -51,6 +51,8 @@ def ui_command(root=PACKAGE_ROOT, port=None):
 
 def ui_env(port=None, env=None):
     merged = dict(os.environ if env is None else env)
+    # One board file for UI and MCP: package-root jaw.db unless set.
+    merged.setdefault("JAW_DB_PATH", str(PACKAGE_ROOT / "jaw.db"))
     if port:
         merged["JAW_UI_PORT"] = str(port)
     return merged

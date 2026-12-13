@@ -166,7 +166,7 @@ def _try_calls(calls):
 def export_state(db_path=None, from_json=None):
     """Return (bundle, source_description)."""
     if from_json:
-        raw = json.loads(Path(from_json).read_text())
+        raw = json.loads(Path(from_json).read_text(encoding="utf-8"))
         return strip_secrets(normalize(raw)), f"JSON file {from_json}"
     jaw = load_jaw_state()
     if jaw is not None and hasattr(jaw, "Store"):
@@ -201,7 +201,7 @@ def import_state(bundle, db_path=None, to_json=None):
         raise SystemExit("Refusing to import invalid bundle:\n- "
                          + "\n- ".join(problems))
     if to_json:
-        Path(to_json).write_text(json.dumps(bundle, indent=2) + "\n")
+        Path(to_json).write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
         return f"JSON file {to_json}"
     jaw = load_jaw_state()
     if jaw is not None and hasattr(jaw, "Store"):

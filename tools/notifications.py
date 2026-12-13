@@ -69,6 +69,10 @@ def _print_alerts(rows, as_json):
 
 
 def main(argv=None):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass
     parser = argparse.ArgumentParser(
         description="Drain the submission-alert outbox.")
     parser.add_argument("--db", default=None,

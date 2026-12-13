@@ -29,7 +29,7 @@ def main():
     if problems:
         raise SystemExit("Refusing to write invalid bundle:\n- "
                          + "\n- ".join(problems))
-    Path(args.out).write_text(json.dumps(bundle, indent=2) + "\n")
+    Path(args.out).write_text(json.dumps(bundle, indent=2) + "\n", encoding="utf-8")
     counts = {k: len(bundle[k]) for k in
               ("jobs", "packets", "referrals", "tracker",
                "whitelist", "blacklist")}

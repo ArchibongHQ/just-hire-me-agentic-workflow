@@ -421,7 +421,7 @@ class TestTransports(unittest.TestCase):
             proc = subprocess.Popen(
                 [sys.executable, "-m", "server"], cwd=SERVER_DIR,
                 env=subprocess_env(tmp), stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, text=True)
+                stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
             try:
                 requests = [
                     {"jsonrpc": "2.0", "id": 1, "method": "initialize",
@@ -448,7 +448,7 @@ class TestTransports(unittest.TestCase):
             env["JAW_HTTP_PORT"] = "18765"
             proc = subprocess.Popen(
                 [sys.executable, "-m", "server"], cwd=SERVER_DIR, env=env,
-                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
             try:
                 deadline = time.time() + 15
                 health = None

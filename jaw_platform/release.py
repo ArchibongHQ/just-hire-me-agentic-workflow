@@ -64,10 +64,10 @@ def write_release_files(root, version, out_dir=None, generated_at=None):
     manifest_path = out / "manifest.json"
     checksums_path = out / "checksums.txt"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n",
-                             encoding="utf-8")
+                             encoding="utf-8", newline="\n")
     checksums_path.write_text(
         "".join(f"{e['sha256']}  {e['path']}\n" for e in manifest["files"]),
-        encoding="utf-8")
+        encoding="utf-8", newline="\n")
     return {"manifest": str(manifest_path),
             "checksums": str(checksums_path),
             "file_count": manifest["file_count"], "version": version}

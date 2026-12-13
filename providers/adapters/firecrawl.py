@@ -337,7 +337,8 @@ def subprocess_transport(client_path: str) -> Callable:
             proc = subprocess.run(
                 [sys.executable, client_path, "call-tool", "--name", tool,
                  "--arguments-file", args_path],
-                capture_output=True, text=True, timeout=180)
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=180)
         finally:
             os.unlink(args_path)
         if proc.returncode == 2:
