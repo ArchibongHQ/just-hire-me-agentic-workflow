@@ -54,8 +54,12 @@ Report plainly what happened.
     This covers chat reports, cover letters, and referral drafts.
 11. **Upload the exact packet CV file.** The master CV file the
     user uploaded is the design. Each packet carries the file built
-    from it: words edited inside the DOCX master (styles and layout
-    untouched), or the PDF master bytes unchanged with the flag
+    from it. PDF uploads by default: words edited inside the DOCX
+    master (styles and layout untouched), then converted to PDF
+    and page-count verified against the master. The DOCX uploads
+    only when the form asks for Word or DOCX only. A conversion
+    page mismatch (likely a missing font) never uploads; the
+    exact PDF master bytes go up instead with the flag
     "PDF master uploaded unchanged, keywords in cover
     letter/answers, upload DOCX twin for in-file tailoring." Get it
     with `get_packet_file` and upload that exact file. Never
