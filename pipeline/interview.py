@@ -26,7 +26,8 @@ def _writing_pass(text, kind="prose", master=None):
 
 
 def generate_interview_pack(job: dict, *, evidence=None, requirements=None,
-                            logistics=None) -> dict:
+                            logistics=None, sources=None,
+                            prepared_at=None) -> dict:
     """Return {"pack": dict, "markdown": str} for one interview."""
     job = job or {}
     evidence = list(evidence or [])
@@ -63,6 +64,8 @@ def generate_interview_pack(job: dict, *, evidence=None, requirements=None,
             "What is the hardest problem the team is working on now?",
             "What are the next steps and the timeline from here?",
         ],
+        "sources": list(sources or []),
+        "prepared_at": prepared_at or NOT_PROVIDED,
         "logistics": {
             "when": logistics.get("when") or NOT_PROVIDED,
             "where": logistics.get("where") or NOT_PROVIDED,
@@ -85,6 +88,15 @@ def generate_interview_pack(job: dict, *, evidence=None, requirements=None,
     lines += [f"- {q}" for q in questions]
     lines += ["", "## Questions to ask them"]
     lines += [f"- {q}" for q in pack["questions_to_ask"]]
+    lines += ["", "## Sources"]
+    if sources:
+        lines += [f"- {src.get('label') or 'Source'}: "
+                  f"{src.get('url') or NOT_PROVIDED} "
+                  f"(checked {src.get('date') or NOT_PROVIDED})"
+                  for src in sources]
+    else:
+        lines.append(f"- {NOT_PROVIDED}")
+    lines += [f"Prepared: {prepared_at or NOT_PROVIDED}"]
     lines += ["", "After the interview, send a thank-you note the same "
                   "day (draft first, you approve the send)."]
     markdown = _writing_pass("\n".join(lines) + "\n",
