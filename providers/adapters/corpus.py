@@ -283,6 +283,7 @@ class SalaryCorpus:
                 "currency": str(currency).upper() if currency else None,
                 "period": period,
                 "company": row.get("company"),
+                "source": row.get("source") or "hunt",
                 "dedupe_id": str(dedupe_id) if dedupe_id else None,
             })
             if dedupe_id:
@@ -383,6 +384,7 @@ class SalaryCorpus:
                               + " yet; corpus cannot answer"),
                     "match_scope": scope, "currency": chosen_currency,
                     "excluded_other_currency": excluded,
+                    "bias": "no data yet; seed example not counted",
                     "cold_start": True}
 
         values = sorted(r["salary"] for r in chosen)
@@ -411,6 +413,7 @@ class SalaryCorpus:
                 "label": label, "match_scope": scope,
                 "currency": chosen_currency,
                 "excluded_other_currency": excluded,
+                "bias": _bias_label(chosen),
                 "cold_start": cold_start}
 
     def benchmark(self, title: str, region: Optional[str] = None, *,
@@ -419,3 +422,58 @@ class SalaryCorpus:
         """SalaryBenchmark for title/region, or None if no data."""
         return self.benchmark_detail(
             title, region, level=level, currency=currency)["benchmark"]
+
+
+def _bias_label(rows):
+    """Seed bias stated plainly until hunt postings outweigh it."""
+    seed = sum(1 for r in rows if r.get("source") == "seed_example")
+    hunt = len(rows) - seed
+    if seed and not hunt:
+        return ("seed example only: biased starting table, not market "
+                "data; hunts replace it as salary postings arrive")
+    if seed and hunt <= seed:
+        return (f"seed example still {seed} of {len(rows)} rows: "
+                "biased until hunt postings outweigh the seed")
+    if seed:
+        return (f"hunt postings outweigh seed ({hunt} hunt, "
+                f"{seed} seed): bias fading")
+    return "hunt postings only: reflects sources hunted, not the market"
+
+
+# Seed example mirroring the editable benchmark table. Labelled
+# seed_example on every row; never presented as market data.
+_SEED_TABLE = [
+    ("Nigeria", "NGN", "month", "Associate", 500_000),
+    ("Nigeria", "NGN", "month", "Mid", 900_000),
+    ("Nigeria", "NGN", "month", "Senior", 1_500_000),
+    ("Nigeria", "NGN", "month", "Lead/Principal", 2_000_000),
+    ("Nigeria", "NGN", "month", "Director/VP", 2_800_000),
+    ("US", "USD", "year", "Associate", 110_000),
+    ("US", "USD", "year", "Mid", 165_000),
+    ("US", "USD", "year", "Senior", 190_000),
+    ("US", "USD", "year", "Lead/Principal", 230_000),
+    ("US", "USD", "year", "Director/VP", 270_000),
+    ("UK", "GBP", "year", "Associate", 55_000),
+    ("UK", "GBP", "year", "Mid", 80_000),
+    ("UK", "GBP", "year", "Senior", 105_000),
+    ("UK", "GBP", "year", "Lead/Principal", 130_000),
+    ("UK", "GBP", "year", "Director/VP", 170_000),
+    ("EU", "EUR", "year", "Associate", 58_000),
+    ("EU", "EUR", "year", "Mid", 78_000),
+    ("EU", "EUR", "year", "Senior", 100_000),
+    ("EU", "EUR", "year", "Lead/Principal", 120_000),
+    ("EU", "EUR", "year", "Director/VP", 150_000),
+    ("UAE", "AED", "month", "Associate", 16_000),
+    ("UAE", "AED", "month", "Mid", 24_000),
+    ("UAE", "AED", "month", "Senior", 32_000),
+    ("UAE", "AED", "month", "Lead/Principal", 38_000),
+    ("UAE", "AED", "month", "Director/VP", 55_000),
+]
+
+
+def seed_rows(title="Product Manager"):
+    return [{"title": title, "salary": target, "region": region,
+             "currency": currency, "period": period, "level": level,
+             "source": "seed_example",
+             "id": f"seed:{region}:{level}"}
+            for region, currency, period, level, target in _SEED_TABLE]
