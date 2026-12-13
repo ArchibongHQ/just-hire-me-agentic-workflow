@@ -90,7 +90,7 @@ class TestSchemaAndMigrations(StoreTestCase):
 class TestSettingsAndSeeds(StoreTestCase):
     def test_seed_defaults(self):
         self.assertEqual(self.store.get_whitelist(), ["Associate Product Manager"])
-        self.assertEqual(self.store.get_blacklist(), [])
+        self.assertEqual(self.store.get_blacklist(), ["intern", "unpaid", "commission-only", "sales representative"])
         self.assertEqual(self.store.get_submit_mode(), "packet_review")
         benchmark = self.store.get_salary_benchmark()
         self.assertEqual(len(benchmark), 35)  # 7 regions x 5 levels
