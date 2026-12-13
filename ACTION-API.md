@@ -149,7 +149,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 63 tools, the 50 workflow actions, the
+stdio and Streamable HTTP: 65 tools, the 50 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 

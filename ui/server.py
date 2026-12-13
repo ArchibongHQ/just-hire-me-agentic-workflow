@@ -814,11 +814,11 @@ class App:
                 f'{esc(job.get("salary_answer_currency"))}, '
                 f'{esc(job.get("salary_answer_source"))}</div>')
         for packet in packets:
-            parts.append(self.packet_card(handler, packet))
+            parts.append(self.packet_card(handler, packet, job))
         parts.append("</div>")
         return "".join(parts)
 
-    def packet_card(self, handler, packet):
+    def packet_card(self, handler, packet, job=None):
         removed = packet.get("diff_removed") or []
         proof = ("Removed from master: nothing" if not removed
                  else f"Removed from master: {', '.join(map(str, removed))} "
@@ -829,6 +829,15 @@ class App:
             for req, found in evidence.items():
                 rows += (f"<tr><td>{esc(req)}</td><td>{esc(found)}</td></tr>")
         checklist = self.store.latest_checklist(packet["id"])
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            from pipeline.approval_summary import approval_summary
+            summary_lines = approval_summary(packet, job or {}, checklist)
+        except Exception:
+            summary_lines = []
+        summary_html = "".join(
+            f'<div class="meta">{esc(line)}</div>'
+            for line in summary_lines)
         check_html = ""
         if checklist:
             items = "".join(
@@ -853,6 +862,7 @@ class App:
             f'{esc(packet.get("status"))}, ATS {esc(packet.get("ats_score"))}'
             f'</summary>'
             f'<div class="meta">{esc(proof)}</div>'
+            + summary_html
             + self.packet_file_html(packet)
             + f'<div class="meta">Keywords matched: '
             f'{esc(", ".join(map(str, packet.get("keywords_matched") or [])))}'

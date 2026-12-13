@@ -106,6 +106,26 @@ ATTRIBUTION = {
                   "followed (not nofollow) link and name Remote OK "
                   "as the source; do not use its logo."),
     },
+    "remotive": {
+        "name": "Remotive",
+        "url": "https://remotive.com",
+        "terms": ("Link back to the Remotive URL and mention "
+                  "Remotive as source. Jobs delayed 24h. Max 4 "
+                  "calls a day. Never resubmit to other boards."),
+    },
+    "jobicy": {
+        "name": "Jobicy",
+        "url": "https://jobicy.com",
+        "terms": ("Credit Jobicy as original source; apply links "
+                  "stay on Jobicy pages. 3h publication delay."),
+    },
+    "weworkremotely": {
+        "name": "We Work Remotely",
+        "url": "https://weworkremotely.com",
+        "terms": ("Attribute links back to We Work Remotely; apply "
+                  "through their site. Off by default: API terms "
+                  "conflict with aggregator use, opt in knowingly."),
+    },
     "arbeitnow": {
         "name": "Arbeitnow",
         "url": "https://www.arbeitnow.com",
@@ -548,3 +568,140 @@ FEED_ADAPTERS = {
 def search_jobs(query=None, transport=None, now=None):
     """One-shot convenience wrapper over all three feeds."""
     return FreeFeedsAdapter(transport=transport).search(query, now=now)
+
+
+# ------------------------------------------------------------------
+# Remotive, Jobicy, We Work Remotely (terms checked 13 Dec 2026)
+# ------------------------------------------------------------------
+
+REMOTIVE_API_URL = "https://remotive.com/api/remote-jobs"
+JOBICY_API_URL = "https://jobicy.com/api/jobs"
+WWR_PRODUCT_RSS = ("https://weworkremotely.com/categories/"
+                   "remote-product-jobs.rss")
+
+
+def parse_remotive(payload):
+    rows = []
+    for item in _payload_items(payload, "jobs"):
+        if not isinstance(item, dict):
+            continue
+        url = item.get("url")
+        rows.append(make_row(
+            title=str(item.get("title") or "").strip(),
+            company=str(item.get("company_name") or "").strip(),
+            location=item.get("candidate_required_location") or "Remote",
+            remote=True,
+            date_posted=_iso_date(item.get("publication_date")),
+            apply_url=str(url) if url else None,
+            source_url=str(url) if url else None,
+            provider="remotive", tier=TIER, is_recruiter=False,
+            raw={"attribution": "Source: Remotive (remotive.com)",
+                 "age_label": "delayed 24h by Remotive terms; "
+                              "posting is at least a day old",
+                 "salary_text": item.get("salary")}))
+    return rows
+
+
+def parse_jobicy(payload):
+    rows = []
+    for item in _payload_items(payload, "jobs"):
+        if not isinstance(item, dict):
+            continue
+        low, high = _annualised(_num(item.get("salaryMin")),
+                                _num(item.get("salaryMax")),
+                                item.get("salaryPeriod"))
+        url = item.get("url")
+        rows.append(make_row(
+            title=str(item.get("jobTitle") or "").strip(),
+            company=str(item.get("companyName") or "").strip(),
+            location=item.get("jobGeo") or "Remote", remote=True,
+            salary_min=low, salary_max=high,
+            salary_currency=(str(item["salaryCurrency"]).upper()
+                             if item.get("salaryCurrency")
+                             and (low or high) else None),
+            date_posted=_iso_date(item.get("pubDate")),
+            apply_url=str(url) if url else None,
+            source_url=str(url) if url else None,
+            provider="jobicy", tier=TIER, is_recruiter=False,
+            raw={"attribution": "Source: Jobicy (jobicy.com)",
+                 "age_label": "3h publication delay; last 7 days"}))
+    return rows
+
+
+def parse_wwr_rss(xml_text):
+    import xml.etree.ElementTree as ET
+    rows = []
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return rows
+    for item in root.iter("item"):
+        def text(tag):
+            node = item.find(tag)
+            return (node.text or "").strip() if node is not None else ""
+        title = text("title")
+        company, _, role = title.partition(":")
+        if not role:
+            company, role = "", title
+        link = text("link")
+        rows.append(make_row(
+            title=role.strip(), company=company.strip(),
+            location=text("region") or "Remote", remote=True,
+            date_posted=_iso_date(text("pubDate")),
+            apply_url=link or None, source_url=link or None,
+            provider="weworkremotely", tier=TIER, is_recruiter=False,
+            raw={"attribution": "Source: We Work Remotely",
+                 "age_label": "RSS date as published"}))
+    return rows
+
+
+class RemotiveAdapter(_FeedAdapter):
+    """Max 4 calls a day per Remotive terms, enforced in-process."""
+    provider_id = "remotive"
+    DAILY_CAP = 4
+
+    def __init__(self, transport=None):
+        super().__init__(transport=transport)
+        self._calls_today = 0
+        self._call_day = None
+
+    def search(self, query=None, now=None):
+        today = (now or datetime.now(timezone.utc)).date()
+        if self._call_day != today:
+            self._call_day, self._calls_today = today, 0
+        if self._calls_today >= self.DAILY_CAP:
+            raise FreeFeedError(
+                "Remotive terms cap reached: max 4 calls a day")
+        self._calls_today += 1
+        payload = self._fetch(REMOTIVE_API_URL)
+        return _filter_rows(parse_remotive(payload), query, now=now)
+
+
+class JobicyAdapter(_FeedAdapter):
+    provider_id = "jobicy"
+
+    def search(self, query=None, now=None):
+        payload = self._fetch(JOBICY_API_URL + "?count=100")
+        return _filter_rows(parse_jobicy(payload), query, now=now)
+
+
+class WwrAdapter(_FeedAdapter):
+    """Off by default. WWR API terms forbid building a job search
+    service and storing data, which conflicts with this workflow.
+    Set JAW_WWR_RSS=1 only with that understood."""
+    provider_id = "weworkremotely"
+
+    def __init__(self, transport=None, env=None):
+        super().__init__(transport=transport)
+        import os
+        self.env = env if env is not None else os.environ
+
+    def search(self, query=None, now=None):
+        if self.env.get("JAW_WWR_RSS") != "1":
+            raise FreeFeedError(
+                "We Work Remotely is off by default: its API terms "
+                "conflict with aggregator use. Set JAW_WWR_RSS=1 "
+                "only with that understood.")
+        payload = self._fetch(WWR_PRODUCT_RSS)
+        text = payload if isinstance(payload, str) else ""
+        return _filter_rows(parse_wwr_rss(text), query, now=now)

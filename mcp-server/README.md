@@ -127,7 +127,7 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-63 tools: one per action in `../ACTION-API.md` (50 workflow actions,
+65 tools: one per action in `../ACTION-API.md` (50 workflow actions,
 6 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).

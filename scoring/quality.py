@@ -35,6 +35,11 @@ RED_FLAG_PATTERNS = [
     ("personal_data_early",
      r"\b(send|provide)\s+(your\s+)?(passport|bank\s+details|"
      r"social\s+security|national\s+id)\b"),
+    ("registration_fee",
+     r"\b(registration|application|processing|training)\s+fee\b|"
+     r"\bpay\s+to\s+apply\b|\bfee\s+to\s+(start|apply|join)\b"),
+    ("commission_only",
+     r"\bcommission[-\s]only\b|\bno\s+base\s+salary\b"),
     ("vague_employer", r"\b(confidential\s+company|leading\s+company|"
                        r"our\s+client)\b"),
 ]
@@ -117,11 +122,19 @@ def quality_gate(job: dict, profile: Optional[dict] = None,
 
     low = (title + " " + description).lower()
     for code, pattern in RED_FLAG_PATTERNS:
-        if re.search(pattern, low):
+        match = re.search(pattern, low)
+        if match:
             severity = "warning" if code == "vague_employer" else "hard"
+            quote = (title + " " + description)[
+                max(0, match.start() - 40):match.end() + 40].strip()
+            detail = f'quoted evidence: "...{quote}..."'
+            if severity == "hard" and profile.get("scam_override"):
+                warnings.append(_reason(
+                    f"red_flag:{code}", "warning",
+                    detail + " (user override, labelled)"))
+                continue
             target = warnings if severity == "warning" else hard
-            target.append(_reason(f"red_flag:{code}", severity,
-                                  f"matched red-flag pattern {code}"))
+            target.append(_reason(f"red_flag:{code}", severity, detail))
 
     seniority = parse_seniority(title, description)
     gap = seniority_gap(seniority["level"], profile.get("target_level")

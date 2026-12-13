@@ -574,7 +574,7 @@ def salary_benchmark(context: dict, args: Optional[dict] = None,
     fts = _floor_target_stretch(context, args)
 
     if service is None:
-        from .adapters.corpus import SalaryCorpus
+        from .adapters.corpus import SalaryCorpus, seed_rows
         corpus = SalaryCorpus(None, autosave=False)
         corpus.ingest([
             {"title": j.get("title"), "salary_min": j.get("salary_min"),
@@ -588,6 +588,10 @@ def salary_benchmark(context: dict, args: Optional[dict] = None,
              "id": j.get("id")}
             for j in (context or {}).get("jobs") or []
             if isinstance(j, dict)])
+        if len(corpus) == 0:
+            # Seed example only until hunts bring real postings.
+            # Bias is labelled in the corpus detail, never market data.
+            corpus.ingest(seed_rows())
         if corpus_only:
             class _NoHirebase:
                 def benchmark(self, *a, **k):

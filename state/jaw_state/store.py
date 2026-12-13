@@ -1370,7 +1370,9 @@ class Store:
             # family and replaces this with their own titles.
             self.set_setting("keyword_whitelist", ["Associate Product Manager"])
         if self.get_setting("keyword_blacklist") is None:
-            self.set_setting("keyword_blacklist", [])
+            self.set_setting("keyword_blacklist",
+                             ["intern", "unpaid", "commission-only",
+                              "sales representative"])
         if self.get_setting("submit_mode") is None:
             self.set_setting("submit_mode", "packet_review")
         if self.get_setting("automatic_applications") is None:

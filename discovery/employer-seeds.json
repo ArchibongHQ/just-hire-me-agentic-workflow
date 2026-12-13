@@ -1,0 +1,361 @@
+{
+ "employers": [
+  {
+   "company": "Jumia",
+   "ats": "greenhouse",
+   "board_token": "jumia",
+   "priority": 1,
+   "notes": "Verified live 2026-12-13: 24 jobs at https://boards-api.greenhouse.io/v1/boards/jumia/jobs"
+  },
+  {
+   "company": "Kuda",
+   "ats": "workable",
+   "account": "kuda",
+   "priority": 1,
+   "notes": "Verified live 2026-12-13: 3 jobs at https://apply.workable.com/api/v1/widget/accounts/kuda"
+  },
+  {
+   "company": "Moniepoint",
+   "ats": "greenhouse",
+   "board_token": "moniepoint",
+   "priority": 1,
+   "notes": "Verified live 2026-12-13: 70 jobs at https://boards-api.greenhouse.io/v1/boards/moniepoint/jobs"
+  },
+  {
+   "company": "Adyen",
+   "ats": "greenhouse",
+   "board_token": "adyen",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 239 jobs at https://boards-api.greenhouse.io/v1/boards/adyen/jobs"
+  },
+  {
+   "company": "Affirm",
+   "ats": "greenhouse",
+   "board_token": "affirm",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 222 jobs at https://boards-api.greenhouse.io/v1/boards/affirm/jobs"
+  },
+  {
+   "company": "Airbnb",
+   "ats": "greenhouse",
+   "board_token": "airbnb",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 179 jobs at https://boards-api.greenhouse.io/v1/boards/airbnb/jobs"
+  },
+  {
+   "company": "Airtable",
+   "ats": "greenhouse",
+   "board_token": "airtable",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 11 jobs at https://boards-api.greenhouse.io/v1/boards/airtable/jobs"
+  },
+  {
+   "company": "Anthropic",
+   "ats": "greenhouse",
+   "board_token": "anthropic",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 718 jobs at https://boards-api.greenhouse.io/v1/boards/anthropic/jobs"
+  },
+  {
+   "company": "Asana",
+   "ats": "greenhouse",
+   "board_token": "asana",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 116 jobs at https://boards-api.greenhouse.io/v1/boards/asana/jobs"
+  },
+  {
+   "company": "Betterment",
+   "ats": "greenhouse",
+   "board_token": "betterment",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 19 jobs at https://boards-api.greenhouse.io/v1/boards/betterment/jobs"
+  },
+  {
+   "company": "Brex",
+   "ats": "greenhouse",
+   "board_token": "brex",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 288 jobs at https://boards-api.greenhouse.io/v1/boards/brex/jobs"
+  },
+  {
+   "company": "Canonical",
+   "ats": "greenhouse",
+   "board_token": "canonical",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 320 jobs at https://boards-api.greenhouse.io/v1/boards/canonical/jobs"
+  },
+  {
+   "company": "Chime",
+   "ats": "greenhouse",
+   "board_token": "chime",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 74 jobs at https://boards-api.greenhouse.io/v1/boards/chime/jobs"
+  },
+  {
+   "company": "Cloudflare",
+   "ats": "greenhouse",
+   "board_token": "cloudflare",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 553 jobs at https://boards-api.greenhouse.io/v1/boards/cloudflare/jobs"
+  },
+  {
+   "company": "Coinbase",
+   "ats": "greenhouse",
+   "board_token": "coinbase",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 245 jobs at https://boards-api.greenhouse.io/v1/boards/coinbase/jobs"
+  },
+  {
+   "company": "Coursera",
+   "ats": "greenhouse",
+   "board_token": "coursera",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 44 jobs at https://boards-api.greenhouse.io/v1/boards/coursera/jobs"
+  },
+  {
+   "company": "Databricks",
+   "ats": "greenhouse",
+   "board_token": "databricks",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 802 jobs at https://boards-api.greenhouse.io/v1/boards/databricks/jobs"
+  },
+  {
+   "company": "Datadog",
+   "ats": "greenhouse",
+   "board_token": "datadog",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 405 jobs at https://boards-api.greenhouse.io/v1/boards/datadog/jobs"
+  },
+  {
+   "company": "Discord",
+   "ats": "greenhouse",
+   "board_token": "discord",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 28 jobs at https://boards-api.greenhouse.io/v1/boards/discord/jobs"
+  },
+  {
+   "company": "Dropbox",
+   "ats": "greenhouse",
+   "board_token": "dropbox",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 89 jobs at https://boards-api.greenhouse.io/v1/boards/dropbox/jobs"
+  },
+  {
+   "company": "Duolingo",
+   "ats": "greenhouse",
+   "board_token": "duolingo",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 62 jobs at https://boards-api.greenhouse.io/v1/boards/duolingo/jobs"
+  },
+  {
+   "company": "Elastic",
+   "ats": "greenhouse",
+   "board_token": "elastic",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 341 jobs at https://boards-api.greenhouse.io/v1/boards/elastic/jobs"
+  },
+  {
+   "company": "Faire",
+   "ats": "greenhouse",
+   "board_token": "faire",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 71 jobs at https://boards-api.greenhouse.io/v1/boards/faire/jobs"
+  },
+  {
+   "company": "Figma",
+   "ats": "greenhouse",
+   "board_token": "figma",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 147 jobs at https://boards-api.greenhouse.io/v1/boards/figma/jobs"
+  },
+  {
+   "company": "Flexport",
+   "ats": "greenhouse",
+   "board_token": "flexport",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 227 jobs at https://boards-api.greenhouse.io/v1/boards/flexport/jobs"
+  },
+  {
+   "company": "GitLab",
+   "ats": "greenhouse",
+   "board_token": "gitlab",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 229 jobs at https://boards-api.greenhouse.io/v1/boards/gitlab/jobs"
+  },
+  {
+   "company": "Gusto",
+   "ats": "greenhouse",
+   "board_token": "gusto",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 85 jobs at https://boards-api.greenhouse.io/v1/boards/gusto/jobs"
+  },
+  {
+   "company": "Instacart",
+   "ats": "greenhouse",
+   "board_token": "instacart",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 109 jobs at https://boards-api.greenhouse.io/v1/boards/instacart/jobs"
+  },
+  {
+   "company": "Intercom",
+   "ats": "greenhouse",
+   "board_token": "intercom",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 142 jobs at https://boards-api.greenhouse.io/v1/boards/intercom/jobs"
+  },
+  {
+   "company": "Khan Academy",
+   "ats": "greenhouse",
+   "board_token": "khanacademy",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 6 jobs at https://boards-api.greenhouse.io/v1/boards/khanacademy/jobs"
+  },
+  {
+   "company": "Lattice",
+   "ats": "greenhouse",
+   "board_token": "lattice",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 7 jobs at https://boards-api.greenhouse.io/v1/boards/lattice/jobs"
+  },
+  {
+   "company": "LaunchDarkly",
+   "ats": "greenhouse",
+   "board_token": "launchdarkly",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 31 jobs at https://boards-api.greenhouse.io/v1/boards/launchdarkly/jobs"
+  },
+  {
+   "company": "Lyft",
+   "ats": "greenhouse",
+   "board_token": "lyft",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 147 jobs at https://boards-api.greenhouse.io/v1/boards/lyft/jobs"
+  },
+  {
+   "company": "Mercury",
+   "ats": "greenhouse",
+   "board_token": "mercury",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 65 jobs at https://boards-api.greenhouse.io/v1/boards/mercury/jobs"
+  },
+  {
+   "company": "Mixpanel",
+   "ats": "greenhouse",
+   "board_token": "mixpanel",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 43 jobs at https://boards-api.greenhouse.io/v1/boards/mixpanel/jobs"
+  },
+  {
+   "company": "MongoDB",
+   "ats": "greenhouse",
+   "board_token": "mongodb",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 450 jobs at https://boards-api.greenhouse.io/v1/boards/mongodb/jobs"
+  },
+  {
+   "company": "Monzo",
+   "ats": "greenhouse",
+   "board_token": "monzo",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 65 jobs at https://boards-api.greenhouse.io/v1/boards/monzo/jobs"
+  },
+  {
+   "company": "N26",
+   "ats": "greenhouse",
+   "board_token": "n26",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 27 jobs at https://boards-api.greenhouse.io/v1/boards/n26/jobs"
+  },
+  {
+   "company": "Netlify",
+   "ats": "greenhouse",
+   "board_token": "netlify",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 5 jobs at https://boards-api.greenhouse.io/v1/boards/netlify/jobs"
+  },
+  {
+   "company": "Okta",
+   "ats": "greenhouse",
+   "board_token": "okta",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 342 jobs at https://boards-api.greenhouse.io/v1/boards/okta/jobs"
+  },
+  {
+   "company": "Pinterest",
+   "ats": "greenhouse",
+   "board_token": "pinterest",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 130 jobs at https://boards-api.greenhouse.io/v1/boards/pinterest/jobs"
+  },
+  {
+   "company": "Ramp",
+   "ats": "greenhouse",
+   "board_token": "ramp",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 1 jobs at https://boards-api.greenhouse.io/v1/boards/ramp/jobs"
+  },
+  {
+   "company": "Reddit",
+   "ats": "greenhouse",
+   "board_token": "reddit",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 183 jobs at https://boards-api.greenhouse.io/v1/boards/reddit/jobs"
+  },
+  {
+   "company": "Robinhood",
+   "ats": "greenhouse",
+   "board_token": "robinhood",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 187 jobs at https://boards-api.greenhouse.io/v1/boards/robinhood/jobs"
+  },
+  {
+   "company": "Samsara",
+   "ats": "greenhouse",
+   "board_token": "samsara",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 315 jobs at https://boards-api.greenhouse.io/v1/boards/samsara/jobs"
+  },
+  {
+   "company": "Scale AI",
+   "ats": "greenhouse",
+   "board_token": "scaleai",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 162 jobs at https://boards-api.greenhouse.io/v1/boards/scaleai/jobs"
+  },
+  {
+   "company": "SoFi",
+   "ats": "greenhouse",
+   "board_token": "sofi",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 60 jobs at https://boards-api.greenhouse.io/v1/boards/sofi/jobs"
+  },
+  {
+   "company": "Stripe",
+   "ats": "greenhouse",
+   "board_token": "stripe",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 731 jobs at https://boards-api.greenhouse.io/v1/boards/stripe/jobs"
+  },
+  {
+   "company": "Twilio",
+   "ats": "greenhouse",
+   "board_token": "twilio",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 111 jobs at https://boards-api.greenhouse.io/v1/boards/twilio/jobs"
+  },
+  {
+   "company": "Vercel",
+   "ats": "greenhouse",
+   "board_token": "vercel",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 77 jobs at https://boards-api.greenhouse.io/v1/boards/vercel/jobs"
+  },
+  {
+   "company": "Wise",
+   "ats": "greenhouse",
+   "board_token": "wise",
+   "priority": 3,
+   "notes": "Verified live 2026-12-13: 18 jobs at https://boards-api.greenhouse.io/v1/boards/wise/jobs"
+  }
+ ]
+}

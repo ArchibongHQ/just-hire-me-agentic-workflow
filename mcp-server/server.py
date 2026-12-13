@@ -92,7 +92,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.6.4"
+SERVER_VERSION = "0.6.5"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -2030,6 +2030,60 @@ def _refresh_stub(ctx, kind, instructions):
             "next_step": "Save real findings with save_discovered_jobs "
                          "(or save_scan_results for email alerts), with "
                          "real posting dates."}
+
+
+def _seeds_module():
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from discovery import seeds as module
+    return module
+
+
+def tool_set_employer_seeds(ctx, args):
+    """Store validated employer seeds. Tokens explicit, never guessed."""
+    module = _seeds_module()
+    try:
+        seeds = module.parse_seeds(args.get("seeds") or [])
+    except Exception as exc:
+        raise ToolError(str(exc)) from exc
+    stored = [seed.to_dict() for seed in seeds]
+    ctx.db.set_setting("employer_seeds", stored)
+    fetchable = len(module.expand_to_sources(seeds))
+    ctx.log("employer_seeds_set",
+            f"{len(stored)} employer seeds stored, {fetchable} "
+            "fetchable boards. Tokens validated, never guessed.")
+    return {"stored": len(stored), "fetchable": fetchable,
+            "manual": len(stored) - fetchable, "seeds": stored}
+
+
+def tool_run_ats_sweep(ctx, args):
+    """Record an ATS sweep over stored seeds; return due sources.
+
+    Network fetch stays opt-in: JAW_ATS_ALLOW_NETWORK=1 lets the
+    agent fetch boards; without it this returns the due list and
+    instructions, inventing nothing.
+    """
+    module = _seeds_module()
+    stored = ctx.db.get_setting("employer_seeds", []) or []
+    seeds = module.parse_seeds(stored)
+    sources = module.expand_to_sources(seeds)
+    network_on = os.environ.get("JAW_ATS_ALLOW_NETWORK") == "1"
+    add_scan_run = getattr(ctx.db.store, "add_scan_run", None)
+    if callable(add_scan_run):
+        add_scan_run({"source": "ats_sweep",
+                      "status": "due_listed" if not network_on
+                                else "requested",
+                      "summary": f"{len(sources)} seeded boards due."})
+    ctx.log("ats_sweep", f"ATS sweep: {len(sources)} seeded boards.")
+    return {"due_sources": sources,
+            "network": ("JAW_ATS_ALLOW_NETWORK=1: fetch each board, "
+                        "save findings with save_discovered_jobs."
+                        if network_on else
+                        "JAW_ATS_ALLOW_NETWORK is not set: due list "
+                        "only, no fetch, nothing invented. Set it "
+                        "to 1 to enable board fetches."),
+            "results_invented": False}
 
 
 def tool_refresh_discovery(ctx, args):
@@ -4066,6 +4120,16 @@ TOOLS = [
      "discovery instructions. Discovery is agent-driven; save findings "
      "with save_discovered_jobs. Never fakes results.",
      _schema(), tool_refresh_discovery),
+    ("set_employer_seeds", "Store validated employer seed list "
+     "(company, ats, explicit board token). Tokens never guessed; "
+     "invalid entries refused with every problem named.",
+     _schema({"seeds": {"type": "array",
+                        "items": {"type": "object"}}}, ["seeds"]),
+     tool_set_employer_seeds),
+    ("run_ats_sweep", "ATS sweep over stored employer seeds: due "
+     "sources plus scan run record. Board fetch only with "
+     "JAW_ATS_ALLOW_NETWORK=1.",
+     _schema(), tool_run_ats_sweep),
     ("refresh_digest", "Honest stub: records the request and returns "
      "email-alert scan instructions. Save findings with save_scan_results.",
      _schema(), tool_refresh_digest),

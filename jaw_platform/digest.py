@@ -125,6 +125,19 @@ def build_digest(jobs, packets=None, config=None, since=None, now=None,
     template = Template(config.template) if config.template \
         else DEFAULT_TEMPLATE
     text = template.safe_substitute(values)
+    moment = now
+    if isinstance(moment, str):
+        from datetime import datetime
+        try:
+            moment = datetime.fromisoformat(moment)
+        except ValueError:
+            moment = None
+    if moment is not None and moment.weekday() == 4:
+        text += ("\n\nFriday review, three questions:\n"
+                 "1. Which roles did you skip this week, and why?\n"
+                 "2. Which replies arrived?\n"
+                 "3. What should change next week: sources, fit bar, "
+                 "or materials?")
     if cost_line:
         text += "\n\n" + cost_line
     if missed_hunts:
