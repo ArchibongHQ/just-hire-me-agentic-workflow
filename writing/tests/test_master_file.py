@@ -312,6 +312,24 @@ class PacketFileChoiceTest(unittest.TestCase):
         self.assertEqual(built["source"], "text_fallback_labelled")
         self.assertIn(mf.TEXT_FALLBACK_FLAG, built["flags"])
 
+    def test_bundled_garamond_substitute_fontconfig(self):
+        # A Garamond CV must not reflow on a host without Garamond:
+        # bundled EB Garamond plus an alias config for the converter.
+        import tempfile
+        fonts = mf._bundled_fonts_dir()
+        self.assertIsNotNone(fonts)
+        names = sorted(p.name for p in fonts.glob("*.ttf"))
+        self.assertEqual(names, [
+            "EBGaramond-Bold.ttf", "EBGaramond-BoldItalic.ttf",
+            "EBGaramond-Italic.ttf", "EBGaramond-Regular.ttf"])
+        self.assertTrue((fonts / "OFL.txt").exists())
+        with tempfile.TemporaryDirectory() as folder:
+            conf = mf._fontconfig_file(folder)
+            text = conf.read_text(encoding="utf-8")
+            self.assertIn("<string>Garamond</string>", text)
+            self.assertIn("<string>EB Garamond</string>", text)
+            self.assertIn(str(fonts), text)
+
     def test_clean_filename(self):
         self.assertEqual(
             mf.clean_resume_filename("Alex Example",

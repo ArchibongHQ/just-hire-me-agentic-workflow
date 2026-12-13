@@ -463,6 +463,53 @@ def tailor_docx_bytes(data: bytes, keywords) -> dict:
         }}
 
 
+def _bundled_fonts_dir():
+    """EB Garamond substitute fonts shipped beside this module.
+
+    A DOCX set in Garamond (the Microsoft font) reflows onto extra
+    pages on a converter host without it: the usual serif fallback
+    is wider and taller. The bundled static EB Garamond instances
+    (SIL Open Font License, see fonts/OFL.txt) carry vertical
+    metrics adjusted to a 1.15em line height so conversion keeps
+    the master page count and layout. Glyphs and advances are the
+    upstream font; only line-height metrics and style names were
+    set when the static instances were built.
+    """
+    folder = Path(__file__).resolve().parent / "fonts"
+    return folder if folder.is_dir() else None
+
+
+def _fontconfig_file(folder):
+    """fontconfig config aliasing Garamond to the bundled EB Garamond.
+
+    Returns a path inside ``folder``, or None when no bundled fonts
+    are present. System fonts stay available through the include,
+    so other families in the CV resolve as before.
+    """
+    fonts = _bundled_fonts_dir()
+    if fonts is None or not any(fonts.glob("*.ttf")):
+        return None
+    cache = Path(folder) / "fontconfig-cache"
+    cache.mkdir(exist_ok=True)
+    conf = Path(folder) / "fonts.conf"
+    conf.write_text(
+        '<?xml version="1.0"?>\n'
+        '<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">\n'
+        "<fontconfig>\n"
+        '  <include ignore_missing="yes">'
+        "/etc/fonts/fonts.conf</include>\n"
+        f"  <dir>{fonts}</dir>\n"
+        f"  <cachedir>{cache}</cachedir>\n"
+        '  <match target="pattern">\n'
+        '    <test qual="any" name="family">'
+        "<string>Garamond</string></test>\n"
+        '    <edit name="family" mode="assign" binding="strong">'
+        "<string>EB Garamond</string></edit>\n"
+        "  </match>\n"
+        "</fontconfig>\n", encoding="utf-8")
+    return conf
+
+
 def _convert_docx_to_pdf(data: bytes):
     """Convert with LibreOffice when installed. (pdf_bytes, tool)."""
     tool = shutil.which("soffice") or shutil.which("libreoffice")
@@ -471,12 +518,17 @@ def _convert_docx_to_pdf(data: bytes):
     with tempfile.TemporaryDirectory(prefix="jaw-convert-") as folder:
         source = Path(folder) / "master.docx"
         source.write_bytes(data)
+        env = None
+        conf = _fontconfig_file(folder)
+        if conf is not None:
+            import os
+            env = dict(os.environ, FONTCONFIG_FILE=str(conf))
         try:
             proc = subprocess.run(
                 [tool, "--headless", "--convert-to", "pdf",
                  "--outdir", folder, str(source)],
                 capture_output=True, text=True, encoding="utf-8",
-                errors="replace", timeout=120)
+                errors="replace", timeout=120, env=env)
         except (OSError, subprocess.TimeoutExpired):
             return None, tool
         target = Path(folder) / "master.pdf"

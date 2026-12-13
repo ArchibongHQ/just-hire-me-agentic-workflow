@@ -150,7 +150,11 @@ a shipped default.
   - Conversion is verified before upload: when the PDF twin (or
     the DOCX master) records a page count, the converted PDF must
     match it exactly. A conversion page mismatch, likely a
-    missing font on the converting machine, never uploads. The
+    missing font on the converting machine, never uploads. A
+    Garamond CV converts with the bundled EB Garamond substitute
+    (open font licence, line metrics set to hold the layout), so
+    hosts without Garamond still convert at the master page
+    count. The
     exact PDF master goes up instead with the mismatch flagged
     and keywords in the cover letter; no PDF twin means blocked
     with the reason named. No converter follows the same
