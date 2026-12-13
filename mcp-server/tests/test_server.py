@@ -127,11 +127,11 @@ class ToolCase(unittest.TestCase):
 
 
 class TestToolList(ToolCase):
-    def test_65_tools_and_9_user_only(self):
+    def test_66_tools_and_9_user_only(self):
         response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
                                     "method": "tools/list"})
         tools = response["result"]["tools"]
-        self.assertEqual(len(tools), 65)
+        self.assertEqual(len(tools), 66)
         user_only = [t["name"] for t in tools
                      if t.get("annotations", {}).get("userOnly")]
         self.assertEqual(sorted(user_only),
@@ -238,6 +238,20 @@ class TestKeywordLists(ToolCase):
         jobs = {j["id"]: j for j in self.ok("list_jobs")["jobs"]}
         self.assertEqual(server.job_status(jobs[keep]), "filtered")
         self.assertEqual(server.job_status(jobs[skip]), "skipped")
+
+
+    def test_keyword_recheck_never_reopens_country_restricted(self):
+        saved = self.save_job(
+            company="RestrictedCo",
+            description="You must be based in the US. US citizens only. "
+                        "Product management and roadmap experience.")
+        job_id = saved["saved"][0]["id"]
+        self.assertEqual(server.job_status(saved["saved"][0]), "filtered")
+        self.ok("update_profile",
+                {"profile": {"blacklist": ["gambling"]}})
+        job = {j["id"]: j for j in self.ok("list_jobs")["jobs"]}[job_id]
+        self.assertEqual(server.job_status(job), "filtered")
+        self.assertIn("country", str(job["fit_reason"]).lower())
 
 
 class TestRingsAndEligibility(ToolCase):
@@ -440,7 +454,7 @@ class TestTransports(unittest.TestCase):
                          if line.strip()]
             self.assertEqual([r["id"] for r in responses], [1, 2, 3])
             self.assertEqual(
-                len(responses[1]["result"]["tools"]), 65)
+                len(responses[1]["result"]["tools"]), 66)
 
     def test_http_initialize_tools_list_health(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -484,7 +498,7 @@ class TestTransports(unittest.TestCase):
                 self.assertEqual(status, 202)
                 status, listed = post({"jsonrpc": "2.0", "id": 2,
                                        "method": "tools/list"})
-                self.assertEqual(len(listed["result"]["tools"]), 65)
+                self.assertEqual(len(listed["result"]["tools"]), 66)
             finally:
                 proc.terminate()
                 try:

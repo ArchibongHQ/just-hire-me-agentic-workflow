@@ -201,6 +201,45 @@ def _tokens(text):
     return [t for t in re.split(r"[^a-z0-9+#]+", text.lower()) if t]
 
 
+# Titles that share the query's words but are a different job. Kept
+# narrow on purpose: "Product Manager, Developer Platform" is a real
+# PM role, so "developer" alone is not excluded.
+_TITLE_EXCLUDES = re.compile(
+    r"product marketing|project manager|program manager|"
+    r"product design|product designer|product engineer|"
+    r"product specialist|product analyst|"
+    r"sales representative|account executive|recruiter|"
+    r"\bintern\b|unpaid|commission-only|co-?founder|"
+    r"\bsap\b|abap", re.IGNORECASE)
+
+
+_PRODUCT_ROLE = re.compile(
+    r"\bproduct\b.*\b(manager|owner|lead|management)\b|"
+    r"\bproduct (owner|lead|management)\b|"
+    r"\b(head|director|vp|vice president|chief) of product\b",
+    re.IGNORECASE)
+_PRODUCT_ROLE_BAD = re.compile(
+    r"engineer|developer|designer|\bdesign\b|marketing|sales|support|"
+    r"assistant|analyst|recruiter|\bintern\b|architect|specialist|"
+    r"counsel|lawyer|writer|copywriter|accountant|enablement|"
+    r"project manager|program manager|product marketing",
+    re.IGNORECASE)
+
+
+def is_product_role_title(title):
+    """Strict test for an actual product-management title.
+
+    Used by board sweeps, where a loose word match pulls in design,
+    engineering, support and marketing roles that merely say
+    "product". A true product title names the product function *and*
+    a role word, and is not one of the adjacent roles.
+    """
+    text = str(title or "")
+    if _PRODUCT_ROLE_BAD.search(text):
+        return False
+    return bool(_PRODUCT_ROLE.search(text))
+
+
 def title_matches(title, query_titles):
     """True when a feed title is relevant to a query title.
 
@@ -211,6 +250,9 @@ def title_matches(title, query_titles):
     """
     if not query_titles:
         return True
+    if any("product" in str(q).lower() for q in query_titles) \
+            and _TITLE_EXCLUDES.search(str(title or "")):
+        return False
     title_tokens = set(_tokens(title))
     for query_title in query_titles:
         signal = [t for t in _tokens(query_title)

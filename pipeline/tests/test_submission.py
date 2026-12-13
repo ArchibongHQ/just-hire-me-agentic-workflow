@@ -133,13 +133,13 @@ class EmailTests(unittest.TestCase):
     def test_fragment_cover_text_is_wrapped_and_jd_subject_kept(self):
         fragment = ("I rebuilt a marketplace dispatch and pricing "
                     "engine that cut late deliveries by a fifth.\n\n"
-                    "Peter Example\npeter@example.com")
+                    "Alex Example\nalex@example.com")
         draft = build_email_draft(
             {"title": "Product Manager", "company": "OmniRetail",
              "apply_email": "jobs@omniretail.example",
              "jd_subject": "PM application ref 7"},
-            {"full_name": "Peter Example",
-             "email": "peter@example.com"},
+            {"full_name": "Alex Example",
+             "email": "alex@example.com"},
             cover_letter_text=fragment, date_value="2026-12-11")
         self.assertEqual(draft.subject, "PM application ref 7")
         self.assertIn("Dear Hiring Manager,", draft.body)

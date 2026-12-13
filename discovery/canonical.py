@@ -198,6 +198,10 @@ def _from_epoch(number):
 
 def _parse_iso(text):
     candidate = text.replace("Z", "+00:00") if text.endswith("Z") else text
+    # Recruitee publishes "2026-12-09 10:27:30 UTC"; the named zone is
+    # always UTC, so swap it for a real offset.
+    if candidate.endswith((" UTC", " GMT")):
+        candidate = candidate[:-4] + "+00:00"
     # Personio-style "2026-12-01 09:30:00" and date-only both parse here.
     try:
         return datetime.fromisoformat(candidate)

@@ -92,7 +92,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.6.6"
+SERVER_VERSION = "0.6.7"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -2032,58 +2032,289 @@ def _refresh_stub(ctx, kind, instructions):
                          "real posting dates."}
 
 
-def _seeds_module():
-    root = str(Path(__file__).resolve().parent.parent)
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    from discovery import seeds as module
-    return module
+def _discovery_modules():
+    """Import the discovery package from the repository root."""
+    root = Path(__file__).resolve().parent.parent
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from discovery import ats, health, scheduler, seeds
+    return ats, health, scheduler, seeds
+
+
+def _seeds_from_args(args, seeds_mod):
+    text = args.get("text")
+    if text:
+        return seeds_mod.load_seeds_text(
+            str(text), fmt=str(args.get("format") or "json"))
+    entries = args.get("seeds")
+    if entries is None and args.get("employers"):
+        entries = args.get("employers")
+    if not entries:
+        raise ToolError(
+            "provide seeds: a list of employer entries (company, ats, "
+            "and that ATS's key, e.g. board_token), or text plus "
+            "format json|csv.")
+    return seeds_mod.parse_seeds(entries)
+
+
+def _stored_seeds(ctx, seeds_mod):
+    raw = ctx.db.get_setting("employer_seeds", []) or []
+    if isinstance(raw, str):
+        try:
+            raw = json.loads(raw)
+        except ValueError:
+            return []
+    try:
+        return seeds_mod.parse_seeds(raw)
+    except Exception:
+        return []
+
+
+def _ats_health_path(ctx):
+    configured = ctx.db.get_setting("ats_health_path", "") or ""
+    if configured:
+        return configured
+    base = ""
+    for candidate in (getattr(ctx.db, "store", None), ctx.db):
+        path = getattr(candidate, "path", None)
+        if path:
+            base = os.path.dirname(str(path))
+            break
+    if not base:
+        db_path = os.environ.get("JAW_DB_PATH", "")
+        base = os.path.dirname(db_path) if db_path else str(Path.home())
+    return os.path.join(base, "discovery-health.jsonl")
 
 
 def tool_set_employer_seeds(ctx, args):
-    """Store validated employer seeds. Tokens explicit, never guessed."""
-    module = _seeds_module()
+    ats, health, scheduler, seeds_mod = _discovery_modules()
     try:
-        seeds = module.parse_seeds(args.get("seeds") or [])
-    except Exception as exc:
-        raise ToolError(str(exc)) from exc
-    stored = [seed.to_dict() for seed in seeds]
-    ctx.db.set_setting("employer_seeds", stored)
-    fetchable = len(module.expand_to_sources(seeds))
-    ctx.log("employer_seeds_set",
-            f"{len(stored)} employer seeds stored, {fetchable} "
-            "fetchable boards. Tokens validated, never guessed.")
-    return {"stored": len(stored), "fetchable": fetchable,
-            "manual": len(stored) - fetchable, "seeds": stored}
+        seeds = _seeds_from_args(args, seeds_mod)
+    except seeds_mod.SeedError as exc:
+        raise ToolError(str(exc))
+    ctx.db.set_setting("employer_seeds",
+                       [seed.to_dict() for seed in seeds])
+    instances = seeds_mod.expand_to_sources(seeds)
+    ctx.log("employer_seeds_saved",
+            f"{len(seeds)} seeds, {len(instances)} fetchable boards")
+    return {
+        "stored": len(seeds),
+        "saved": len(seeds),
+        "fetchable_boards": len(instances),
+        "fetchable": len(instances),
+        "companies": [seed.company for seed in seeds],
+        "instance_ids": [i["instance_id"] for i in instances],
+        "skipped_non_ats": [seed.company for seed in seeds
+                            if not seed.fetchable],
+        "note": ("Board tokens are stored exactly as given. A wrong "
+                 "token fetches another company's board, so every seed "
+                 "must be verified before saving. Run run_ats_sweep "
+                 "next."),
+    }
+
+
+def tool_get_employer_seeds(ctx, args):
+    ats, health, scheduler, seeds_mod = _discovery_modules()
+    seeds = _stored_seeds(ctx, seeds_mod)
+    instances = seeds_mod.expand_to_sources(seeds)
+    last_runs = {}
+    try:
+        last_runs = json.loads(
+            ctx.db.get_setting("ats_last_runs", "{}") or "{}")
+    except ValueError:
+        last_runs = {}
+    health_log = health.HealthLog(_ats_health_path(ctx))
+    boards = []
+    for instance in instances:
+        verdict = health_log.evaluate(
+            instance["instance_id"],
+            cadence_hours=float(instance["cadence_hours"]))
+        boards.append({
+            "instance_id": instance["instance_id"],
+            "company": instance["company"],
+            "source_id": instance["source_id"],
+            "last_run_at": last_runs.get(instance["instance_id"]),
+            "health": verdict["status"],
+            "degraded": verdict["degraded"],
+            "reason": verdict["reason"],
+        })
+    return {"seeds": [seed.to_dict() for seed in seeds],
+            "boards": boards,
+            "health_log": _ats_health_path(ctx),
+            "note": "Empty means no seeds yet; set_employer_seeds first."}
+
+
+def _ats_title_filter(ctx, args):
+    """Predicate deciding whether a board row is worth saving.
+
+    Default: a real product-management title (``is_product_role_title``),
+    because a loose whitelist word match pulls in design, engineering,
+    support and marketing vacancies that merely say "product". An
+    explicit ``titles`` list uses the feed relevance rule instead, and
+    ``filter_titles=false`` saves everything.
+    """
+    if args.get("filter_titles") is False:
+        return lambda title: True
+    requested = args.get("titles")
+    if requested:
+        from providers.adapters.free_feeds import title_matches
+        wanted = [str(t) for t in requested if str(t).strip()]
+        return lambda title: title_matches(title, wanted)
+    from providers.adapters.free_feeds import is_product_role_title
+    return is_product_role_title
 
 
 def tool_run_ats_sweep(ctx, args):
-    """Record an ATS sweep over stored seeds; return due sources.
+    ats, health_mod, scheduler, seeds_mod = _discovery_modules()
+    keep_title = _ats_title_filter(ctx, args)
+    seeds = _stored_seeds(ctx, seeds_mod)
+    if not seeds:
+        raise ToolError(
+            "no employer seeds stored; call set_employer_seeds first "
+            "(verified tokens only, never guessed).")
+    instances = seeds_mod.expand_to_sources(seeds)
+    if os.environ.get("JAW_ATS_ALLOW_NETWORK") != "1":
+        add_scan_run = getattr(ctx.db.store, "add_scan_run", None)
+        if callable(add_scan_run):
+            add_scan_run({"source": "ats_sweep", "status": "due_listed",
+                          "summary": f"{len(instances)} seeded boards due."})
+        ctx.log("ats_sweep", f"ATS sweep: {len(instances)} seeded boards.")
+        return {"due_sources": instances,
+                "network": ("JAW_ATS_ALLOW_NETWORK is not set: due list "
+                            "only, no fetch, nothing invented. Set it "
+                            "to 1 to enable board fetches."),
+                "results_invented": False}
+    now = datetime.now(timezone.utc)
+    try:
+        last_runs = json.loads(
+            ctx.db.get_setting("ats_last_runs", "{}") or "{}")
+    except ValueError:
+        last_runs = {}
+    health_log = health_mod.HealthLog(_ats_health_path(ctx))
+    verdicts = {
+        instance["instance_id"]: health_log.evaluate(
+            instance["instance_id"],
+            cadence_hours=float(instance["cadence_hours"]), now=now)
+        for instance in instances
+    }
+    force = bool(args.get("force"))
+    due = instances if force else scheduler.due_sources(
+        instances, now=now, last_runs=last_runs,
+        health_by_instance=verdicts)
+    limit = int(args.get("limit") or 0) or len(due)
+    per_board = int(args.get("per_board_limit") or 0)
+    known_roles = set()
+    try:
+        for existing in ctx.db.list_jobs():
+            known_roles.add((
+                str(existing.get("company") or "").strip().casefold(),
+                str(existing.get("title") or "").strip().casefold()))
+    except Exception:
+        known_roles = set()
+    known_skipped = 0
+    skipped_keys = set()
+    saved_rows, errors, boards = [], {}, []
+    for instance in due[:limit]:
+        instance_id = instance["instance_id"]
+        try:
+            jobs = ats.fetch(instance["source_id"], instance["config"])
+        except Exception as exc:  # one board down, sweep continues
+            kind = health_mod.classify_error(exc)
+            health_log.record(instance_id, ok=False, error_kind=kind,
+                              error_detail=str(exc))
+            errors[instance_id] = {"error": kind,
+                                   "detail": str(exc)[:200]}
+            continue
+        rows = []
+        matched = 0
+        collapsed = {}
+        for job in jobs:
+            title = job.get("title") or ""
+            if not keep_title(title):
+                continue
+            company = str(job.get("company") or instance["company"])
+            key = (company.strip().casefold(), title.strip().casefold())
+            place = str(job.get("location") or "").strip()
+            if key in collapsed:
+                entry = collapsed[key]
+                entry["also"] += 1
+                if place and place not in entry["places"]:
+                    entry["places"].append(place)
+                    entry["job"]["location"] = "; ".join(entry["places"])
+                continue
+            if key in known_roles:
+                if key not in skipped_keys:
+                    skipped_keys.add(key)
+                    known_skipped += 1
+                continue
+            job = dict(job)
+            job["company"] = company
+            collapsed[key] = {"job": job, "places": [place] if place else [],
+                              "also": 0}
+        for entry in collapsed.values():
+            if per_board and matched >= per_board:
+                break
+            job = entry["job"]
+            matched += 1
+            rows.append({
+                "company": job.get("company") or instance["company"],
+                "title": job.get("title") or "",
+                "location": job.get("location"),
+                "url": job.get("apply_url") or job.get("job_url") or "",
+                "apply_url": job.get("apply_url") or job.get("job_url"),
+                "posted_at": job.get("date_posted")
+                or job.get("posted_date_hint"),
+                "description": str(job.get("description") or "")[:12000],
+                "external_id": job.get("external_id"),
+                "source": f"ats:{instance['source_id']}",
+                "canonical_url": job.get("canonical_url"),
+                "hunt_only": bool(job.get("hunt_only")),
+            })
+        result = save_jobs_batch(ctx, rows, "ats_sweep")
+        health_log.record(instance_id, ok=True, jobs_found=len(rows))
+        last_runs[instance_id] = now.isoformat()
+        boards.append({
+            "instance_id": instance_id,
+            "company": instance["company"],
+            "fetched": len(jobs),
+            "matched": matched,
+            "saved": result["saved_count"],
+            "duplicates": len(result["duplicates"]),
+            "dropped": len(result["dropped"]),
+        })
+        saved_rows.extend(result["saved"])
+    ctx.db.set_setting("ats_last_runs", json.dumps(last_runs))
+    if due:
+        ctx.db.set_setting("last_ats_sweep_at", now.isoformat())
+    if not due:
+        ctx.log("ats_sweep", "no board due yet")
+        return {"status": "not_due", "boards_total": len(instances),
+                "boards_due": 0,
+                "note": "Every board is inside its cadence window; pass "
+                        "force=true to sweep anyway."}
+    ctx.log("ats_sweep",
+            f"due {len(due[:limit])}, saved {len(saved_rows)}, "
+            f"errors {len(errors)}")
+    return {
+        "status": "ok",
+        "boards_total": len(instances),
+        "boards_due": len(due),
+        "boards_swept": len(boards),
+        "saved_count": len(saved_rows),
+        "already_on_board_skipped": known_skipped,
+        "saved": saved_rows[:20],
+        "errors": errors,
+        "boards": boards,
+        "health_log": _ats_health_path(ctx),
+        "note": ("Real ATS data only; posting dates come from the board's "
+                 "first-published field. One row per company and title, "
+                 "with every city a role is posted in listed in its "
+                 "location. Titles are filtered to real product roles "
+                 "unless an explicit titles list or filter_titles=false "
+                 "is given. Roles are saved for approval, never approved "
+                 "by this tool."),
+    }
 
-    Network fetch stays opt-in: JAW_ATS_ALLOW_NETWORK=1 lets the
-    agent fetch boards; without it this returns the due list and
-    instructions, inventing nothing.
-    """
-    module = _seeds_module()
-    stored = ctx.db.get_setting("employer_seeds", []) or []
-    seeds = module.parse_seeds(stored)
-    sources = module.expand_to_sources(seeds)
-    network_on = os.environ.get("JAW_ATS_ALLOW_NETWORK") == "1"
-    add_scan_run = getattr(ctx.db.store, "add_scan_run", None)
-    if callable(add_scan_run):
-        add_scan_run({"source": "ats_sweep",
-                      "status": "due_listed" if not network_on
-                                else "requested",
-                      "summary": f"{len(sources)} seeded boards due."})
-    ctx.log("ats_sweep", f"ATS sweep: {len(sources)} seeded boards.")
-    return {"due_sources": sources,
-            "network": ("JAW_ATS_ALLOW_NETWORK=1: fetch each board, "
-                        "save findings with save_discovered_jobs."
-                        if network_on else
-                        "JAW_ATS_ALLOW_NETWORK is not set: due list "
-                        "only, no fetch, nothing invented. Set it "
-                        "to 1 to enable board fetches."),
-            "results_invented": False}
 
 
 def tool_refresh_discovery(ctx, args):
@@ -3161,23 +3392,35 @@ def recheck_keyword_lists(ctx):
                                    kind="whitelist")
         old = job_status(job)
         job["blacklist_keyword"], job["whitelist_keyword"] = black, white
+        restricted = str(job.get("eligibility") or "") == "country_restricted"
+        intended = None
         if black:
-            job["status"] = "filtered"
+            intended = "filtered"
             job["fit_reason"] = f"Blacklisted: {black}"
+        elif restricted and not job.get("promoted_from_manual"):
+            # Eligibility outranks keywords: a recheck never reopens a
+            # role the posting limits to another country.
+            intended = "filtered"
+            job["fit_reason"] = job.get("fit_reason") or (
+                "Country restricted: the posting limits applicants to "
+                "another country")
         elif white and normalise_ring(job.get("ring")) in ("ring1", "ring2"):
-            job["status"] = "awaiting_approval"
+            intended = "awaiting_approval"
             job["fit_reason"] = f"Whitelisted: {white}"
         elif old == "filtered" and not black:
             fit = job.get("fit_score")
             if normalise_ring(job.get("ring")) in ("ring3", "unknown"):
-                job["status"] = "manual_browse"
+                intended = "manual_browse"
             elif fit is None or float(fit) >= ctx.fit_threshold() \
                     or _filters_module().is_product_title(
                         job_title(job)):
-                job["status"] = "awaiting_approval"
+                intended = "awaiting_approval"
                 job["fit_reason"] = ""
-        job["workflow_stage"] = job_status(job) if job.get("status") \
-            in LOGICAL_TO_STORE else job.get("workflow_stage")
+        if intended is not None:
+            # Store status and logical stage move together, so
+            # job_status reads the new stage straight after this write.
+            job["status"] = LOGICAL_TO_STORE[intended][0]
+            job["workflow_stage"] = intended
         if job_status(job) != old:
             moved.append({"job_id": job.get("id"), "from": old,
                           "to": job_status(job)})
@@ -4124,12 +4367,27 @@ TOOLS = [
      "(company, ats, explicit board token). Tokens never guessed; "
      "invalid entries refused with every problem named.",
      _schema({"seeds": {"type": "array",
-                        "items": {"type": "object"}}}, ["seeds"]),
+                        "items": {"type": "object"}},
+              "text": {"type": "string"},
+              "format": {"type": "string"}}),
      tool_set_employer_seeds),
-    ("run_ats_sweep", "ATS sweep over stored employer seeds: due "
-     "sources plus scan run record. Board fetch only with "
-     "JAW_ATS_ALLOW_NETWORK=1.",
-     _schema(), tool_run_ats_sweep),
+    ("get_employer_seeds", "Read the stored seed list, its board "
+     "instances, last run times and honest source health. Empty "
+     "means no seeds yet.",
+     _schema(), tool_get_employer_seeds),
+    ("run_ats_sweep", "Sweep every due employer ATS board through "
+     "its public endpoint, save real roles with true posting "
+     "dates, record source health. Never approves or applies. "
+     "Board fetch only with JAW_ATS_ALLOW_NETWORK=1; without it "
+     "the due list returns and nothing is invented. "
+     "force=true sweeps outside the cadence window.",
+     _schema({"force": {"type": "boolean"},
+              "limit": {"type": "integer"},
+              "per_board_limit": {"type": "integer"},
+              "titles": {"type": "array",
+                         "items": {"type": "string"}},
+              "filter_titles": {"type": "boolean"}}),
+     tool_run_ats_sweep),
     ("refresh_digest", "Honest stub: records the request and returns "
      "email-alert scan instructions. Save findings with save_scan_results.",
      _schema(), tool_refresh_digest),

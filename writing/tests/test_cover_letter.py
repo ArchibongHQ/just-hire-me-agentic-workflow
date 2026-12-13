@@ -16,8 +16,8 @@ from jaw_writing import (  # noqa: E402
     check_cover_letter_structure, cover_letter_body_paragraphs,
     cover_letter_subject, render_cover_letter)
 
-PROFILE = {"full_name": "Peter Example",
-           "email": "peter@example.com",
+PROFILE = {"full_name": "Alex Example",
+           "email": "alex@example.com",
            "phone": "+234 801 234 5678", "location": "Lagos"}
 JOB = {"title": "Product Manager", "company": "OmniRetail"}
 DATE = "2026-12-11"
@@ -30,7 +30,7 @@ DEFECTIVE = (
     "late deliveries by a fifth and lifted repeat orders across "
     "three cities. The work matches the operations problems in "
     "your posting.\n\n"
-    "Peter Example\npeter@example.com")
+    "Alex Example\nalex@example.com")
 
 
 def compliant(**kwargs):
@@ -49,7 +49,7 @@ class BuilderTests(unittest.TestCase):
         text = out["text"]
         self.assertTrue(out["structure"]["passed"], out["structure"])
         self.assertEqual(out["missing_fields"], [])
-        for needle in ("Peter Example", "peter@example.com",
+        for needle in ("Alex Example", "alex@example.com",
                        "11 December 2026", "Company: OmniRetail",
                        "Position: Product Manager",
                        "Dear Hiring Manager,",
@@ -58,7 +58,7 @@ class BuilderTests(unittest.TestCase):
                        "Resume Encl."):
             self.assertIn(needle, text)
         self.assertEqual(out["subject"],
-                         "Application: Product Manager - Peter Example")
+                         "Application: Product Manager - Alex Example")
         self.assertEqual(len(cover_letter_body_paragraphs(text)), 4)
         self.assertEqual(text.count(chr(0x2014)), 0)
         self.assertEqual(text.count(chr(0x2013)), 0)
@@ -111,7 +111,7 @@ class BuilderTests(unittest.TestCase):
                         asked["structure"])
 
     def test_wins_capped_at_two_and_not_copied_from_resume(self):
-        resume = "Peter Example\n- Led pricing work in three cities.\n"
+        resume = "Alex Example\n- Led pricing work in three cities.\n"
         out = build_cover_letter(
             {"wins": ["Led pricing work in three cities.",
                       "I cut late deliveries by a fifth.",

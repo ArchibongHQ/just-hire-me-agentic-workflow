@@ -148,7 +148,7 @@ class ChecklistPrecisionTests(unittest.TestCase):
         fragment = (
             "I rebuilt a marketplace dispatch and pricing engine "
             "that cut late deliveries by a fifth.\n\n"
-            "Peter Example\npeter@example.com")
+            "Alex Example\nalex@example.com")
         result = cc.writing_check(fragment, "resume", BANNED,
                                   company="OmniRetail",
                                   title="Product Manager")

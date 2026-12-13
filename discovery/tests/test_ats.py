@@ -183,6 +183,21 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(len(jobs), 1)  # draft dropped
         self.assertEqual(jobs[0]["date_posted"], "2026-12-05T09:00:00+00:00")
 
+    def test_recruitee_named_utc_date_parses(self):
+        payload = json.dumps({"offers": [{
+            "id": 7, "slug": "pm", "title": "Product Owner",
+            "status": "published",
+            "location": "Amsterdam, Noord-Holland, Netherlands",
+            "careers_url": "https://bunq.recruitee.com/o/pm",
+            "published_at": "2026-12-09 10:27:30 UTC",
+            "created_at": "2026-12-08 20:56:42 UTC",
+        }]})
+        jobs = ats.parse("recruitee", payload, company="bunq",
+                         company_slug="bunq")
+        self.assert_canonical(jobs)
+        self.assertEqual(jobs[0]["date_posted"],
+                         "2026-12-09T10:27:30+00:00")
+
     def test_personio_xml(self):
         jobs = ats.parse("personio", load("personio.xml"),
                          company="Example People GmbH",
