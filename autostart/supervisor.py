@@ -115,6 +115,19 @@ def main():
             [sys.executable, str(PACKAGE / "ui" / "server.py")],
             cwd=str(PACKAGE))
 
+    # One missed-hunt catch-up check per start (Item 2). Records a
+    # requested scan run for the agent; never invents results.
+    try:
+        sys.path.insert(0, str(PACKAGE))
+        sys.path.insert(0, str(PACKAGE / "state"))
+        from discovery.catchup import catchup_check
+        from jaw_state.store import Store
+        decision = catchup_check(Store(str(db_path)))
+        if decision.get("missed"):
+            print(decision["gap_line"], flush=True)
+    except Exception as exc:
+        print(f"Catch-up check skipped: {exc}", flush=True)
+
     result = supervise(
         start=start,
         health=lambda: health_ok(f"http://{host}:{port}/health"),
