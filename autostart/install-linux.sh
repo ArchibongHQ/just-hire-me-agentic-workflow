@@ -22,3 +22,4 @@ systemctl --user daemon-reload
 systemctl --user enable --now just-hire-me-board.service
 echo "Autostart on: board supervisor runs at login (just-hire-me-board)."
 echo "Board: http://127.0.0.1:8766  Off switch: Settings, or uninstall-linux.sh"
+python3 "$ROOT/tools/lock_secrets.py" || true

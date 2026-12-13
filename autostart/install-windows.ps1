@@ -18,3 +18,4 @@ Register-ScheduledTask -TaskName "JustHireMeBoard" -Action $action `
 Start-ScheduledTask -TaskName "JustHireMeBoard"
 Write-Host "Autostart on: board supervisor runs at logon (task JustHireMeBoard)."
 Write-Host "Board: http://127.0.0.1:8766  Off switch: Settings, or uninstall-windows.ps1"
+if ($argPrefix) { & $exe -3 (Join-Path $root "tools\lock_secrets.py") } else { & $exe (Join-Path $root "tools\lock_secrets.py") }

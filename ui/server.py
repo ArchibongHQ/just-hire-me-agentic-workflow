@@ -1846,6 +1846,18 @@ supervisor and it restarts nothing. Currently:
 Autostart ON</label>
 <br><button>Save autostart</button></form></div>
 
+<div class="card"><h3>Secret file and token rotation</h3>
+<div class="meta">Your approval token lives in your environment or
+in jaw.env beside the package. That file must be readable by you
+only: the installers lock it (mode 600, or a user-only Windows ACL),
+and python3 tools/lock_secrets.py re-locks it any time.
+Rotate your user token when a machine or agent changes hands, or a
+token may have leaked: 1. Generate a new long random token.
+2. Put it in jaw.env or your environment as JAW_USER_TOKEN, replacing
+the old value. 3. Restart the board and the MCP server. The old
+token stops working at restart. 4. Re-lock jaw.env. Never paste a
+token into chat, a commit, or a screenshot.</div></div>
+
 <div class="card"><h3>Voice sample</h3>
 <div class="meta">Paste 2 to 3 paragraphs of your own writing. The
 humanizer matches its sentence length, word choice and openings in

@@ -23,3 +23,4 @@ launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
 launchctl bootstrap "gui/$(id -u)" "$PLIST"
 echo "Autostart on: board supervisor runs at login ($LABEL)."
 echo "Board: http://127.0.0.1:8766  Off switch: Settings, or uninstall-macos.sh"
+python3 "$ROOT/tools/lock_secrets.py" || true
