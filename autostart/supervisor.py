@@ -126,6 +126,10 @@ def main():
         from tools.backup import backup_if_due, vacuum_if_due
         print(backup_if_due(store), flush=True)
         print(vacuum_if_due(store), flush=True)
+        from tools.prune_packets import (default_packet_dir,
+                                         prune_packet_files)
+        print(prune_packet_files(default_packet_dir(), store=store),
+              flush=True)
         decision = catchup_check(store)
         if decision.get("missed"):
             print(decision["gap_line"], flush=True)

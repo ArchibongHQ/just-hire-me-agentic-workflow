@@ -844,8 +844,8 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.6.4 (777 unit tests): writing gate 6, windows compat 8,
-autostart 10, catch-up 11, backup 5, secret lock-down 5, transport 6, source health 4, CI workflow 2, state 40,
+Test counts at v0.6.4 (780 unit tests): writing gate 6, windows compat 8,
+autostart 10, catch-up 11, backup 5, secret lock-down 5, transport 6, source health 4, CI workflow 2, prune 3, state 40,
 MCP server 57, UI 25, email 23, runner 18, scoring 85, writing 81,
 discovery 60, pipeline 142, jaw_platform 21, providers 159,
 self_improve 9, plus the export
