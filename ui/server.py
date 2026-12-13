@@ -1167,9 +1167,43 @@ master file held packets always use it)</label>
         parts.append(pager)
         return "".join(parts)
 
+    def source_health_card(self):
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            from discovery.health import source_health_rows
+            rows = source_health_rows(
+                self.store.list_scan_runs(limit=500))
+        except Exception:
+            rows = []
+        if not rows:
+            return ('<div class="card"><h3>Source health</h3>'
+                    '<div class="meta">No source has run yet. Health '
+                    'appears here after the first hunt, with last-run '
+                    'times and stale labels.</div></div>')
+        table_rows = []
+        for row in rows:
+            chip = {"fresh": "good", "stale": "warn",
+                    "failed": "warn"}.get(row["label"], "warn")
+            table_rows.append([
+                esc(row["source"]),
+                f'<span class="chip {chip}">{esc(row["label"])}</span>',
+                esc(row["last_run"][:16].replace("T", " ")),
+                esc(row["found_count"] if row["found_count"] is not None
+                    else "not recorded"),
+                esc(row["summary"])])
+        return ('<div class="card"><h3>Source health</h3>'
+                '<div class="meta">Last run per source. Fresh means '
+                'within 26 hours. Stale or failed sources are named, '
+                'never silently dropped.</div>'
+                + self._stack_table(
+                    ["Source", "Health", "Last run (UTC)", "Found",
+                     "Note"], table_rows)
+                + "</div>")
+
     def providers(self, handler):
         if provider_service is None:
-            body = ('<h2>Providers</h2><div class="card">Provider '
+            body = ('<h2>Providers</h2>' + self.source_health_card()
+                    + '<div class="card">Provider '
                     'package unavailable next to this UI; no '
                     'capability data was computed or faked.</div>')
             return self.page(handler, "Providers", body, "providers")
@@ -1200,6 +1234,7 @@ master file held packets always use it)</label>
                 esc(row["free_tier"]), esc(row["unlocks"]),
                 connect + (f'<div class="meta">{esc(row["key_env"])}'
                            f'</div>' if row.get("key_env") else "")])
+        body.append(self.source_health_card())
         body.append('<div class="card"><h3>Capability table</h3>'
                     + self._stack_table(
                         ["Provider", "Status", "Capabilities",
