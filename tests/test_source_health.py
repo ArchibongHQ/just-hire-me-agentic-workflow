@@ -60,7 +60,7 @@ class ProvidersTabTest(unittest.TestCase):
     def test_providers_shows_source_health(self):
         import server as ui_server
         from jaw_state.store import Store
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             store = Store(str(Path(tmp) / "jaw.db"))
             store.seed_defaults()
             store.add_scan_run({"source": "greenhouse", "status": "ok",

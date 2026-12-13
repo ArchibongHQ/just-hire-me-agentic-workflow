@@ -129,7 +129,7 @@ class SupervisorLoopTest(unittest.TestCase):
 class OffSwitchStoreTest(unittest.TestCase):
     def test_setting_read_from_database(self):
         mod = load_supervisor()
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             db = Path(tmp) / "jaw.db"
             conn = sqlite3.connect(db)
             conn.execute("CREATE TABLE settings (key TEXT PRIMARY KEY, "
@@ -175,7 +175,7 @@ class UiHealthAndSettingsTest(unittest.TestCase):
         sys.path.insert(0, str(PACKAGE / "state"))
         import server as ui_server
         from jaw_state.store import Store
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             store = Store(str(Path(tmp) / "jaw.db"))
             store.seed_defaults()
             app = ui_server.App(store, "test-token")

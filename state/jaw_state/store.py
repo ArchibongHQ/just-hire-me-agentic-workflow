@@ -874,6 +874,10 @@ class Store:
         self._conn.execute("PRAGMA journal_mode = WAL")
         self.init_db()
 
+    def close(self):
+        """Release the database file (Windows cannot delete it open)."""
+        self._conn.close()
+
     # -- lifecycle -----------------------------------------------------
     def init_db(self) -> int:
         """Apply pending migrations. Idempotent. Returns schema version."""

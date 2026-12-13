@@ -31,7 +31,7 @@ def make_packet(base, name, age_days, size=100):
 
 class PruneTest(unittest.TestCase):
     def test_old_pruned_young_kept_evidence_untouched(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             base = Path(tmp) / "packet-files"
             make_packet(base, "job-1-packet-1", age_days=120)
             make_packet(base, "job-2-packet-2", age_days=10)
@@ -46,7 +46,7 @@ class PruneTest(unittest.TestCase):
             self.assertEqual(len(events), 1)
 
     def test_only_packet_folders_pruned(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             base = Path(tmp) / "packet-files"
             make_packet(base, "keep-me", age_days=365)
             result = prune_packet_files(base)
@@ -54,7 +54,7 @@ class PruneTest(unittest.TestCase):
             self.assertTrue((base / "keep-me").exists())
 
     def test_size_warning(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             base = Path(tmp) / "packet-files"
             make_packet(base, "job-1-packet-1", age_days=1, size=5000)
             self.assertGreater(packet_dir_size(base), 4000)

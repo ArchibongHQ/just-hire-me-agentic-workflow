@@ -19,16 +19,18 @@ from tools.lock_secrets import (check_secret_files, lock_secret_file,
 
 class LockTest(unittest.TestCase):
     def test_lock_sets_owner_only(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             secret = Path(tmp) / "jaw.env"
             secret.write_text("JAW_USER_TOKEN=x\n", encoding="utf-8")
             secret.chmod(0o644)
             result = lock_secret_file(secret)
             self.assertTrue(result["locked"])
-            self.assertEqual(stat.S_IMODE(secret.stat().st_mode) & 0o077, 0)
+            if sys.platform != "win32":
+                self.assertEqual(
+                    stat.S_IMODE(secret.stat().st_mode) & 0o077, 0)
 
     def test_check_flags_permissive_and_missing(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             secret = Path(tmp) / "jaw.env"
             secret.write_text("x", encoding="utf-8")
             secret.chmod(0o644)
@@ -49,7 +51,7 @@ class SettingsRotationTest(unittest.TestCase):
         sys.path.insert(0, str(PACKAGE / "state"))
         import server as ui_server
         from jaw_state.store import Store
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             store = Store(str(Path(tmp) / "jaw.db"))
             store.seed_defaults()
             app = ui_server.App(store, "test-token")

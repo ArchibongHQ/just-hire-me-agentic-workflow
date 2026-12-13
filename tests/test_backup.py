@@ -29,7 +29,7 @@ def make_store(tmp):
 
 class BackupTest(unittest.TestCase):
     def test_backup_is_restorable_copy(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             store = make_store(tmp)
             backup = make_backup(store.path, Path(tmp) / "backups")
             self.assertTrue(backup.exists())
@@ -40,15 +40,17 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(check.get_setting("profile")["name"],
                              "Test Person")
 
+    @unittest.skipIf(sys.platform == "win32",
+                     "POSIX mode; Windows uses ACL lock-down")
     def test_backup_file_owner_only(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             store = make_store(tmp)
             backup = make_backup(store.path, Path(tmp) / "backups")
             mode = stat.S_IMODE(backup.stat().st_mode)
             self.assertEqual(mode & 0o077, 0)
 
     def test_rotate_keeps_newest_14(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             folder = Path(tmp)
             for i in range(20):
                 (folder / f"jaw-backup-2026-12-{i + 1:02d}.db").write_bytes(b"x")
@@ -59,7 +61,7 @@ class BackupTest(unittest.TestCase):
             self.assertEqual(left[0], "jaw-backup-2026-12-07.db")
 
     def test_backup_if_due_once_per_day(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             store = make_store(tmp)
             now = datetime(2026, 12, 13, 23, 0, tzinfo=timezone.utc)
             first = backup_if_due(store, now=now)
@@ -70,7 +72,7 @@ class BackupTest(unittest.TestCase):
             self.assertTrue(third["ran"])
 
     def test_vacuum_weekly(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             store = make_store(tmp)
             now = datetime(2026, 12, 13, tzinfo=timezone.utc)
             self.assertTrue(vacuum_if_due(store, now=now)["ran"])
