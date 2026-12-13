@@ -84,7 +84,13 @@ class MasterCvToolTest(ToolCase):
         self.assertEqual(
             status["master_file_status"]["held_formats"], ["docx"])
         job_id = self.approve_job()
-        packet = self.ok("prepare_packet", {"job_id": job_id})
+        # Word/DOCX only on the form uploads the tailored DOCX.
+        # Unspecified or PDF accepted converts to PDF by default;
+        # that choice is covered in writing/tests/test_master_file.py
+        # with a fake converter, so this test stays deterministic
+        # with or without LibreOffice installed.
+        packet = self.ok("prepare_packet", {
+            "job_id": job_id, "accepted_cv_formats": ["docx"]})
         packet_file = packet["packet_file"]
         self.assertEqual(packet_file["source"],
                          "docx_master_tailored")

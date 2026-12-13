@@ -141,11 +141,22 @@ a shipped default.
     the neighbouring run style. Styles, fonts, theme, sections and
     layout stay as uploaded; styles.xml is byte-identical, headings
     verbatim, proof line "Removed from master: nothing."
-  - DOCX twin plus a PDF-only vacancy: the tailored DOCX converts
-    with LibreOffice when installed, keeping the design. No
-    converter and a PDF twin held: the PDF master goes up unchanged
-    with the flag. No converter and no PDF twin: blocked with the
-    reason named, never a plain re-render.
+  - Format choice: a form asking for a CV or resume uploads PDF
+    by default. When PDF is accepted or the accepted formats are
+    unspecified, the tailored DOCX converts to PDF with
+    LibreOffice when installed, keeping the design. The tailored
+    DOCX itself uploads only when the form asks for Word or DOCX
+    only.
+  - Conversion is verified before upload: when the PDF twin (or
+    the DOCX master) records a page count, the converted PDF must
+    match it exactly. A conversion page mismatch, likely a
+    missing font on the converting machine, never uploads. The
+    exact PDF master goes up instead with the mismatch flagged
+    and keywords in the cover letter; no PDF twin means blocked
+    with the reason named. No converter follows the same
+    fallback and block. Proof records the hash lineage master to
+    tailored DOCX to converted PDF, the converter, and every
+    page count. Never a plain re-render.
   - PDF master only: the master PDF bytes upload unchanged, hash
     equal to the master hash. A PDF is fixed-layout; editing its
     text layer without touching the design cannot be promised, so
@@ -316,8 +327,9 @@ on the card and in the activity log, counted separately in summaries.
    carries the master CV file gate: the uploaded file traces to the
    master file (same format family, or a DOCX master converted to
    PDF with the converter named in the proof; headings verbatim;
-   page count equal to the master or flagged over-length; hash
-   lineage recorded). A packet file under 25 percent of a formatted
+   converted page count exactly equal to the master, a conversion
+   page mismatch hard-fails; other over-length flagged; hash
+   lineage master to tailored DOCX to converted PDF recorded). A packet file under 25 percent of a formatted
    master byte size is a plain regeneration and hard-fails. A
    regenerated-from-text file fails whenever a master file exists,
    and with no master file passes only as a labelled fallback under

@@ -923,8 +923,10 @@ class App:
         return f"""
 <div class="card"><h3>Master CV file</h3>
 <div class="meta">Your uploaded file is the design. Packets edit
-words inside the DOCX master, or upload the PDF master unchanged
-with a flag; a plain re-render is never substituted. Upload both
+words inside the DOCX master and convert it to PDF for upload
+(PDF by default, page count verified; DOCX only when a form asks
+for Word or DOCX only), or upload the PDF master unchanged with
+a flag; a plain re-render is never substituted. Upload both
 twins when you have them. Twin status: {esc(status.get("twin_status"))}.</div>
 {rows}
 <form method="post" action="/settings/master-file"

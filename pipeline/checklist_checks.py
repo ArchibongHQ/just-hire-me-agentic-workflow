@@ -569,10 +569,18 @@ def master_cv_file_check(masters=None, packet_file=None,
     headings verbatim, page count equal to the master or flagged
     over-length, hash lineage recorded, and never a tiny plain
     regeneration: under 25 percent of a formatted master byte size
-    hard-fails. A regenerated-from-text file fails whenever a master
-    file exists. With no master file it passes only as a labelled
-    fallback under the user consent setting allow_text_fallback,
-    which defaults false.
+    hard-fails. PDF is the default upload format; DOCX uploads only
+    when the form asks for Word or DOCX only. A converted PDF must
+    match the master page count exactly (the PDF twin count when
+    held): a conversion page mismatch is a degraded conversion,
+    likely a missing font on the converting machine, and hard-fails
+    here even with proof on record. The honest fallback, the exact
+    PDF master uploaded unchanged after a rejected conversion,
+    passes with the mismatch named as a warning. A
+    regenerated-from-text file fails whenever a master file exists.
+    With no master file it passes only as a labelled fallback under
+    the user consent setting allow_text_fallback, which defaults
+    false.
     """
     masters = masters or {}
     packet_file = packet_file or {}
@@ -661,7 +669,33 @@ def master_cv_file_check(masters=None, packet_file=None,
                     "file: " + ", ".join(missing))
         master_pages = master.get("page_count")
         file_pages = packet_file.get("page_count")
-        if master_pages and file_pages and file_pages > master_pages:
+        if converted or source == "docx_master_tailored_converted":
+            # Converted PDF: exact page match and full hash lineage
+            # master to tailored DOCX to converted PDF, or fail.
+            pdf_twin = masters.get("pdf") or {}
+            expected_pages = (
+                pdf_twin.get("page_count")
+                or proof.get("expected_page_count")
+                or proof.get("master_pdf_page_count")
+                or master_pages)
+            if not proof.get("tailored_docx_sha256") \
+                    or proof.get("converted_pdf_sha256") \
+                    != packet_file.get("sha256"):
+                failures.append(
+                    "hash lineage missing or mismatched: converted "
+                    "packet does not record tailored DOCX and "
+                    "converted PDF hashes matching the file hash")
+            if expected_pages and file_pages != expected_pages:
+                failures.append(
+                    "conversion page mismatch: converted PDF is "
+                    f"{file_pages} pages against a "
+                    f"{expected_pages}-page master, a missing "
+                    "font on the converting machine is the likely "
+                    "cause; the degraded conversion must not "
+                    "upload, rebuild from the master or upload "
+                    "the exact PDF master flagged")
+        elif master_pages and file_pages \
+                and file_pages > master_pages:
             warnings.append(
                 f"packet CV is {file_pages} pages against a "
                 f"{master_pages}-page master; flagged over-length "
@@ -676,6 +710,20 @@ def master_cv_file_check(masters=None, packet_file=None,
                     "PDF master uploaded unchanged, keywords in "
                     "cover letter/answers, upload DOCX twin for "
                     "in-file tailoring")
+                attempt = proof.get("conversion_attempt") or {}
+                if attempt.get("converted_pdf_page_count") \
+                        and attempt.get("expected_page_count") \
+                        and attempt["converted_pdf_page_count"] \
+                        != attempt["expected_page_count"]:
+                    warnings.append(
+                        "conversion page mismatch: converted PDF "
+                        f"was {attempt['converted_pdf_page_count']} "
+                        "pages against a "
+                        f"{attempt['expected_page_count']}-page "
+                        "master, a missing font is the likely "
+                        "cause, so the degraded conversion was "
+                        "rejected and the exact PDF master "
+                        "uploads instead")
     if not packet_file.get("sha256"):
         failures.append("packet CV file hash not recorded")
     detail = "; ".join(failures + warnings) or (

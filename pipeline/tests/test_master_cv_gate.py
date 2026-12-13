@@ -101,21 +101,77 @@ class MasterCvGateTest(unittest.TestCase):
         self.assertTrue(result["passed"], result["detail"])
         self.assertIn("flagged over-length", result["detail"])
 
-    def test_format_family_change_needs_converter_proof(self):
-        packet = {
+    def converted_packet(self, pages=2, proof=None):
+        if proof is None:
+            proof = {
+                "converter": "soffice",
+                "master_docx_sha256": MASTER_SHA,
+                "tailored_docx_sha256": "d" * 64,
+                "converted_pdf_sha256": FILE_SHA,
+                "master_pdf_page_count": 2,
+                "converted_pdf_page_count": pages,
+                "expected_page_count": 2,
+                "conversion_verified": pages == 2}
+        return {
             "source": "docx_master_tailored_converted",
             "format": "pdf", "size_bytes": 50000,
             "sha256": FILE_SHA, "master_format": "docx",
-            "master_sha256": MASTER_SHA, "page_count": 2,
+            "master_sha256": MASTER_SHA, "page_count": pages,
             "headings": ["Experience", "Areas of Expertise",
-                         "Education"], "proof": {}}
+                         "Education"], "proof": proof}
+
+    def both_twins(self):
+        held = masters(size=42000, fmt="docx")
+        held.update(masters(size=164406, fmt="pdf"))
+        held["pdf"]["sha256"] = "e" * 64
+        return held
+
+    def test_honest_converted_packet_passes(self):
+        result = master_cv_file_check(
+            masters=self.both_twins(),
+            packet_file=self.converted_packet())
+        self.assertTrue(result["passed"], result["detail"])
+
+    def test_format_family_change_needs_converter_proof(self):
+        packet = self.converted_packet(proof={})
         self.assertFalse(master_cv_file_check(
             masters=masters(size=42000, fmt="docx"),
             packet_file=packet)["passed"])
-        packet["proof"] = {"converter": "soffice"}
-        self.assertTrue(master_cv_file_check(
+        # Converter named but hash lineage missing still fails.
+        packet = self.converted_packet(
+            proof={"converter": "soffice"})
+        result = master_cv_file_check(
             masters=masters(size=42000, fmt="docx"),
-            packet_file=packet)["passed"])
+            packet_file=packet)
+        self.assertFalse(result["passed"])
+        self.assertIn("hash lineage", result["detail"])
+
+    def test_degraded_conversion_page_mismatch_fails(self):
+        # Missing font shape: 2-page master, 3-page conversion.
+        # Full proof on record does not save a degraded file.
+        result = master_cv_file_check(
+            masters=self.both_twins(),
+            packet_file=self.converted_packet(pages=3))
+        self.assertFalse(result["passed"])
+        self.assertIn("conversion page mismatch", result["detail"])
+
+    def test_pdf_master_after_rejected_conversion_passes_flagged(self):
+        packet = {
+            "source": "pdf_master_unchanged", "format": "pdf",
+            "size_bytes": 164406, "sha256": "e" * 64,
+            "master_format": "pdf", "master_sha256": "e" * 64,
+            "page_count": 2, "headings": [],
+            "proof": {"method": "pdf_master_unchanged",
+                      "conversion_attempt": {
+                          "converter": "soffice",
+                          "converted_pdf_page_count": 3,
+                          "expected_page_count": 2,
+                          "conversion_verified": False}}}
+        result = master_cv_file_check(
+            masters=self.both_twins(), packet_file=packet)
+        self.assertTrue(result["passed"], result["detail"])
+        self.assertIn("conversion page mismatch", result["detail"])
+        self.assertIn("uploaded unchanged", result["detail"])
 
 
 if __name__ == "__main__":
