@@ -1832,6 +1832,20 @@ Webhook (POST each alert to a URL)</option>
  placeholder="http://localhost:8766">
 <br><button>Save submission alerts</button></form></div>
 
+<div class="card"><h3>Autostart</h3>
+<div class="meta">Start the board at logon and restart it if it dies
+or stops answering. Install once from the autostart folder:
+Windows install-windows.ps1, macOS install-macos.sh, Linux
+install-linux.sh. This switch is the off switch: OFF stops the
+supervisor and it restarts nothing. Currently:
+<b>{"ON" if store.get_setting('autostart_enabled', True) is not False else "OFF"}</b>.</div>
+<form method="post" action="/settings/autostart">
+<input type="hidden" name="csrf" value="{csrf}">
+<label><input type="checkbox" name="enabled" value="1"
+{"checked" if store.get_setting('autostart_enabled', True) is not False else ""}>
+Autostart ON</label>
+<br><button>Save autostart</button></form></div>
+
 <div class="card"><h3>Voice sample</h3>
 <div class="meta">Paste 2 to 3 paragraphs of your own writing. The
 humanizer matches its sentence length, word choice and openings in
@@ -2120,6 +2134,15 @@ you would accept.</div>
             return "/settings?ok=Mode+and+hunt+times+saved."
         if path == "/settings/automatic-applications":
             return self.save_automatic_applications(form)
+        if path == "/settings/autostart":
+            enabled = form.get("enabled", [""])[0] == "1"
+            self.store.set_setting("autostart_enabled", enabled)
+            self.store.add_event(
+                "autostart_setting",
+                "Autostart " + ("ON" if enabled else "OFF")
+                + " by the user in Settings.")
+            return ("/settings?ok=Autostart+"
+                    + ("ON." if enabled else "OFF."))
         if path == "/settings/notifications":
             data = {
                 "enabled": form.get("enabled", [""])[0] == "1",
@@ -2340,6 +2363,10 @@ def make_handler(app):
         def do_GET(self):
             path = urlparse(self.path).path
             try:
+                if path == "/health":
+                    return self.send_body(
+                        json.dumps({"ok": True}),
+                        "application/json")
                 if path in ("/", ""):
                     return self.redirect("/review")
                 if path == "/review":

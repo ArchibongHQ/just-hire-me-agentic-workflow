@@ -584,6 +584,12 @@ py -3 conformance\run_conformance.py --http-port 8765
 py -3 ui\server.py          # http://127.0.0.1:8766
 ```
 
+Autostart (optional, opt-in): the board can start at logon and
+restart itself if it dies or stops answering its health ping, with
+capped backoff and an off switch in Settings. See
+[autostart/README.md](autostart/README.md) for the Windows Task
+Scheduler, macOS launchd and Linux systemd installers.
+
 Then follow [SETUP-AGENTS.md](SETUP-AGENTS.md) for your agent family,
 or [SETUP-MUSE.md](SETUP-MUSE.md) inside Muse. Try the board with
 fictional data first: `JAW_DB_PATH=/tmp/demo.db python3 ui/seed_demo.py`.
