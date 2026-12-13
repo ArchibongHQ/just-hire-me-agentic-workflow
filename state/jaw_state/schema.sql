@@ -1,8 +1,8 @@
 -- Final schema snapshot. The canonical definition lives in
 -- jaw_state/store.py as versioned migrations; this file is for reading.
 -- Regenerate after a migration change; do not edit by hand.
--- Schema version 7 (master CV file twins, packet CV files,
--- evidence CV file lineage columns).
+-- Schema version 8 (fit reasons, eligibility evidence,
+-- self-improvement outcomes log).
 
 CREATE TRIGGER submission_evidence_no_delete
 BEFORE DELETE ON submission_evidence
@@ -119,7 +119,7 @@ CREATE TABLE jobs (
     proof_url TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-, connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT, discard_reason TEXT, discard_source TEXT, discarded_at TEXT);
+, connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT, discard_reason TEXT, discard_source TEXT, discarded_at TEXT, fit_reasons TEXT NOT NULL DEFAULT '[]', eligibility_evidence TEXT NOT NULL DEFAULT '{}');
 
 CREATE TABLE master_files (
     format TEXT PRIMARY KEY CHECK (format IN ('pdf','docx')),
@@ -249,6 +249,14 @@ CREATE TABLE screening_answers (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE self_improve_outcomes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '{}',
+    reversible INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -277,28 +285,3 @@ CREATE TABLE submission_evidence (
     content_hash TEXT NOT NULL,
     recorded_at TEXT NOT NULL
 , cv_file_sha256 TEXT, cv_file_size_bytes INTEGER, cv_file_page_count INTEGER, cv_file_format TEXT, cv_filename TEXT, cv_master_sha256 TEXT, cv_design_proof TEXT);
-
-CREATE INDEX idx_checklist_packet ON checklist_results(packet_id, id);
-
-CREATE INDEX idx_dispatch_status_site
-    ON dispatch_tasks(status, site);
-
-CREATE INDEX idx_events_job ON events(job_id, id);
-
-CREATE INDEX idx_evidence_job ON submission_evidence(job_id);
-
-CREATE INDEX idx_jobs_company_title ON jobs(lower(company), lower(title));
-
-CREATE INDEX idx_jobs_status_ring ON jobs(status, ring);
-
-CREATE INDEX idx_notifications_job
-    ON notification_outbox(job_id);
-
-CREATE INDEX idx_notifications_status
-    ON notification_outbox(status, id);
-
-CREATE INDEX idx_packet_files_job ON packet_files(job_id);
-
-CREATE INDEX idx_packets_job ON packets(job_id, status);
-
-CREATE INDEX idx_referrals_job ON referrals(job_id);

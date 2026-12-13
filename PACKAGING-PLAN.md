@@ -307,6 +307,27 @@ profile, lists, benchmark, hunt times, and approval mode.
   Settings shows the master file card with upload, download and
   consent; packet cards show the exact file with a download.
 
+## Self-improvement and filter fix (v0.6.0)
+
+- Filter safety: eligibility tags need posting evidence; unclear
+  never hard-filters; explicit restriction phrases only. Product
+  title variants recognised. Pay under floor flags, hard only far
+  below (range top under 65 percent of floor). Keyword lists match
+  exact phrases, whitelist title-only, negated blacklist mentions
+  ignored. Dedupe never merges distinct URL or location roles.
+  Every role carries fit_reasons and eligibility evidence (state
+  schema v8).
+- Self-improvement loop (`self_improve/`, `tools/self_improve.py`,
+  SELF-IMPROVE.md): daily metrics, blocker triage by frequency
+  times impact, filter audit from user labels, weekly bounded
+  calibration (max 5 points, insufficient_data when labels are
+  few), safe fixes inside documented bounds only, outcomes log
+  table, escalations for product decisions. Approval and safety
+  rules are refused by name.
+- MCP: 63 tools (50 workflow, 6 extra read, 7 provider read), 9
+  user-only. New: self_improve_report, self_improve_run,
+  self_improve_calibrate, self_improve_audit.
+
 ## GitHub release steps
 
 Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
@@ -314,8 +335,8 @@ Repo: just-hire-me-agentic-workflow, public, MIT (owner approved
 The release itself is a manual owner step: the connector can read
 releases but cannot create one or upload assets.
 
-1. Releases, Draft a new release, tag `v0.5.1`.
-2. Attach `just-hire-me-agentic-workflow-v0.5.1.zip`.
+1. Releases, Draft a new release, tag `v0.6.0`.
+2. Attach `just-hire-me-agentic-workflow-v0.6.0.zip`.
 3. Publish. Anyone can then download and install without a login.
 4. Branch protection on main and a project board are also manual.
 5. No GitHub Pages, no deploy workflow. GitHub holds code and releases.

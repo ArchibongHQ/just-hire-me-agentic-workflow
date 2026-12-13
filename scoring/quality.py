@@ -108,10 +108,12 @@ def quality_gate(job: dict, profile: Optional[dict] = None,
                                 "posting may be older"))
 
     if len(description.strip()) < THIN_DESCRIPTION_CHARS:
-        hard.append(_reason(
-            "thin_content", "hard",
+        # Warning, not hard: a legit short ATS posting must reach
+        # review. The flag travels with the lead.
+        warnings.append(_reason(
+            "thin_content", "warning",
             f"description is {len(description.strip())} characters "
-            f"(minimum {THIN_DESCRIPTION_CHARS})"))
+            f"(under {THIN_DESCRIPTION_CHARS}); kept for review"))
 
     low = (title + " " + description).lower()
     for code, pattern in RED_FLAG_PATTERNS:
@@ -126,8 +128,13 @@ def quality_gate(job: dict, profile: Optional[dict] = None,
                         or profile.get("seniority_level"))
     max_gap = int(profile.get("max_seniority_gap", 2))
     if gap is not None and gap > max_gap:
-        hard.append(_reason(
-            "seniority_mismatch", "hard",
+        # Hard only for an extreme gap (4+ levels, e.g. chief role
+        # vs a junior target). A stretch title such as Head of
+        # Product vs a senior target is a warning for the user.
+        target_list = hard if gap >= 4 else warnings
+        target_list.append(_reason(
+            "seniority_mismatch",
+            "hard" if gap >= 4 else "warning",
             f"role is {seniority['level']}, {gap} levels above the "
             f"profile target (max gap {max_gap})"))
     elif gap is not None and gap < -2:
@@ -148,7 +155,16 @@ def quality_gate(job: dict, profile: Optional[dict] = None,
     if screen["verdict"] == "unpaid_or_bond":
         hard.append(_reason("unpaid_or_bond", "hard", screen["detail"]))
     elif screen["verdict"] == "below_floor":
-        hard.append(_reason("pay_below_floor", "hard", screen["detail"]))
+        # Salary under the floor is a flag and a fit penalty, not a
+        # hard out, unless the whole range is far below the floor
+        # (top under 65 percent of floor, see compensation.py).
+        if screen.get("far_below_floor"):
+            hard.append(_reason("pay_below_floor", "hard",
+                                screen["detail"] + "; far below floor"))
+        else:
+            warnings.append(_reason(
+                "pay_below_floor", "warning",
+                screen["detail"] + "; flagged, kept for review"))
     elif screen["verdict"] == "unknown_pay" and \
             profile.get("require_pay_range"):
         warnings.append(_reason("pay_not_stated", "warning",

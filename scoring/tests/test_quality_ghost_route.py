@@ -59,7 +59,9 @@ class QualityGateTests(unittest.TestCase):
                                      job_description="short"),
                             PROFILE, NOW)
         self.assertIn("stale_posting", codes(gate))
-        self.assertIn("thin_content", codes(gate))
+        # Thin content is a warning since v0.6.0: short legit
+        # postings reach review with the flag attached.
+        self.assertIn("thin_content", codes(gate, "warnings"))
 
     def test_red_flags(self):
         jd = LONG_JD + " Please pay a fee and contact us only via WhatsApp."
@@ -142,7 +144,7 @@ class RouteTests(unittest.TestCase):
 
     def test_country_restricted_blocks_without_match(self):
         job = good_job(location="Elsewhere", eligibility="country_restricted",
-                       job_description=LONG_JD)
+                       job_description=LONG_JD + " US citizens only.")
         route = route_realism(job, {"home_country": "Exampleland"})
         self.assertTrue(route["blocked"])
         self.assertEqual(route["score"], 0.0)

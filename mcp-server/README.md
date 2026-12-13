@@ -124,7 +124,7 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-59 tools: one per action in `../ACTION-API.md` (46 workflow actions,
+63 tools: one per action in `../ACTION-API.md` (50 workflow actions,
 6 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).
@@ -186,6 +186,10 @@ snake_case; the server also accepts the action spellings
 | `find_execs` | `findexecs` | Read-only exec finder: ownership confidence, verified-email waterfall, do-not-contact hard block |
 | `exec_posts` | `execposts` | Read-only 90-day post research; company news labelled apart |
 | `draft_exec_outreach` | `draftexecoutreach` | Quote-tied outreach draft. Draft only; nothing is sent, ever |
+| `self_improve_report` | `selfimprovereport` | Daily metrics and blocker triage. Read-only |
+| `self_improve_run` | `selfimproverun` | Daily self-improvement pass; safe fixes only with apply_fixes=true, logged and reversible. Never changes approval or safety rules |
+| `self_improve_calibrate` | `selfimprovecalibrate` | Bounded fit-threshold suggestion from your labels, or insufficient_data. Read-only |
+| `self_improve_audit` | `selfimproveaudit` | False-filter labels, skip-in-fit signals, filtered-unclear risks. Read-only |
 
 The six extra tools delegate to `../jaw_platform/mcp_extras.py`. If
 that package is missing they return `status: "unavailable"` plainly;

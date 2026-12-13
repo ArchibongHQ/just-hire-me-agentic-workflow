@@ -17,6 +17,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+from .filters import is_product_title, keyword_match, title_matches_target
+
 DEFAULT_WEIGHTS = {
     "role_match": 0.25,
     "text_similarity": 0.20,
@@ -54,11 +56,15 @@ def role_match_score(job: dict, profile: Optional[dict],
     targets = [str(t).lower() for t in (profile.get("target_titles") or [])]
     families = [str(f).lower() for f in
                 (profile.get("target_families") or [])]
-    blocked = [str(b).lower() for b in (profile.get("blocked_titles") or [])]
-    if any(b and b in title for b in blocked):
+    blocked = [str(b) for b in (profile.get("blocked_titles") or [])]
+    if keyword_match(title, "", blocked, kind="blacklist"):
         return {"score": 0.0, "reasons": ["title matches a blocked term"]}
-    if any(t and t in title for t in targets):
-        return {"score": 100.0, "reasons": ["title matches a target title"]}
+    if any(title_matches_target(title, t) for t in targets):
+        return {"score": 100.0,
+                "reasons": ["title matches a target title or variant"]}
+    if "product" in families and is_product_title(title):
+        return {"score": 90.0,
+                "reasons": ["title is a recognised product variant"]}
     if family and family.lower() in families:
         return {"score": 80.0,
                 "reasons": [f"role family {family} is a target family"]}

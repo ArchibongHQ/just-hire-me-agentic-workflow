@@ -183,6 +183,28 @@ Cron: `0 9,12,15,18,21 * * *`
 Short status: new high-fit roles, packets waiting, blocks, follow-ups due.
 If nothing needs the user, keep it to one line.
 
+### Self-improvement: once a day
+
+Cron: `0 20 * * *` (example: 20:00 local, after the last hunt;
+goal-owned, user timezone, Africa/Lagos for the shipped example)
+
+Run the daily self-improvement pass: MCP `self_improve_run` with
+apply_fixes=true, or `python3 tools/self_improve.py run
+--apply-fixes`. It measures the funnel, triages blockers by
+frequency times impact, audits filter decisions against the
+user's approvals and skips, and proposes changes. Safe fixes
+inside the documented bounds in SELF-IMPROVE.md apply and land in
+the outcomes log with their reversal. Everything else is a
+proposal or an escalation.
+
+Report only when action or a decision is needed: needs_attention
+true, a safe fix applied, or an escalation waiting. Otherwise
+write the one_line_log to the activity log and send nothing.
+Never change approval rules, the automatic-applications toggle,
+the 16-item checklist, or any safety rule in this pass. Unclear
+eligibility never hard-filters a role; a country restriction
+needs explicit evidence in the posting text.
+
 ### Stuck-send watchdog: inside every submission pass
 
 Any role at "submitting" for over 4 hours with no outcome gets checked:

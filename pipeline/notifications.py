@@ -360,7 +360,7 @@ def send_webhook(url, payload, timeout=10, opener=None):
     request = urllib.request.Request(
         url, data=body, method="POST",
         headers={"Content-Type": "application/json",
-                 "User-Agent": "just-hire-me-notifications/0.5.1"})
+                 "User-Agent": "just-hire-me-notifications/0.6.0"})
     open_fn = opener or urllib.request.urlopen
     try:
         with open_fn(request, timeout=timeout) as response:

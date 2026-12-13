@@ -20,7 +20,13 @@ DEFAULT_ROLE_FAMILIES = {
     "data": ["data scientist", "data analyst", "data engineer",
              "machine learning", "analytics engineer", "bi analyst"],
     "product": ["product manager", "product owner", "program manager",
-                "project manager", "product lead"],
+                "project manager", "product lead", "head of product",
+                "vp of product", "vp product", "director of product",
+                "chief product officer", "group product manager",
+                "growth pm", "platform pm", "technical pm", "ai pm",
+                "associate pm", "senior pm", "principal pm",
+                "staff pm", "lead pm", "group pm", "data pm",
+                "core pm", "founding pm", "pm"],
     "design": ["product designer", "ux designer", "ui designer",
                "graphic designer", "design lead", "visual designer"],
     "marketing": ["marketing", "growth", "content strategist",
@@ -63,12 +69,17 @@ def classify_role_family(title: str,
     ``family`` is None when nothing matches, unknown stays unknown.
     """
     families = taxonomy or DEFAULT_ROLE_FAMILIES
-    low = f" {(title or '').lower()} "
+    low = (title or "").lower()
     best: tuple[int, Optional[str], Optional[str]] = (0, None, None)
     for family, keywords in families.items():
         for keyword in keywords or []:
             kw = str(keyword).lower().strip()
-            if kw and kw in low and len(kw) > best[0]:
+            # Word-boundary phrase match (plural s allowed), so "pm"
+            # never matches inside "development" and "sales" never
+            # matches inside "wholesale".
+            if kw and len(kw) > best[0] and re.search(
+                    r"(?<![a-z0-9])" + re.escape(kw) + r"s?(?![a-z0-9])",
+                    low):
                 best = (len(kw), family, kw)
     return {"family": best[1], "matched_keyword": best[2]}
 
