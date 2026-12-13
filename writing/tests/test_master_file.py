@@ -150,47 +150,156 @@ class PacketFileChoiceTest(unittest.TestCase):
             built["filename"],
             "Alex-Example-Product-Manager-Resume.pdf")
 
-    def test_docx_twin_tailored_and_named(self):
-        built = mf.build_packet_file(
-            self.masters(pdf=master_pdf(), docx=styled_docx()),
-            keywords=["a/b testing"], candidate_name="Alex Example",
-            role_title="Product Manager")
-        self.assertEqual(built["format"], "docx")
-        self.assertEqual(built["source"], "docx_master_tailored")
-        self.assertEqual(
-            built["filename"],
-            "Alex-Example-Product-Manager-Resume.docx")
-        self.assertIn("a/b testing",
-                      mf.extract_docx_text(built["data"]))
+    def test_docx_only_vacancy_tailored_docx_named(self):
+        # Word/DOCX only on the form is the one case that uploads DOCX.
+        for accepted in (["docx"], ["word"], [".docx"]):
+            built = mf.build_packet_file(
+                self.masters(pdf=master_pdf(), docx=styled_docx()),
+                keywords=["a/b testing"],
+                candidate_name="Alex Example",
+                role_title="Product Manager",
+                accepted_formats=accepted)
+            self.assertEqual(built["format"], "docx", accepted)
+            self.assertEqual(built["source"], "docx_master_tailored")
+            self.assertEqual(
+                built["filename"],
+                "Alex-Example-Product-Manager-Resume.docx")
+            self.assertIn("a/b testing",
+                          mf.extract_docx_text(built["data"]))
 
-    def test_pdf_only_vacancy_without_converter_uses_pdf_master(self):
+    def test_pdf_default_when_unspecified_or_both_accepted(self):
+        # A form asking for a CV/resume, or accepting PDF and DOCX,
+        # uploads the tailored DOCX converted to PDF by default.
+        converted = master_pdf(pages=2, size=50000)
+        seen = []
+
+        def convert(data):
+            seen.append(data)
+            return converted, "soffice"
+
+        for accepted in (None, ["pdf", "docx"], ["pdf"]):
+            built = mf.build_packet_file(
+                self.masters(pdf=master_pdf(), docx=styled_docx()),
+                keywords=["a/b testing"],
+                candidate_name="Alex Example",
+                role_title="Product Manager",
+                accepted_formats=accepted, converter=convert)
+            self.assertEqual(built["format"], "pdf", accepted)
+            self.assertEqual(
+                built["source"], "docx_master_tailored_converted")
+            self.assertEqual(
+                built["filename"],
+                "Alex-Example-Product-Manager-Resume.pdf")
+            self.assertEqual(built["data"], converted)
+            self.assertEqual(built["flags"], [])
+            self.assertIn("a/b testing",
+                          mf.extract_docx_text(seen[-1]))
+
+    def test_no_converter_uses_pdf_master_flagged(self):
         pdf = master_pdf()
+        for accepted in (None, ["pdf", "docx"], ["pdf"]):
+            built = mf.build_packet_file(
+                self.masters(pdf=pdf, docx=styled_docx()),
+                keywords=["sql"], accepted_formats=accepted,
+                converter=lambda data: (None, None))
+            self.assertEqual(built["data"], pdf, accepted)
+            self.assertEqual(built["source"], "pdf_master_unchanged")
+            self.assertIn(mf.PDF_UNCHANGED_FLAG, built["flags"])
+            self.assertEqual(
+                built["keywords_for_cover_letter"], ["sql"])
+
+    def test_no_converter_docx_only_master_blocks(self):
+        for accepted in (None, ["pdf"]):
+            built = mf.build_packet_file(
+                self.masters(docx=styled_docx()), keywords=["sql"],
+                accepted_formats=accepted,
+                converter=lambda data: (None, None))
+            self.assertIsNone(built["data"], accepted)
+            self.assertEqual(built["source"],
+                             "blocked_no_accepted_format")
+
+    def test_converter_path_keeps_hash_lineage(self):
+        docx = styled_docx()
+        pdf = master_pdf()
+        converted = master_pdf(pages=2, size=50000)
+        built = mf.build_packet_file(
+            self.masters(pdf=pdf, docx=docx),
+            keywords=["a/b testing"],
+            converter=lambda data: (converted, "soffice"))
+        proof = built["proof"]
+        self.assertEqual(built["data"], converted)
+        self.assertEqual(proof["converter"], "soffice")
+        self.assertEqual(proof["master_docx_sha256"],
+                         hashlib.sha256(docx).hexdigest())
+        self.assertEqual(proof["master_pdf_sha256"],
+                         hashlib.sha256(pdf).hexdigest())
+        self.assertNotEqual(proof["tailored_docx_sha256"],
+                            proof["master_docx_sha256"])
+        self.assertEqual(proof["converted_pdf_sha256"],
+                         hashlib.sha256(converted).hexdigest())
+        self.assertEqual(built["sha256"],
+                         proof["converted_pdf_sha256"])
+        self.assertEqual(proof["master_pdf_page_count"], 2)
+        self.assertEqual(proof["converted_pdf_page_count"], 2)
+        self.assertEqual(proof["expected_page_count"], 2)
+        self.assertTrue(proof["conversion_verified"])
+
+    def test_degraded_conversion_falls_back_to_pdf_master(self):
+        # Missing font shape: a 2-page master converts to 3 pages.
+        # The degraded PDF must not upload; the exact PDF master
+        # goes up flagged, keywords move to the cover letter.
+        pdf = master_pdf(pages=2)
+        degraded = master_pdf(pages=3, size=100119)
         built = mf.build_packet_file(
             self.masters(pdf=pdf, docx=styled_docx()),
-            keywords=["sql"], accepted_formats=["pdf"],
-            converter=lambda data: (None, None))
+            keywords=["a/b testing"],
+            converter=lambda data: (degraded, "soffice"))
         self.assertEqual(built["data"], pdf)
+        self.assertEqual(built["source"], "pdf_master_unchanged")
+        self.assertEqual(built["sha256"],
+                         hashlib.sha256(pdf).hexdigest())
         self.assertIn(mf.PDF_UNCHANGED_FLAG, built["flags"])
+        joined = " ".join(built["flags"])
+        self.assertIn("conversion page mismatch", joined)
+        self.assertIn("3 pages", joined)
+        self.assertIn("2-page", joined)
+        self.assertIn("missing font", joined)
+        self.assertEqual(built["keywords_in_file"], [])
+        self.assertEqual(built["keywords_for_cover_letter"],
+                         ["a/b testing"])
+        attempt = built["proof"]["conversion_attempt"]
+        self.assertEqual(attempt["converter"], "soffice")
+        self.assertEqual(attempt["converted_pdf_sha256"],
+                         hashlib.sha256(degraded).hexdigest())
+        self.assertEqual(attempt["converted_pdf_page_count"], 3)
+        self.assertEqual(attempt["expected_page_count"], 2)
+        self.assertFalse(attempt["conversion_verified"])
+        self.assertIn("tailored_docx_sha256", attempt)
 
-    def test_pdf_only_vacancy_docx_master_no_converter_blocks(self):
+    def test_degraded_conversion_without_pdf_twin_blocks(self):
+        degraded = master_pdf(pages=3, size=100119)
         built = mf.build_packet_file(
-            self.masters(docx=styled_docx()), keywords=["sql"],
-            accepted_formats=["pdf"],
-            converter=lambda data: (None, None))
+            self.masters(docx=styled_docx()),
+            keywords=["a/b testing"],
+            converter=lambda data: (degraded, "soffice"))
         self.assertIsNone(built["data"])
         self.assertEqual(built["source"],
                          "blocked_no_accepted_format")
+        joined = " ".join(built["flags"])
+        self.assertIn("conversion page mismatch", joined)
+        self.assertIn("missing font", joined)
 
-    def test_converter_path_keeps_lineage(self):
-        converted = master_pdf(pages=2, size=50000)
-        built = mf.build_packet_file(
-            self.masters(docx=styled_docx()), keywords=["a/b testing"],
-            accepted_formats=["pdf"],
-            converter=lambda data: (converted, "soffice"))
-        self.assertEqual(built["data"], converted)
-        self.assertEqual(built["source"],
-                         "docx_master_tailored_converted")
-        self.assertEqual(built["proof"]["converter"], "soffice")
+    def test_pdf_page_count_reads_compressed_streams(self):
+        import zlib
+        stream = zlib.compress(
+            b"1 0 obj<</Type /Page>>endobj "
+            b"2 0 obj<</Type /Page>>endobj "
+            b"3 0 obj<</Type /Pages /Count 2>>endobj")
+        data = (b"%PDF-1.5\n4 0 obj<</Type /ObjStm /Length "
+                + str(len(stream)).encode()
+                + b" /Filter /FlateDecode>>stream\n" + stream
+                + b"\nendstream endobj\n%%EOF\n")
+        self.assertEqual(mf.pdf_page_count_bytes(data), 2)
 
     def test_no_master_needs_consent_for_text_fallback(self):
         built = mf.build_packet_file(

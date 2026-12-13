@@ -10,11 +10,19 @@ substitute:
   so styles, fonts, theme, sections and layout stay as uploaded.
   Every other zip entry, ``word/styles.xml`` included, is copied
   byte for byte. Headings stay verbatim. Nothing is removed.
-- PDF master with a DOCX twin: the DOCX is tailored as above. When a
-  vacancy accepts only PDF and a converter (LibreOffice) is installed,
-  the tailored DOCX is converted, which keeps the design. With no
-  converter, the tailored DOCX is used when the vacancy accepts it,
-  else the unchanged PDF master is used and flagged.
+- Format choice: a form asking for a CV or resume uploads PDF by
+  default. The tailored DOCX is converted to PDF (LibreOffice) when
+  PDF is accepted or the accepted formats are unspecified, and the
+  tailored DOCX itself uploads only when the form asks for Word or
+  DOCX only. Conversion is verified before upload: when the PDF
+  twin (or the DOCX master) records a page count, the converted PDF
+  must match it exactly, because a missing font silently reflows a
+  CV onto extra pages. A mismatched conversion never uploads. The
+  exact PDF master goes up instead, flagged, with keywords moved to
+  the cover letter; with no PDF twin the packet blocks. The same
+  fallback and block apply when no converter is installed. Proof
+  records the hash lineage master to tailored DOCX to converted
+  PDF, the converter, and every page count.
 - PDF master only: the master PDF bytes are uploaded unchanged. A PDF
   is a fixed-layout file; editing its text layer safely without
   touching the design is not something this stdlib code can promise,
@@ -103,10 +111,25 @@ def detect_format(data: bytes, filename: str = "") -> str:
 
 
 def pdf_page_count_bytes(data: bytes):
-    count = len(re.findall(rb"/Type\s*/Page(?![s\w])", data or b""))
+    """Page count from page objects, plain or in compressed streams.
+
+    Converter output (LibreOffice) packs page dictionaries into
+    FlateDecode object streams, so plain-text search alone would
+    report no count and conversion verification could not bite.
+    """
+    data = data or b""
+    count = len(re.findall(rb"/Type\s*/Page(?![s\w])", data))
     if count:
         return count
-    match = re.search(rb"/Count\s+(\d+)", data or b"")
+    for match in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.S):
+        try:
+            raw = zlib.decompress(match.group(1).strip(b"\r\n"))
+        except zlib.error:
+            continue
+        count += len(re.findall(rb"/Type\s*/Page(?![s\w])", raw))
+    if count:
+        return count
+    match = re.search(rb"/Count\s+(\d+)", data)
     return int(match.group(1)) if match else None
 
 
@@ -462,10 +485,23 @@ def _convert_docx_to_pdf(data: bytes):
     return None, tool
 
 
+_ACCEPTED_ALIASES = {
+    "pdf": "pdf",
+    "application/pdf": "pdf",
+    "docx": "docx",
+    "word": "docx",
+    "msword": "docx",
+    "application/msword": "docx",
+    "application/vnd.openxmlformats-officedocument"
+    ".wordprocessingml.document": "docx",
+}
+
+
 def _normalise_accepted(accepted_formats):
     accepted = []
     for item in accepted_formats or []:
         value = str(item or "").strip().lower().lstrip(".")
+        value = _ACCEPTED_ALIASES.get(value, value)
         if value in MASTER_FORMATS and value not in accepted:
             accepted.append(value)
     return accepted
@@ -522,31 +558,90 @@ def build_packet_file(masters, keywords=(), candidate_name="",
 
     if docx and docx.get("data"):
         tailored = tailor_docx_bytes(docx["data"], keywords)
-        if not accepted or "docx" in accepted:
+        lineage = {
+            "master_docx_sha256": docx.get("sha256"),
+            "master_pdf_sha256": (pdf or {}).get("sha256"),
+            "tailored_docx_sha256": sha256_bytes(tailored["data"]),
+            "master_docx_page_count": docx.get("page_count"),
+            "master_pdf_page_count": (pdf or {}).get("page_count"),
+        }
+        if accepted == ["docx"]:
+            # The form asks for Word/DOCX only: the one DOCX case.
+            proof = dict(tailored["proof"], **lineage)
             return result(
                 tailored["data"], "docx", "docx_master_tailored",
-                docx, tailored["proof"], [],
-                tailored["added_keywords"], [])
-        # Vacancy takes PDF only: convert the tailored DOCX when a
-        # converter exists, keeping the master design.
+                docx, proof, [], tailored["added_keywords"], [])
+        # PDF by default: PDF accepted, or formats unspecified.
+        # Convert the tailored DOCX, then verify the conversion
+        # before anything uploads. A missing font reflows the CV
+        # onto extra pages; that degraded PDF never ships silently.
         convert = converter or _convert_docx_to_pdf
         pdf_bytes, tool = convert(tailored["data"])
+        expected_pages = (pdf or {}).get("page_count") \
+            or docx.get("page_count")
         if pdf_bytes:
-            proof = dict(tailored["proof"])
-            proof.update({
-                "method": "docx_master_tailored_then_converted",
+            converted_pages = pdf_page_count_bytes(pdf_bytes)
+            attempt = dict(lineage, **{
                 "converter": tool or "converter",
                 "converted_from_format": "docx",
+                "converted_pdf_sha256": sha256_bytes(pdf_bytes),
+                "converted_pdf_size_bytes": len(pdf_bytes),
+                "converted_pdf_page_count": converted_pages,
+                "expected_page_count": expected_pages,
             })
+            # Exact page match is required whenever a master page
+            # count is known. With no count on either twin there is
+            # nothing to verify against; the proof says so plainly.
+            verified = (expected_pages is None
+                        or converted_pages == expected_pages)
+            attempt["conversion_verified"] = bool(
+                verified and expected_pages is not None)
+            if verified:
+                proof = dict(tailored["proof"], **attempt)
+                proof["method"] = \
+                    "docx_master_tailored_then_converted"
+                return result(
+                    pdf_bytes, "pdf",
+                    "docx_master_tailored_converted",
+                    docx, proof, [], tailored["added_keywords"], [])
+            mismatch = (
+                "conversion page mismatch: converted PDF is "
+                f"{converted_pages} pages against a "
+                f"{expected_pages}-page master, a missing font on "
+                "the converting machine is the likely cause, so "
+                "the degraded conversion was not uploaded")
+            if pdf and pdf.get("data"):
+                return result(
+                    pdf["data"], "pdf", "pdf_master_unchanged", pdf,
+                    {"method": "pdf_master_unchanged",
+                     "removed_from_master": "nothing",
+                     "hash_lineage":
+                         "file hash equals master hash",
+                     "conversion_attempt": attempt},
+                    [PDF_UNCHANGED_FLAG, mismatch],
+                    [], [str(k) for k in keywords or []])
             return result(
-                pdf_bytes, "pdf", "docx_master_tailored_converted",
-                docx, proof, [], tailored["added_keywords"], [])
+                None, None, "blocked_no_accepted_format", docx,
+                {"method": "blocked",
+                 "removed_from_master": "nothing",
+                 "conversion_attempt": attempt},
+                [mismatch + ": no PDF twin is held to fall back "
+                 "to, so the packet is blocked. Install the "
+                 "master fonts for the converter or upload a "
+                 "PDF twin."],
+                [], [str(k) for k in keywords or []])
         if pdf and pdf.get("data"):
             return result(
                 pdf["data"], "pdf", "pdf_master_unchanged", pdf,
                 {"method": "pdf_master_unchanged",
                  "removed_from_master": "nothing",
-                 "hash_lineage": "file hash equals master hash"},
+                 "hash_lineage": "file hash equals master hash",
+                 "conversion_attempt": dict(
+                     lineage, converter=tool,
+                     converted_pdf_sha256=None,
+                     converted_pdf_page_count=None,
+                     expected_page_count=expected_pages,
+                     conversion_verified=False)},
                 [PDF_UNCHANGED_FLAG,
                  "no DOCX to PDF converter available, so the "
                  "tailored DOCX could not be converted"],
@@ -554,11 +649,17 @@ def build_packet_file(masters, keywords=(), candidate_name="",
         return result(
             None, None, "blocked_no_accepted_format", docx,
             {"method": "blocked",
-             "removed_from_master": "nothing"},
-            ["vacancy accepts PDF only, the master is DOCX, and no "
-             "DOCX to PDF converter is available: install "
-             "LibreOffice or upload a PDF twin. The DOCX was not "
-             "re-rendered as a plain PDF."],
+             "removed_from_master": "nothing",
+             "conversion_attempt": dict(
+                 lineage, converter=tool,
+                 converted_pdf_sha256=None,
+                 converted_pdf_page_count=None,
+                 expected_page_count=expected_pages,
+                 conversion_verified=False)},
+            ["the packet uploads PDF by default, the master is "
+             "DOCX only, and no DOCX to PDF converter is "
+             "available: install LibreOffice or upload a PDF "
+             "twin. The DOCX was not re-rendered as a plain PDF."],
             [], [str(k) for k in keywords or []])
     if pdf and pdf.get("data"):
         if accepted and "pdf" not in accepted:
