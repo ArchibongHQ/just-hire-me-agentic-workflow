@@ -590,6 +590,12 @@ capped backoff and an off switch in Settings. See
 [autostart/README.md](autostart/README.md) for the Windows Task
 Scheduler, macOS launchd and Linux systemd installers.
 
+Backups are local only: a nightly consistent copy beside the
+database, newest 14 kept, weekly vacuum, restore checked before it
+lands. The autostart supervisor runs it when due, or run
+`python3 tools/backup.py` from cron or Task Scheduler. Restore with
+`python3 tools/backup.py --restore backups/jaw-backup-YYYY-MM-DD.db`.
+
 Then follow [SETUP-AGENTS.md](SETUP-AGENTS.md) for your agent family,
 or [SETUP-MUSE.md](SETUP-MUSE.md) inside Muse. Try the board with
 fictional data first: `JAW_DB_PATH=/tmp/demo.db python3 ui/seed_demo.py`.

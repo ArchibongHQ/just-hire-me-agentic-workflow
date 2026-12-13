@@ -122,7 +122,11 @@ def main():
         sys.path.insert(0, str(PACKAGE / "state"))
         from discovery.catchup import catchup_check
         from jaw_state.store import Store
-        decision = catchup_check(Store(str(db_path)))
+        store = Store(str(db_path))
+        from tools.backup import backup_if_due, vacuum_if_due
+        print(backup_if_due(store), flush=True)
+        print(vacuum_if_due(store), flush=True)
+        decision = catchup_check(store)
         if decision.get("missed"):
             print(decision["gap_line"], flush=True)
     except Exception as exc:
