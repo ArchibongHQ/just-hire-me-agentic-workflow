@@ -552,9 +552,17 @@ class App:
         else:
             auth = (f'<form class="inline" method="post" action="/unlock">'
                     f'<input type="hidden" name="csrf" value="{sess["csrf"]}">'
-                    f'<input type="password" name="token" '
+                    # Plain text, not type=password: browsers autofill
+                    # password fields from the password manager and
+                    # overwrite the pasted token. Hints keep managers out.
+                    f'<input type="text" name="token" '
                     f'aria-label="User token" '
-                    f'placeholder="User token" autocomplete="current-password"> '
+                    f'placeholder="Paste user token" '
+                    f'title="Paste the token from jaw.env; spaces around '
+                    f'it are ignored." '
+                    f'autocomplete="off" autocapitalize="none" '
+                    f'spellcheck="false" data-lpignore="true" '
+                    f'data-1p-ignore="true"> '
                     f'<button>Unlock</button></form>')
         def pref_links(param, options, current, label):
             links = "".join(
@@ -2050,11 +2058,17 @@ you would accept.</div>
                 raise ValueError("JAW_USER_TOKEN is not set on this "
                                  "machine, so unlocking is impossible. "
                                  "Set it and restart the UI.")
-            supplied = form.get("token", [""])[0]
+            supplied = form.get("token", [""])[0].strip()
             if not hmac.compare_digest(supplied, self.user_token):
-                self.store.add_event("ui_unlock_refused",
-                                     "Wrong user token at the UI.")
-                raise ValueError("That token does not match. Still locked.")
+                self.store.add_event(
+                    "ui_unlock_refused",
+                    "Wrong user token at the UI (received "
+                    f"{len(supplied)} characters, expected "
+                    f"{len(self.user_token)}).")
+                raise ValueError(
+                    "That token does not match. Still locked. "
+                    f"Received {len(supplied)} characters; the token is "
+                    f"{len(self.user_token)} characters long.")
             sess["unlocked"] = True
             return "/review?ok=Unlocked.+You+can+approve+and+save+now."
         error = self.require_user(handler, form)

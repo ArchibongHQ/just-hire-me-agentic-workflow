@@ -81,6 +81,9 @@ environment only and default to zero paid spend.
 | `savescanresults` | Save email-scan roles. Dedupe by message and company+role. No posting date means ring "unknown". Over 30 days dropped. | list of roles from the scan |
 | `savejobdescription` | Save full job description text and the real posting date found on the page. This is how an alert role earns its ring. | role id, description text, posting date |
 | `saveexternalapplylink` | Record a LinkedIn hunt-only check: the external apply URL found (validated non-LinkedIn), or not-found when the posting offers only an internal apply. | role id, external URL or not-found flag |
+| `setemployerseeds` | Store the employer seed list (company plus ATS plus that ATS's board key). Validated, never guessed: a wrong token fetches another company's board. Seeds expand to fetchable board instances for `runatssweep`. | seeds list, or text plus format json/csv |
+| `getemployerseeds` | Read the stored seeds, their board instances, last run times and honest source health (healthy, degraded, stale, unknown). Empty means no seeds yet. | none |
+| `runatssweep` | Sweep every due employer ATS board through its public endpoint, save real roles with the board's own posting dates, and record source health to a JSONL log. One row per company and title, every city listed. Filters to real product-role titles unless an explicit title list or `filter_titles=false` is passed. Board fetch only with `JAW_ATS_ALLOW_NETWORK=1`; without it the due list returns and nothing is invented. Never approves or applies. | force flag, limit, per-board limit |
 
 ## Pipeline actions
 
@@ -149,7 +152,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 65 tools, the 50 workflow actions, the
+stdio and Streamable HTTP: 66 tools, the 50 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 
