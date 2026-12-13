@@ -35,7 +35,7 @@ FIXTURE = {
 
 
 def run(*argv):
-    proc = subprocess.run([sys.executable, *argv], capture_output=True, text=True)
+    proc = subprocess.run([sys.executable, *argv], capture_output=True, text=True, encoding="utf-8", errors="replace")
     print(proc.stdout.strip() or proc.stderr.strip())
     assert proc.returncode == 0, proc.stderr
 
@@ -53,7 +53,7 @@ def main():
         (tmp / "state.json").write_text(json.dumps(FIXTURE))
         run(str(HERE / "export_bundle.py"), "--from-json", str(tmp / "state.json"),
             "--out", str(tmp / "bundle1.json"))
-        bundle1 = json.loads((tmp / "bundle1.json").read_text())
+        bundle1 = json.loads((tmp / "bundle1.json").read_text(encoding="utf-8"))
         check("export validates", validate(bundle1) == [])
         check("no secret keys in export", find_secret_keys(bundle1) == [])
         check("secret values gone", "SHOULD-NEVER-SHIP" not in json.dumps(bundle1))
@@ -69,7 +69,7 @@ def main():
             "--to-json", str(tmp / "state2.json"))
         run(str(HERE / "export_bundle.py"), "--from-json", str(tmp / "state2.json"),
             "--out", str(tmp / "bundle2.json"))
-        bundle2 = json.loads((tmp / "bundle2.json").read_text())
+        bundle2 = json.loads((tmp / "bundle2.json").read_text(encoding="utf-8"))
         b1, b2 = copy.deepcopy(bundle1), copy.deepcopy(bundle2)
         b1.pop("exported_at"); b2.pop("exported_at")
         check("round-trip is stable (export->import->export)", b1 == b2)
@@ -81,7 +81,7 @@ def main():
         check("strip_secrets() removes it",
               find_secret_keys(strip_secrets(poisoned)) == [])
 
-    template = json.loads((HERE / "template-bundle.json").read_text())
+    template = json.loads((HERE / "template-bundle.json").read_text(encoding="utf-8"))
     check("template bundle validates", validate(template) == [])
     check("template personal fields empty",
           template["profile"]["name"] == "" and template["profile"]["email"] == ""

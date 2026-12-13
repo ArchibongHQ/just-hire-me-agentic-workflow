@@ -279,8 +279,8 @@ def _try_pdf(fmt, source_path, out_dir, timeout=60):
     else:
         return {"status": "not_applicable"}
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return {"status": "failed", "detail": str(exc)[:300]}
     if proc.returncode == 0 and pdf.exists():
@@ -388,7 +388,8 @@ def extract_pdf_text(path):
     if tool:
         try:
             proc = subprocess.run([tool, "-layout", str(path), "-"],
-                                  capture_output=True, text=True, timeout=60)
+                                  capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=60)
             if proc.returncode == 0 and proc.stdout.strip():
                 return {"text": proc.stdout, "method": "pdftotext"}
         except (OSError, subprocess.TimeoutExpired):

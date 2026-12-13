@@ -74,6 +74,11 @@ def _writing_pass(text):
     return mandatory_writing_pass(text, kind="digest")
 
 
+# Fixed offsets for no-DST zones, used when the platform has no IANA
+# tz database (stock Windows ships none and stdlib has no tzdata).
+_FIXED_OFFSETS = {"Africa/Lagos": 1, "UTC": 0, "Etc/UTC": 0}
+
+
 def resolve_timezone(name):
     """ZoneInfo for ``name``, falling back to Africa/Lagos, then UTC."""
     for candidate in (name, DEFAULT_TIMEZONE):
@@ -81,6 +86,9 @@ def resolve_timezone(name):
             try:
                 return ZoneInfo(str(candidate))
             except (ZoneInfoNotFoundError, ValueError, KeyError):
+                if str(candidate) in _FIXED_OFFSETS:
+                    return timezone(
+                        timedelta(hours=_FIXED_OFFSETS[str(candidate)]))
                 continue
     return timezone.utc
 
@@ -142,7 +150,10 @@ def validate_notification_settings(data, current=None):
     try:
         ZoneInfo(tz_name)
     except (ZoneInfoNotFoundError, ValueError, KeyError):
-        raise ValueError(f"unknown timezone: {tz_name!r}")
+        # Missing tz database (stock Windows) is not an unknown name:
+        # accept known fixed-offset zones, reject the rest.
+        if tz_name not in _FIXED_OFFSETS:
+            raise ValueError(f"unknown timezone: {tz_name!r}")
     merged["timezone"] = tz_name
     base_url = str(merged.get("tracker_base_url")
                    or DEFAULT_TRACKER_BASE_URL).strip().rstrip("/")

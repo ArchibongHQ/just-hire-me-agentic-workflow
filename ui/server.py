@@ -2272,6 +2272,30 @@ def _parse_multipart(raw: bytes, content_type: str) -> dict:
     return form
 
 
+def _disposition(filename):
+    """Safe attachment header: ASCII fallback + RFC 5987 UTF-8 name."""
+    import re as _re
+    from urllib.parse import quote as _quote
+    name = str(filename or "download").replace("\\", "/").split("/")[-1]
+    name = _re.sub(r'[<>:"/|?*\x00-\x1f]', "_", name).strip(" .")[:180]
+    if not name or name.split(".")[0].upper() in (
+            "CON", "PRN", "AUX", "NUL",
+            *(f"COM{i}" for i in range(1, 10)),
+            *(f"LPT{i}" for i in range(1, 10))):
+        name = "download-" + (name or "file")
+    ascii_name = name.encode("ascii", "replace").decode().replace('"', "_")
+    return (f'attachment; filename="{ascii_name}"; '
+            f"filename*=UTF-8''{_quote(name)}")
+
+
+def _content_length(headers, cap=10_000_000):
+    """Clamped Content-Length: malformed/negative must not hang a thread."""
+    try:
+        return max(0, min(cap, int(headers.get("Content-Length") or 0)))
+    except (TypeError, ValueError):
+        return 0
+
+
 def make_handler(app):
     class Handler(BaseHTTPRequestHandler):
         new_session = None
@@ -2346,10 +2370,9 @@ def make_handler(app):
                                   "document")
                     return self.send_body(
                         data, ctype,
-                        extra={"Content-Disposition":
-                               "attachment; filename="
-                               + str(stored.get("filename")
-                                     or f"master.{parts_dl[2]}")})
+                        extra={"Content-Disposition": _disposition(
+                               stored.get("filename")
+                               or f"master.{parts_dl[2]}")})
                 if len(parts_dl) == 3 and parts_dl[0] == "packets" \
                         and parts_dl[2] == "cv-file":
                     stored = app.store.get_packet_file(
@@ -2369,10 +2392,8 @@ def make_handler(app):
                           "text/plain; charset=utf-8")
                     return self.send_body(
                         data, ctype,
-                        extra={"Content-Disposition":
-                               "attachment; filename="
-                               + str(stored.get("filename")
-                                     or "Resume.pdf")})
+                        extra={"Content-Disposition": _disposition(
+                               stored.get("filename") or "Resume.pdf")})
                 if path == "/tracker/export.csv":
                     out = io.StringIO()
                     writer = csv.DictWriter(out, fieldnames=TRACKER_FIELDS)
@@ -2423,7 +2444,7 @@ def make_handler(app):
 
         def do_POST(self):
             path = urlparse(self.path).path
-            length = int(self.headers.get("Content-Length") or 0)
+            length = _content_length(self.headers)
             raw = self.rfile.read(length)
             ctype = self.headers.get("Content-Type", "")
             if ctype.startswith("multipart/form-data"):

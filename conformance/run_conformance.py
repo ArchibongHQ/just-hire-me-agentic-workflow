@@ -30,7 +30,7 @@ company, person, and URL in fixtures.json is fictional.
 import argparse
 import json
 import os
-import select
+import queue
 import shlex
 import subprocess
 import sys
@@ -54,11 +54,13 @@ def report(status, step, detail=""):
 
 
 def find_server_command(cli_command):
+    # posix shlex eats backslashes in Windows paths (C:\tools\python.exe)
+    split = lambda c: shlex.split(c, posix=os.name != "nt")  # noqa: E731
     if cli_command:
-        return shlex.split(cli_command), "command line"
+        return split(cli_command), "command line"
     env_cmd = os.environ.get("JAW_MCP_COMMAND")
     if env_cmd:
-        return shlex.split(env_cmd), "JAW_MCP_COMMAND"
+        return split(env_cmd), "JAW_MCP_COMMAND"
     server_dir = PACKAGE / "mcp-server"
     if server_dir.is_dir():
         for name in ("server.py", "main.py", "__main__.py", "jaw_mcp_server.py",
@@ -79,10 +81,21 @@ class StdioClient:
         self.timeout = timeout
         self.proc = subprocess.Popen(
             command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE, text=True, env=env, cwd=str(PACKAGE))
+            stderr=subprocess.PIPE, text=True, encoding="utf-8",
+            errors="replace", env=env, cwd=str(PACKAGE))
         self.next_id = 0
         self.stderr_lines = []
+        self.lines = queue.Queue()
         threading.Thread(target=self._drain_stderr, daemon=True).start()
+        threading.Thread(target=self._drain_stdout, daemon=True).start()
+
+    def _drain_stdout(self):
+        # Reader thread + queue: waiting on pipes with the socket
+        # readiness call is Unix-only (Winsock rejects pipe handles,
+        # WinError 10038).
+        for line in self.proc.stdout:
+            self.lines.put(line)
+        self.lines.put(None)  # EOF sentinel
 
     def _drain_stderr(self):
         for line in self.proc.stderr:
@@ -98,13 +111,15 @@ class StdioClient:
         self._send({"jsonrpc": "2.0", "id": mid, "method": method,
                     "params": params or {}})
         deadline = time.time() + self.timeout
-        while time.time() < deadline:
-            ready, _, _ = select.select([self.proc.stdout], [], [],
-                                        max(0, deadline - time.time()))
-            if not ready:
+        while True:
+            remaining = deadline - time.time()
+            if remaining <= 0:
                 break
-            line = self.proc.stdout.readline()
-            if not line:
+            try:
+                line = self.lines.get(timeout=remaining)
+            except queue.Empty:
+                break
+            if line is None:
                 raise RuntimeError("server closed stdout; stderr: "
                                    + " | ".join(self.stderr_lines[-5:]))
             try:
@@ -128,6 +143,10 @@ class StdioClient:
             self.proc.wait(timeout=5)
         except Exception:  # noqa: BLE001
             self.proc.kill()
+            try:
+                self.proc.wait(timeout=5)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 def tool_payload(resp):
@@ -234,7 +253,7 @@ def main():
     parser.add_argument("--timeout", type=float, default=20)
     args = parser.parse_args()
 
-    fixtures = json.loads((HERE / "fixtures.json").read_text())
+    fixtures = json.loads((HERE / "fixtures.json").read_text(encoding="utf-8"))
     profile = fixtures["profile"]
     now = datetime.now(timezone.utc)
     jobs = []
@@ -541,8 +560,12 @@ def main():
 
 def finish(client, tmp_db):
     client.close()
-    if tmp_db and os.path.exists(tmp_db):
-        os.unlink(tmp_db)
+    if tmp_db:
+        for suffix in ("", "-wal", "-shm"):
+            try:
+                os.unlink(tmp_db + suffix)
+            except OSError:
+                pass  # Windows: file may still be releasing
     passed = sum(1 for s, _ in results if s == "PASS")
     failed = sum(1 for s, _ in results if s == "FAIL")
     skipped = sum(1 for s, _ in results if s == "SKIP")

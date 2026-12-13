@@ -860,13 +860,14 @@ class Store:
 
     def __init__(self, path: Optional[str | Path] = None):
         if path is None:
-            path = os.environ.get("JAW_DB_PATH") or "jaw.db"
+            path = os.environ.get("JAW_DB_PATH") or str(
+                Path(__file__).resolve().parents[2] / "jaw.db")
         self.path = str(path)
         if self.path != ":memory:":
             Path(self.path).expanduser().parent.mkdir(parents=True, exist_ok=True)
             self.path = str(Path(self.path).expanduser())
         self._lock = threading.RLock()
-        raw = sqlite3.connect(self.path, check_same_thread=False)
+        raw = sqlite3.connect(self.path, check_same_thread=False, timeout=30)
         raw.row_factory = sqlite3.Row
         self._conn = _LockedConnection(raw, self._lock)
         self._conn.execute("PRAGMA foreign_keys = ON")

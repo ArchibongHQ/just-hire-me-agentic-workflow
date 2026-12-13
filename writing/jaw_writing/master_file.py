@@ -34,6 +34,7 @@ import copy
 import hashlib
 import io
 import re
+import unicodedata
 import shutil
 import subprocess
 import tempfile
@@ -241,7 +242,16 @@ def clean_resume_filename(candidate_name: str, role_title: str,
                           fmt: str) -> str:
     """First-Last-Role-Resume.pdf style name, plain ASCII, no spaces."""
     def clean(value, limit=None):
-        words = re.findall(r"[A-Za-z0-9]+", str(value or ""))
+        # Transliterate accents (Jose, Lukasz) instead of mangling them.
+        # Letters NFKD does not decompose.
+        extra = str.maketrans({"ł": "l", "Ł": "L", "ø": "o", "Ø": "O",
+                               "đ": "d", "Đ": "D", "æ": "ae", "Æ": "Ae",
+                               "ß": "ss", "þ": "th", "Þ": "Th", "ð": "d"})
+        folded = unicodedata.normalize(
+            "NFKD", str(value or "").translate(extra))
+        folded = "".join(c for c in folded
+                         if not unicodedata.combining(c))
+        words = re.findall(r"[A-Za-z0-9]+", folded)
         if limit:
             words = words[:limit]
         return "-".join(w[:1].upper() + w[1:] for w in words)
@@ -249,7 +259,8 @@ def clean_resume_filename(candidate_name: str, role_title: str,
     name = clean(candidate_name, 3) or "Candidate"
     role = clean(role_title, 5)
     parts = [name] + ([role] if role else []) + ["Resume"]
-    return "-".join(parts) + "." + str(fmt or "pdf").lower()
+    stem = "-".join(parts)[:120].rstrip("-")
+    return stem + "." + str(fmt or "pdf").lower()
 
 
 def _register_namespaces(document_xml: bytes):
@@ -441,7 +452,8 @@ def _convert_docx_to_pdf(data: bytes):
             proc = subprocess.run(
                 [tool, "--headless", "--convert-to", "pdf",
                  "--outdir", folder, str(source)],
-                capture_output=True, text=True, timeout=120)
+                capture_output=True, text=True, encoding="utf-8",
+                errors="replace", timeout=120)
         except (OSError, subprocess.TimeoutExpired):
             return None, tool
         target = Path(folder) / "master.pdf"

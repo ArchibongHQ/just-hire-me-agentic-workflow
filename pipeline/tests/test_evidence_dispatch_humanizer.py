@@ -218,7 +218,7 @@ class HumanizerTest(unittest.TestCase):
             ok, _detail = installer.verify(target / "SKILL.md")
             self.assertFalse(ok)
             saved = json.loads(
-                (target / ".installed.json").read_text())
+                (target / ".installed.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["status"], "offline_fallback")
 
     def test_installer_verify_present_skill(self):

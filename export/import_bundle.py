@@ -25,7 +25,7 @@ def main():
     parser.add_argument("--to-json", help="plain JSON state file instead")
     args = parser.parse_args()
 
-    bundle = strip_secrets(json.loads(Path(args.bundle).read_text()))
+    bundle = strip_secrets(json.loads(Path(args.bundle).read_text(encoding="utf-8")))
     problems = validate(bundle)
     if problems:
         raise SystemExit("Refusing to import invalid bundle:\n- "

@@ -89,7 +89,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.6.0"
+SERVER_VERSION = "0.6.1"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -322,7 +322,7 @@ def load_store_class():
     candidates = []
     env_path = os.environ.get("JAW_STATE_PATH")
     if env_path:
-        candidates.append(Path(env_path))
+        candidates.append(Path(os.path.expandvars(env_path)).expanduser())
     here = Path(__file__).resolve().parent
     candidates.append(here.parent / "state")
     candidates.append(here / "state")
@@ -1487,8 +1487,10 @@ def run_checklist(ctx, job: dict, packet: dict):
                     knockouts.append(question)
                 if question and row.get("answer"):
                     knockout_answers[question] = row["answer"]
-        except Exception:
-            pass
+        except Exception as exc:  # noqa: BLE001
+            # Fail closed: a store error must not read as zero questions.
+            knockouts.append(
+                f"knockout answers unverified (store error: {exc})")
     unanswered = [q for q in knockouts
                   if str(q) not in knockout_answers
                   and not (isinstance(q, dict)
@@ -1812,17 +1814,13 @@ def set_status(ctx, job, status, decided_by="automation", **fields):
     job["status"] = status
     job["updated_at"] = iso_now()
     job.update(fields)
-    try:
-        ctx.db.set_job_status(job.get("id"), status, decided_by)
-    except PermissionError:
-        raise
-    except Exception:
-        pass
-    # Persist extra fields too; harmless if the store already saved status.
+    # Never report a status the store did not persist: a failed write
+    # on the approval path must surface, not diverge silently.
+    ctx.db.set_job_status(job.get("id"), status, decided_by)
     try:
         ctx.db.update_job(job)
-    except Exception:
-        pass
+    except Exception as exc:  # noqa: BLE001
+        job["persist_warning"] = f"extra fields not saved: {exc}"
     return job
 
 
@@ -2226,7 +2224,7 @@ def load_runner():
     here = Path(__file__).resolve().parent
     candidates = []
     if os.environ.get("JAW_RUNNER_PATH"):
-        candidates.append(Path(os.environ["JAW_RUNNER_PATH"]))
+        candidates.append(Path(os.path.expandvars(os.environ["JAW_RUNNER_PATH"])).expanduser())
     candidates += [here.parent / "runner", here / "runner"]
     for cand in candidates:
         if cand.exists() and str(cand) not in sys.path:
@@ -3496,7 +3494,7 @@ def load_mcp_extras():
     here = Path(__file__).resolve().parent
     candidates = []
     if os.environ.get("JAW_PLATFORM_PATH"):
-        candidates.append(Path(os.environ["JAW_PLATFORM_PATH"]))
+        candidates.append(Path(os.path.expandvars(os.environ["JAW_PLATFORM_PATH"])).expanduser())
     candidates += [here.parent, here]
     for cand in candidates:
         if (cand / "jaw_platform" / "mcp_extras.py").exists():
@@ -3596,7 +3594,7 @@ def load_provider_service():
     here = Path(__file__).resolve().parent
     candidates = []
     if os.environ.get("JAW_PROVIDERS_PATH"):
-        candidates.append(Path(os.environ["JAW_PROVIDERS_PATH"]))
+        candidates.append(Path(os.path.expandvars(os.environ["JAW_PROVIDERS_PATH"])).expanduser())
     candidates += [here.parent, here]
     for cand in candidates:
         if (cand / "providers" / "service.py").exists():
@@ -4590,6 +4588,13 @@ class McpServer:
 def serve_stdio(server: McpServer, instream=None, outstream=None):
     instream = instream or sys.stdin
     outstream = outstream or sys.stdout
+    # MCP clients send UTF-8; stock Windows stdin decodes cp1252 and
+    # mojibakes or crashes on non-ASCII JSON.
+    for stream in (instream, outstream):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError, OSError):
+            pass
     for line in instream:
         line = line.strip()
         if not line:
@@ -4606,6 +4611,13 @@ def serve_stdio(server: McpServer, instream=None, outstream=None):
             outstream.write(json.dumps(response, default=str) + "\n")
             outstream.flush()
 
+
+def _content_length(headers, cap=10_000_000):
+    """Clamped Content-Length: malformed/negative must not hang a thread."""
+    try:
+        return max(0, min(cap, int(headers.get("Content-Length") or 0)))
+    except (TypeError, ValueError):
+        return 0
 
 def make_http_handler(server: McpServer):
     class Handler(BaseHTTPRequestHandler):
@@ -4634,7 +4646,7 @@ def make_http_handler(server: McpServer):
             if urlparse(self.path).path != "/mcp":
                 self._send_json(404, {"error": "not found; use POST /mcp"})
                 return
-            length = int(self.headers.get("Content-Length") or 0)
+            length = _content_length(self.headers)
             raw = self.rfile.read(length) if length else b""
             try:
                 message = json.loads(raw.decode("utf-8"))
@@ -4666,7 +4678,7 @@ def serve_http(server: McpServer, host: str, port: int):
 def build_server(db_path=None, user_token=None) -> McpServer:
     store_cls = load_store_class()
     path = db_path or os.environ.get("JAW_DB_PATH") or str(
-        Path(__file__).resolve().parent / "jaw.db")
+        Path(__file__).resolve().parent.parent / "jaw.db")
     token = user_token if user_token is not None else os.environ.get(
         "JAW_USER_TOKEN", "")
     return McpServer(Context(StoreAdapter(store_cls(path)), token))

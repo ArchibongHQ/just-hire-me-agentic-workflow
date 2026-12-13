@@ -39,6 +39,10 @@ from self_improve import (audit_filter_decisions,  # noqa: E402
 
 
 def main(argv=None):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError, OSError):
+        pass
     parser = argparse.ArgumentParser(
         description="Daily self-improvement loop.")
     parser.add_argument("--db", default=None,

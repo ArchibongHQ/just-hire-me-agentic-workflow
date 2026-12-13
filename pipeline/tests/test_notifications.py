@@ -408,7 +408,7 @@ class TestCliDrain(NotificationCase):
         return subprocess.run(
             [sys.executable, str(ROOT / "tools" / "notifications.py"),
              "--db", self.db_path, *args],
-            capture_output=True, text=True, timeout=60)
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
 
     def test_list_drain_mark_sent(self):
         job_id = self.make_job()
