@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.6.1](https://img.shields.io/badge/status-v0.6.1-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.6.2](https://img.shields.io/badge/status-v0.6.2-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -88,10 +88,21 @@ the first hunt until you confirm.
 - **Uploads your master file, design intact.** Share your CV as PDF
   and Word (DOCX) and both twins are stored as uploaded. Each
   packet uploads the exact file built from your master, named
-  First-Last-Role-Resume: with a DOCX, supported keywords are
-  edited into the words inside your file, styles and layout
-  untouched (styles.xml byte-identical, headings verbatim). With a
-  PDF only, your PDF uploads unchanged, hash equal to the master,
+  First-Last-Role-Resume. PDF uploads by default: supported
+  keywords are edited into the words inside your DOCX, styles and
+  layout untouched (styles.xml byte-identical, headings verbatim),
+  and the tailored DOCX converts to PDF for the upload. The DOCX
+  itself uploads only when a form asks for Word or DOCX only.
+  Conversion is verified first: the converted PDF must match your
+  master page count exactly, because a missing font silently
+  reflows a CV onto extra pages. A Garamond CV converts with the
+  bundled EB Garamond substitute (open font licence, metrics set
+  to keep the layout), so it holds its page count on hosts
+  without Garamond. A mismatched conversion never
+  uploads; your exact PDF master goes up instead, flagged, with
+  keywords in the cover letter, and with no PDF twin the packet
+  blocks. With a PDF only, your PDF uploads unchanged, hash equal
+  to the master,
   keywords go in the cover letter and answers, and the packet is
   flagged to upload the DOCX twin for in-file tailoring. A plain
   regenerated substitute never ships: a packet file under a quarter
@@ -821,9 +832,9 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.6.1 (726 unit tests): writing gate 6, windows compat 8, state 40,
-MCP server 57, UI 25, email 23, runner 18, scoring 85, writing 76,
-discovery 60, pipeline 139, jaw_platform 21, providers 159,
+Test counts at v0.6.2 (733 unit tests): writing gate 6, windows compat 8, state 40,
+MCP server 57, UI 25, email 23, runner 18, scoring 85, writing 80,
+discovery 60, pipeline 142, jaw_platform 21, providers 159,
 self_improve 9, plus the export
 round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and

@@ -16,9 +16,12 @@ Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
 - Tailoring refuses roles the user has not approved and
   country-restricted roles. Tailoring is add-only. The master CV
   file the user uploaded (PDF and/or DOCX twins) is the design:
-  packets carry the exact tailored file built from it, words edited
-  inside the DOCX or the PDF master bytes unchanged with a flag,
-  never a plain re-render. A text fallback is labelled and needs
+  packets carry the exact tailored file built from it. PDF uploads
+  by default (words edited inside the DOCX, converted to PDF,
+  page count verified against the master; a conversion page
+  mismatch falls back to the exact PDF master flagged or blocks);
+  DOCX uploads only when the form asks for Word or DOCX only.
+  Never a plain re-render. A text fallback is labelled and needs
   the user consent setting allow_text_fallback (default false).
 - Sending refuses packets that fail the 16-item checklist.
 - One agent per application. Every approved application creates its
@@ -89,7 +92,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.6.1"
+SERVER_VERSION = "0.6.2"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5

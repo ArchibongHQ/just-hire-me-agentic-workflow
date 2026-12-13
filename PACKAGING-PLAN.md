@@ -286,16 +286,21 @@ profile, lists, benchmark, hunt times, and approval mode.
   flags). DOCX tailoring edits only word/document.xml text runs:
   supported keywords join the expertise or skills section in the
   neighbouring run style, every other zip entry byte-identical,
-  styles.xml included, headings verbatim, removed: nothing. A
-  PDF-only vacancy with a DOCX master converts via LibreOffice
-  when installed. PDF master only uploads unchanged with the flag
+  styles.xml included, headings verbatim, removed: nothing. PDF
+  uploads by default (PDF accepted or formats unspecified): the
+  tailored DOCX converts via LibreOffice when installed and the
+  converted page count must match the master exactly, or the
+  exact PDF master uploads flagged and the packet blocks with
+  no PDF twin. DOCX uploads only for a Word or DOCX only form.
+  PDF master only uploads unchanged with the flag
   "PDF master uploaded unchanged, keywords in cover
   letter/answers, upload DOCX twin for in-file tailoring." No
   master file means a labelled text fallback only under the user
   consent setting allow_text_fallback (default false, user-only).
 - Checklist item 3 (still 16) gates the file: same format family
-  or converter proof, headings verbatim, pages equal or flagged
-  over-length, hash lineage recorded, under 25 percent of a
+  or converter proof, headings verbatim, converted pages exactly
+  equal to the master (a conversion page mismatch hard-fails),
+  hash lineage recorded, under 25 percent of a
   formatted master byte size hard-fails, text re-render fails
   whenever a master file exists. The runner refuses a text
   re-render or hash mismatch before navigation and hashes the
