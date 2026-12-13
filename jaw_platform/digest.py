@@ -80,7 +80,8 @@ class DigestConfig:
 
 
 def build_digest(jobs, packets=None, config=None, since=None, now=None,
-                 headline="Job search digest"):
+                 headline="Job search digest", missed_hunts=None,
+                 cost_line=""):
     """Build one digest. ``since`` (ISO str) bounds the 'new' count."""
     jobs = jobs or []
     config = config or DigestConfig()
@@ -124,6 +125,13 @@ def build_digest(jobs, packets=None, config=None, since=None, now=None,
     template = Template(config.template) if config.template \
         else DEFAULT_TEMPLATE
     text = template.safe_substitute(values)
+    if cost_line:
+        text += "\n\n" + cost_line
+    if missed_hunts:
+        text += ("\n\nHunts missed today: "
+                 + ", ".join(missed_hunts)
+                 + ". One catch-up hunt runs at next start, inside "
+                   "source rate caps.")
     # Mandatory writing pass on every digest, custom templates included.
     text = _writing_pass(text, kind="digest")["text"]
     subject = _writing_pass(

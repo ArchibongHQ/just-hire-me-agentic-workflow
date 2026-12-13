@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.6.3](https://img.shields.io/badge/status-v0.6.3-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.6.4](https://img.shields.io/badge/status-v0.6.4-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -563,7 +563,7 @@ python3 tools/install_humanizer.py --verify-only
 export JAW_DB_PATH="$HOME/just-hire-me.db"
 export JAW_USER_TOKEN='choose-a-long-token-only-you-know'
 python3 conformance/run_conformance.py --http-port 8765   # prove the contract
-./mcp-server/run.sh                                       # stdio; set JAW_HTTP_PORT for HTTP
+./mcp-server/run.sh                                       # stdio, the one default; JAW_TRANSPORT=http opts into HTTP
 
 # 2. The board
 python3 ui/server.py        # http://127.0.0.1:8766
@@ -583,6 +583,18 @@ py -3 conformance\run_conformance.py --http-port 8765
 .\mcp-server\run.bat        # or: powershell -ExecutionPolicy Bypass -File .\mcp-server\run.ps1
 py -3 ui\server.py          # http://127.0.0.1:8766
 ```
+
+Autostart (optional, opt-in): the board can start at logon and
+restart itself if it dies or stops answering its health ping, with
+capped backoff and an off switch in Settings. See
+[autostart/README.md](autostart/README.md) for the Windows Task
+Scheduler, macOS launchd and Linux systemd installers.
+
+Backups are local only: a nightly consistent copy beside the
+database, newest 14 kept, weekly vacuum, restore checked before it
+lands. The autostart supervisor runs it when due, or run
+`python3 tools/backup.py` from cron or Task Scheduler. Restore with
+`python3 tools/backup.py --restore backups/jaw-backup-YYYY-MM-DD.db`.
 
 Then follow [SETUP-AGENTS.md](SETUP-AGENTS.md) for your agent family,
 or [SETUP-MUSE.md](SETUP-MUSE.md) inside Muse. Try the board with
@@ -832,7 +844,8 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.6.3 (734 unit tests): writing gate 6, windows compat 8, state 40,
+Test counts at v0.6.4 (783 unit tests): writing gate 6, windows compat 8,
+autostart 10, catch-up 11, backup 5, secret lock-down 5, transport 6, source health 4, CI workflow 2, prune 3, cost log 3, state 40,
 MCP server 57, UI 25, email 23, runner 18, scoring 85, writing 81,
 discovery 60, pipeline 142, jaw_platform 21, providers 159,
 self_improve 9, plus the export

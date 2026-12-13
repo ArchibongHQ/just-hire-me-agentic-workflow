@@ -1167,9 +1167,43 @@ master file held packets always use it)</label>
         parts.append(pager)
         return "".join(parts)
 
+    def source_health_card(self):
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+            from discovery.health import source_health_rows
+            rows = source_health_rows(
+                self.store.list_scan_runs(limit=500))
+        except Exception:
+            rows = []
+        if not rows:
+            return ('<div class="card"><h3>Source health</h3>'
+                    '<div class="meta">No source has run yet. Health '
+                    'appears here after the first hunt, with last-run '
+                    'times and stale labels.</div></div>')
+        table_rows = []
+        for row in rows:
+            chip = {"fresh": "good", "stale": "warn",
+                    "failed": "warn"}.get(row["label"], "warn")
+            table_rows.append([
+                esc(row["source"]),
+                f'<span class="chip {chip}">{esc(row["label"])}</span>',
+                esc(row["last_run"][:16].replace("T", " ")),
+                esc(row["found_count"] if row["found_count"] is not None
+                    else "not recorded"),
+                esc(row["summary"])])
+        return ('<div class="card"><h3>Source health</h3>'
+                '<div class="meta">Last run per source. Fresh means '
+                'within 26 hours. Stale or failed sources are named, '
+                'never silently dropped.</div>'
+                + self._stack_table(
+                    ["Source", "Health", "Last run (UTC)", "Found",
+                     "Note"], table_rows)
+                + "</div>")
+
     def providers(self, handler):
         if provider_service is None:
-            body = ('<h2>Providers</h2><div class="card">Provider '
+            body = ('<h2>Providers</h2>' + self.source_health_card()
+                    + '<div class="card">Provider '
                     'package unavailable next to this UI; no '
                     'capability data was computed or faked.</div>')
             return self.page(handler, "Providers", body, "providers")
@@ -1200,6 +1234,7 @@ master file held packets always use it)</label>
                 esc(row["free_tier"]), esc(row["unlocks"]),
                 connect + (f'<div class="meta">{esc(row["key_env"])}'
                            f'</div>' if row.get("key_env") else "")])
+        body.append(self.source_health_card())
         body.append('<div class="card"><h3>Capability table</h3>'
                     + self._stack_table(
                         ["Provider", "Status", "Capabilities",
@@ -1832,6 +1867,32 @@ Webhook (POST each alert to a URL)</option>
  placeholder="http://localhost:8766">
 <br><button>Save submission alerts</button></form></div>
 
+<div class="card"><h3>Autostart</h3>
+<div class="meta">Start the board at logon and restart it if it dies
+or stops answering. Install once from the autostart folder:
+Windows install-windows.ps1, macOS install-macos.sh, Linux
+install-linux.sh. This switch is the off switch: OFF stops the
+supervisor and it restarts nothing. Currently:
+<b>{"ON" if store.get_setting('autostart_enabled', True) is not False else "OFF"}</b>.</div>
+<form method="post" action="/settings/autostart">
+<input type="hidden" name="csrf" value="{csrf}">
+<label><input type="checkbox" name="enabled" value="1"
+{"checked" if store.get_setting('autostart_enabled', True) is not False else ""}>
+Autostart ON</label>
+<br><button>Save autostart</button></form></div>
+
+<div class="card"><h3>Secret file and token rotation</h3>
+<div class="meta">Your approval token lives in your environment or
+in jaw.env beside the package. That file must be readable by you
+only: the installers lock it (mode 600, or a user-only Windows ACL),
+and python3 tools/lock_secrets.py re-locks it any time.
+Rotate your user token when a machine or agent changes hands, or a
+token may have leaked: 1. Generate a new long random token.
+2. Put it in jaw.env or your environment as JAW_USER_TOKEN, replacing
+the old value. 3. Restart the board and the MCP server. The old
+token stops working at restart. 4. Re-lock jaw.env. Never paste a
+token into chat, a commit, or a screenshot.</div></div>
+
 <div class="card"><h3>Voice sample</h3>
 <div class="meta">Paste 2 to 3 paragraphs of your own writing. The
 humanizer matches its sentence length, word choice and openings in
@@ -2120,6 +2181,15 @@ you would accept.</div>
             return "/settings?ok=Mode+and+hunt+times+saved."
         if path == "/settings/automatic-applications":
             return self.save_automatic_applications(form)
+        if path == "/settings/autostart":
+            enabled = form.get("enabled", [""])[0] == "1"
+            self.store.set_setting("autostart_enabled", enabled)
+            self.store.add_event(
+                "autostart_setting",
+                "Autostart " + ("ON" if enabled else "OFF")
+                + " by the user in Settings.")
+            return ("/settings?ok=Autostart+"
+                    + ("ON." if enabled else "OFF."))
         if path == "/settings/notifications":
             data = {
                 "enabled": form.get("enabled", [""])[0] == "1",
@@ -2340,6 +2410,10 @@ def make_handler(app):
         def do_GET(self):
             path = urlparse(self.path).path
             try:
+                if path == "/health":
+                    return self.send_body(
+                        json.dumps({"ok": True}),
+                        "application/json")
                 if path in ("/", ""):
                     return self.redirect("/review")
                 if path == "/review":

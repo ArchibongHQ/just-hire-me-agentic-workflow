@@ -1,0 +1,37 @@
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.12"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: PDF tools (Ubuntu)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq poppler-utils libreoffice-writer
+      - name: Unit tests (core suites)
+        shell: bash
+        run: |
+          for d in tests state/tests mcp-server/tests ui/tests \
+                   email/tests scoring/tests writing/tests \
+                   discovery/tests pipeline/tests jaw_platform/tests \
+                   providers/tests self_improve/tests; do
+            echo "== $d"
+            python -m unittest discover -s "$d" || exit 1
+          done
+      - name: Export round-trip
+        run: python export/test_roundtrip.py
+      - name: Conformance against the real MCP server
+        run: python conformance/run_conformance.py --http-port 8765

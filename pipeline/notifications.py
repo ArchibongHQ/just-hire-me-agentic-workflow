@@ -219,8 +219,13 @@ def format_submitted_time(value, tz_name=DEFAULT_TIMEZONE):
         return "time not recorded"
     zone = resolve_timezone(tz_name)
     local = stamp.astimezone(zone)
-    label = local.strftime("%d %b %Y, %H:%M %Z")
     name = getattr(zone, "key", str(tz_name or DEFAULT_TIMEZONE))
+    abbrev = local.strftime("%Z")
+    # Windows without tzdata falls back to a fixed offset whose
+    # abbreviation is UTC+01:00. Lagos is WAT year round; say so.
+    if name == "Africa/Lagos" and abbrev.startswith("UTC"):
+        abbrev = "WAT"
+    label = local.strftime("%d %b %Y, %H:%M") + f" {abbrev}"
     return f"{label} ({name})"
 
 

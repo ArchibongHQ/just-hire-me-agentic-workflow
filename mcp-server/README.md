@@ -37,7 +37,7 @@ Streamable HTTP (`POST /mcp`, JSON-RPC 2.0; `GET /health` for checks):
 
 ```sh
 JAW_DB_PATH=/path/to/jaw.db JAW_USER_TOKEN='choose-a-long-secret' \
-  JAW_HTTP_PORT=8765 python3 -m server
+  JAW_TRANSPORT=http JAW_HTTP_PORT=8765 python3 -m server
 # equivalent: python3 -m server --http 8765
 ```
 
@@ -47,7 +47,8 @@ JAW_DB_PATH=/path/to/jaw.db JAW_USER_TOKEN='choose-a-long-secret' \
 |---|---|
 | `JAW_DB_PATH` | SQLite database path. Default: `jaw.db` beside `server.py`. |
 | `JAW_USER_TOKEN` | Secret the user sets. User-only tools require it (see below). If unset, user-only tools refuse everything. |
-| `JAW_HTTP_PORT` | If set, serve Streamable HTTP on this port instead of stdio. |
+| `JAW_TRANSPORT` | Transport. Default `stdio`, the one default. Set `http` to opt into Streamable HTTP explicitly; a warning prints at startup. |
+| `JAW_HTTP_PORT` | HTTP port, used only with `JAW_TRANSPORT=http`. Setting it alone changes nothing. |
 | `JAW_HTTP_HOST` | HTTP bind host. Default `127.0.0.1`. Keep it local unless you put your own auth in front. |
 | `JAW_STATE_PATH` | Folder containing the `jaw_state` package, if not at `../state/`. |
 | `JAW_RUNNER` | Set to `off` to disable the submission runner. Sends then record `runner_not_installed` plainly and roles stay ready. |
@@ -106,8 +107,10 @@ Claude Code (`.mcp.json` in your project, stdio):
 }
 ```
 
-Generic MCP client over HTTP (start the server with `JAW_HTTP_PORT`
-first):
+Generic MCP client over HTTP (start the server with
+`JAW_TRANSPORT=http JAW_HTTP_PORT=8765` first). Warning: HTTP has
+no auth of its own. Keep it on 127.0.0.1 or put your own auth in
+front. A non-local host is refused without `JAW_HTTP_ALLOW_REMOTE=1`:
 
 ```json
 {

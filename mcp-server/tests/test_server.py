@@ -446,6 +446,7 @@ class TestTransports(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             env = subprocess_env(tmp)
             env["JAW_HTTP_PORT"] = "18765"
+            env["JAW_TRANSPORT"] = "http"
             proc = subprocess.Popen(
                 [sys.executable, "-m", "server"], cwd=SERVER_DIR, env=env,
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")

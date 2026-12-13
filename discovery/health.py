@@ -179,3 +179,41 @@ def evaluate_health(records, *, cadence_hours=None, now=None,
             last_success["jobs_found"] if last_success else None,
         "reason": reason,
     }
+
+
+STALE_AFTER_HOURS = 26
+
+
+def source_health_rows(scan_runs, now=None):
+    """One row per source from scan runs: last run, label, found count.
+
+    Labels: fresh (ran within 26 hours), stale (older), failed (last
+    run failed). Sources with no runs produce no row; the tab says so
+    plainly instead of implying health.
+    """
+    now = _parse(now) or datetime.now(timezone.utc)
+    latest = {}
+    for run in scan_runs or []:
+        source = run.get("source") or "unknown"
+        moment = _parse(run.get("started_at") or run.get("created_at"))
+        if moment is None:
+            continue
+        if source not in latest or moment > latest[source][0]:
+            latest[source] = (moment, run)
+    rows = []
+    for source in sorted(latest):
+        moment, run = latest[source]
+        status = str(run.get("status") or "")
+        if status in ("failed", "error"):
+            label = "failed"
+        elif now - moment > timedelta(hours=STALE_AFTER_HOURS):
+            label = "stale"
+        else:
+            label = "fresh"
+        rows.append({
+            "source": source, "label": label, "status": status,
+            "last_run": moment.astimezone(timezone.utc).isoformat(),
+            "found_count": run.get("found_count"),
+            "summary": run.get("summary") or "",
+        })
+    return rows
