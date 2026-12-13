@@ -4687,18 +4687,58 @@ def build_server(db_path=None, user_token=None) -> McpServer:
     return McpServer(Context(StoreAdapter(store_cls(path)), token))
 
 
-def main(argv=None):
-    argv = list(sys.argv[1:] if argv is None else argv)
-    port = os.environ.get("JAW_HTTP_PORT") or ""
-    host = os.environ.get("JAW_HTTP_HOST", "127.0.0.1")
+HTTP_WARNING = (
+    "WARNING: HTTP transport is on by explicit opt-in. It has no auth "
+    "of its own: anyone who can reach the port can call tools. Keep "
+    "it on 127.0.0.1, or put your own auth in front. Stdio is the "
+    "default transport and needs no port.")
+
+
+def choose_transport(argv, env):
+    """One transport. Stdio by default; HTTP only on explicit opt-in
+    (--http flag or JAW_TRANSPORT=http). A port alone never switches."""
+    argv = list(argv or [])
+    env = dict(env or {})
+    host = env.get("JAW_HTTP_HOST", "127.0.0.1")
+    if "--stdio" in argv:
+        return {"transport": "stdio", "host": host, "port": None,
+                "warning": ""}
+    port = None
+    explicit = False
     if "--http" in argv:
         idx = argv.index("--http")
-        port = argv[idx + 1] if idx + 1 < len(argv) else "8765"
-    if "--stdio" in argv:
-        port = ""
+        port = int(argv[idx + 1]) if idx + 1 < len(argv) else 8765
+        explicit = True
+    elif str(env.get("JAW_TRANSPORT", "")).lower() == "http":
+        port = int(env.get("JAW_HTTP_PORT") or 8765)
+        explicit = True
+    if not explicit:
+        warning = ""
+        if env.get("JAW_HTTP_PORT"):
+            warning = ("JAW_HTTP_PORT is set but ignored: stdio is the "
+                       "default transport. Set JAW_TRANSPORT=http to "
+                       "opt into HTTP explicitly.")
+        return {"transport": "stdio", "host": host, "port": None,
+                "warning": warning}
+    if host not in ("127.0.0.1", "localhost", "::1") and \
+            env.get("JAW_HTTP_ALLOW_REMOTE") != "1":
+        return {"transport": "refused", "host": host, "port": port,
+                "warning": HTTP_WARNING + f" Refusing non-local host "
+                           f"{host} without JAW_HTTP_ALLOW_REMOTE=1."}
+    return {"transport": "http", "host": host, "port": port,
+            "warning": HTTP_WARNING}
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    choice = choose_transport(argv, os.environ)
+    if choice["warning"]:
+        print(choice["warning"], file=sys.stderr)
+    if choice["transport"] == "refused":
+        return 2
     server = build_server()
-    if port:
-        serve_http(server, host, int(port))
+    if choice["transport"] == "http":
+        serve_http(server, choice["host"], choice["port"])
     else:
         serve_stdio(server)
     return 0

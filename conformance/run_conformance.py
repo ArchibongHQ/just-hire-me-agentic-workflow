@@ -533,7 +533,8 @@ def main():
 
         # 11. HTTP transport, if a port was set
         if args.http_port:
-            http_env = dict(env, JAW_HTTP_PORT=str(args.http_port))
+            http_env = dict(env, JAW_HTTP_PORT=str(args.http_port),
+                            JAW_TRANSPORT="http")
             http_proc = subprocess.Popen(
                 command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL, env=http_env, cwd=str(PACKAGE))

@@ -563,7 +563,7 @@ python3 tools/install_humanizer.py --verify-only
 export JAW_DB_PATH="$HOME/just-hire-me.db"
 export JAW_USER_TOKEN='choose-a-long-token-only-you-know'
 python3 conformance/run_conformance.py --http-port 8765   # prove the contract
-./mcp-server/run.sh                                       # stdio; set JAW_HTTP_PORT for HTTP
+./mcp-server/run.sh                                       # stdio, the one default; JAW_TRANSPORT=http opts into HTTP
 
 # 2. The board
 python3 ui/server.py        # http://127.0.0.1:8766
