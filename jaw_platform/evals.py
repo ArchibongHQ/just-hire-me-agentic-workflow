@@ -40,7 +40,9 @@ LABELLED_CASES = [
      "profile": _PROFILE, "expect": {"band": "skip", "max_score": 0}},
     {"id": "fit-country-restricted", "kind": "scoring",
      "job": {"id": 3, "title": "Data Analyst", "company": "Acme",
-             "description": _LONG_DESC, "location": "Elsewhere City",
+             "description": _LONG_DESC + " US citizens only. "
+             "No visa sponsorship.",
+             "location": "Elsewhere City",
              "eligibility": "country_restricted",
              "posted_at": "2026-01-14"},
      "profile": _PROFILE, "expect": {"band": "skip", "max_score": 34}},

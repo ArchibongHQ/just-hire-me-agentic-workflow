@@ -397,6 +397,26 @@ user chose, and `list_pending_notifications` shows zero waiting
 before the first hunt. Historical and backfilled submissions never
 alert; only new live successes do.
 
+## Step 11d: Wire the daily self-improvement pass
+
+Create one goal-owned daily cron in the user's timezone
+(Africa/Lagos for the shipped example), once a day after the last
+hunt, with this body:
+
+> Run the Just Hire Me daily self-improvement pass. Call the
+> self_improve_run MCP tool with apply_fixes=true (or run
+> python3 tools/self_improve.py run --apply-fixes). Read the
+> report. If needs_attention is true, or any safe fix was applied,
+> or any escalation needs a product decision, send the user the
+> report summary with the proposals and the exact decision needed.
+> Otherwise write only the one_line_log to the activity log and
+> send nothing. Never change approval rules, the
+> automatic-applications toggle, the 16-item checklist, or any
+> safety rule. Safe fixes inside the documented bounds only.
+
+Rules and bounds live in SELF-IMPROVE.md. Report only when action
+or a decision is needed; a quiet day is one log line.
+
 ## Step 12: Final report. First hunt only on confirmation
 
 Report, in plain lines:

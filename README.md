@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.5.1](https://img.shields.io/badge/status-v0.5.1-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.6.0](https://img.shields.io/badge/status-v0.6.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -67,6 +67,17 @@ the first hunt until you confirm.
   you apply. Tags: home country, your region, worldwide, relocation
   with sponsorship, country-restricted, unclear. Unclear stays visible
   for your call. Eligibility is never guessed.
+- **Improves itself daily, safely.** One pass a day measures the
+  funnel, triages blockers by frequency times impact, audits filter
+  decisions against your approvals and skips, and proposes changes.
+  Safe fixes inside documented bounds apply only when asked, each
+  logged and reversible. Approval rules never change. Legit roles
+  stay in Review: unclear eligibility never hard-filters, a country
+  restriction needs explicit evidence in the posting, product title
+  variants (Growth PM, Head of Product, Product Owner) count, pay
+  under your floor flags instead of filtering unless far below, and
+  keyword lists match exact phrases. See
+  [SELF-IMPROVE.md](SELF-IMPROVE.md).
 - **Tailors your resume by adding only.** True keywords are added,
   existing lines are reworded to carry them, and nothing is ever
   removed from your master resume. The proof is hard: every master
@@ -501,7 +512,7 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 54 MCP tools (stdio + Streamable HTTP), 41 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 63 MCP tools (stdio + Streamable HTTP), 50 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
@@ -515,7 +526,8 @@ The pieces, and who drives them:
 | `email/` | Email lane: IMAP alert scan and confirmation checks for Outlook, Yahoo, self-hosted mail. | Your agent |
 | `conformance/` | Mock MCP client harness plus one install-test script per agent family. | Setup |
 | `export/` | Secret-free JSON bundle export/import with evidence manifest and dispatch records, plus a template bundle. |
-| `tools/` | Humanizer skill installer (verified download, labelled offline fallback), submission-alert drain (`tools/notifications.py list/drain/mark-sent/send-webhook`), screenshot capture on fictional data. | You / your agent |
+| `tools/` | Humanizer skill installer (verified download, labelled offline fallback), submission-alert drain (`tools/notifications.py list/drain/mark-sent/send-webhook`), daily self-improvement CLI (`tools/self_improve.py report/run/calibrate/audit`), screenshot capture on fictional data. | You / your agent |
+| `self_improve/` | Daily self-improvement loop: metrics, blocker triage, filter audit, bounded calibration, safe fixes with an outcomes log. See [SELF-IMPROVE.md](SELF-IMPROVE.md). | Your agent |
 
 Rules live in [RULEBOOK.md](RULEBOOK.md). Daily practice lives in
 [AGENT-MANUAL.md](AGENT-MANUAL.md). The tool contract lives in
@@ -789,6 +801,7 @@ python3 -m unittest discover -s discovery/tests -v    # source adapters (offline
 python3 -m unittest discover -s pipeline/tests -v     # consent, preflight, follow-up
 python3 -m unittest discover -s jaw_platform/tests -v # extra tools, digest, evals
 python3 -m unittest discover -s providers/tests -v    # providers, tables, pivot rule
+python3 -m unittest discover -s self_improve/tests -v # daily self-improvement loop
 python3 export/test_roundtrip.py                      # export/import
 python3 conformance/run_conformance.py --http-port 8765
 ```
@@ -797,9 +810,10 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.5.1 (678 unit tests): writing gate 6, state 40,
-MCP server 49, UI 25, email 23, runner 18, scoring 62, writing 76,
-discovery 60, pipeline 139, jaw_platform 21, providers 159, plus the export
+Test counts at v0.6.0 (718 unit tests): writing gate 6, state 40,
+MCP server 57, UI 25, email 23, runner 18, scoring 85, writing 76,
+discovery 60, pipeline 139, jaw_platform 21, providers 159,
+self_improve 9, plus the export
 round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail

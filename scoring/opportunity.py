@@ -192,14 +192,20 @@ def verification_status(job: dict) -> str:
 
 
 def dedupe_key(job: dict) -> Optional[str]:
-    """Identity for duplicate detection: canonical URL, else
-    normalised company + title. None when neither is usable."""
+    """Identity for duplicate detection.
+
+    Canonical URL first. Without a URL, company + title + location,
+    so two distinct openings with the same title at one company in
+    different places are never merged. None when unusable.
+    """
     url = job.get("canonical_url") or canonicalize_url(
         job.get("apply_url") or job.get("job_url"))
     if url:
         return "url:" + url
-    company = re.sub(r"\W+", " ", str(job.get("company") or "")).strip().lower()
-    title = re.sub(r"\W+", " ", str(job.get("title") or "")).strip().lower()
+    def norm(value):
+        return re.sub(r"\W+", " ", str(value or "")).strip().lower()
+    company, title = norm(job.get("company")), norm(job.get("title"))
+    location = norm(job.get("location"))
     if company and title:
-        return f"ct:{company}|{title}"
+        return f"ct:{company}|{title}|{location}"
     return None

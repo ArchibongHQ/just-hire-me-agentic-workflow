@@ -28,6 +28,7 @@ Pure functions over plain dicts. No network, no state.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
@@ -204,13 +205,43 @@ def _first(job, *keys):
     return None
 
 
-def _keyword_hit(job, keywords):
-    haystack = " ".join(str(_first(job, k) or "") for k in (
-        "title", "role", "company", "job_description", "description",
-        "location")).casefold()
-    for keyword in keywords:
-        if keyword and keyword.casefold() in haystack:
-            return keyword
+def _keyword_hit(job, keywords, kind="blacklist"):
+    """Exact-phrase match on word boundaries (v0.6.0).
+
+    Whitelist counts in the title only. Blacklist counts in the
+    title, then the description with negated mentions ignored, so
+    "no gambling clients" never blacklists a legit role and "sales"
+    never matches inside "wholesale".
+    """
+    title = str(_first(job, "title", "role") or "") + " " + \
+        str(_first(job, "company") or "")
+    description = str(_first(job, "job_description", "description")
+                      or "")
+
+    def matches(text, phrase):
+        return list(re.finditer(
+            r"(?<![a-z0-9])" + re.escape(phrase.lower()) +
+            r"(?![a-z0-9])", text, re.I))
+
+    for keyword in keywords or []:
+        kw = str(keyword).strip()
+        if kw and matches(title, kw):
+            return kw
+    if kind == "whitelist":
+        return None
+    negation = re.compile(
+        r"\b(no|not|never|non|without)\b(\s+\w+){0,3}\s*$", re.I)
+    for keyword in keywords or []:
+        kw = str(keyword).strip()
+        if not kw:
+            continue
+        for match in matches(description, kw):
+            before = description[max(0, match.start() - 60):match.start()]
+            after = description[match.end():match.end() + 6]
+            if negation.search(before) or after.lower().startswith(
+                    "-free"):
+                continue
+            return kw
     return None
 
 
@@ -293,7 +324,7 @@ def evaluate_automatic_application(settings, job, *, checklist=None,
           f"blacklisted:{black_hit}")
 
     white_hit = _first(job, "whitelist_match", "whitelist_keyword") \
-        or _keyword_hit(job, preset.whitelist)
+        or _keyword_hit(job, preset.whitelist, kind="whitelist")
     if preset.require_whitelist_match:
         check("whitelist", "match required", white_hit, bool(white_hit),
               "whitelist_match_required")

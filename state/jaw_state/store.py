@@ -581,9 +581,27 @@ ALTER TABLE submission_evidence ADD COLUMN cv_filename TEXT;
 ALTER TABLE submission_evidence ADD COLUMN cv_master_sha256 TEXT;
 ALTER TABLE submission_evidence ADD COLUMN cv_design_proof TEXT;
 """
+# Self-improvement and filter evidence (migration v8, v0.6.0).
+# Jobs carry the explainable fit reasons list and the eligibility
+# evidence that produced the tag. The outcomes log is the audit
+# trail for every self-improvement action: what changed, from what,
+# to what, why, and how to reverse it.
+_SCHEMA_V8 = """
+ALTER TABLE jobs ADD COLUMN fit_reasons TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE jobs ADD COLUMN eligibility_evidence TEXT NOT NULL DEFAULT '{}';
+CREATE TABLE IF NOT EXISTS self_improve_outcomes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL,
+    detail TEXT NOT NULL DEFAULT '{}',
+    reversible INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_self_improve_outcomes_id
+    ON self_improve_outcomes(id);
+"""
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
-              (7, _SCHEMA_V7)]
+              (7, _SCHEMA_V7), (8, _SCHEMA_V8)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -602,6 +620,7 @@ JOB_COLUMNS = [
     "resume_form_filled", "latest_word", "latest_word_date", "contact_name",
     "contact_email", "shade", "priority", "flag",
     "discard_reason", "discard_source", "discarded_at",
+    "fit_reasons", "eligibility_evidence",
 ]
 
 # Input aliases accepted by save_job / update_job, mapped to columns.
@@ -1472,6 +1491,10 @@ class Store:
                     f"(expected one of {RESUME_FORM_VALUES})")
             else:
                 data["resume_form_filled"] = match[0]
+        for field, default in (("fit_reasons", []),
+                               ("eligibility_evidence", {})):
+            if field in data:
+                data[field] = _json_text(data[field], default)
         email = data.get("contact_email")
         if email:
             email = str(email).strip()
@@ -1519,11 +1542,29 @@ class Store:
                     (data["canonical_url"],),
                 ).fetchone()
             if existing is None and data.get("company") and data.get("title"):
-                existing = self._conn.execute(
+                # Company+title merges only when nothing tells the
+                # roles apart: same or missing canonical URL and
+                # same or missing location. Two openings with the
+                # same title at one company in different places, or
+                # with different posting URLs, are distinct roles.
+                candidates = self._conn.execute(
                     "SELECT * FROM jobs WHERE lower(company) = lower(?) "
-                    "AND lower(title) = lower(?) ORDER BY id LIMIT 1",
+                    "AND lower(title) = lower(?) ORDER BY id",
                     (data["company"], data["title"]),
-                ).fetchone()
+                ).fetchall()
+                for candidate in candidates:
+                    same_url = (not data.get("canonical_url")
+                                or not candidate["canonical_url"]
+                                or candidate["canonical_url"]
+                                == data["canonical_url"])
+                    same_place = (
+                        not data.get("location")
+                        or not candidate["location"]
+                        or str(candidate["location"]).strip().lower()
+                        == str(data["location"]).strip().lower())
+                    if same_url and same_place:
+                        existing = candidate
+                        break
             now = _now()
             if existing is None:
                 data.setdefault("status", "pending")
@@ -1560,6 +1601,9 @@ class Store:
 
     def _job_dict(self, row: sqlite3.Row) -> dict:
         job = dict(row)
+        job["fit_reasons"] = _json_value(job.get("fit_reasons"), [])
+        job["eligibility_evidence"] = _json_value(
+            job.get("eligibility_evidence"), {})
         for flag in ("yc_badge", "funded_badge", "promoted_from_manual"):
             job[flag] = bool(job[flag])
         job["whitelist_keyword"] = job["whitelist_match"]
@@ -2063,6 +2107,32 @@ class Store:
             event["metadata"] = _json_value(event["metadata"], {})
             events.append(event)
         return events
+
+    # -- self-improvement outcomes ------------------------------------
+    def record_self_improve_outcome(self, kind: str, detail: dict,
+                                    reversible: bool = False) -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO self_improve_outcomes"
+                "(kind, detail, reversible, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (str(kind), json.dumps(detail or {}),
+                 1 if reversible else 0, _now()),
+            )
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_self_improve_outcomes(self, limit: int = 100) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT * FROM self_improve_outcomes ORDER BY id DESC "
+            "LIMIT ?", (int(limit),)).fetchall()
+        out = []
+        for row in rows:
+            entry = dict(row)
+            entry["detail"] = _json_value(entry["detail"], {})
+            entry["reversible"] = bool(entry["reversible"])
+            out.append(entry)
+        return list(reversed(out))
 
     # -- referrals -----------------------------------------------------
     def add_referral(self, referral: dict) -> int:

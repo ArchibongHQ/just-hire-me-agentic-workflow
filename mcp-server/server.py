@@ -89,7 +89,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.5.1"
+SERVER_VERSION = "0.6.0"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -200,6 +200,10 @@ ACTION_NAME_MAP = {
     "findexecs": "find_execs",
     "execposts": "exec_posts",
     "draftexecoutreach": "draft_exec_outreach",
+    "selfimprovereport": "self_improve_report",
+    "selfimproverun": "self_improve_run",
+    "selfimprovecalibrate": "self_improve_calibrate",
+    "selfimproveaudit": "self_improve_audit",
     "getautomaticaapplications": "get_automatic_applications",
     "setautomaticaapplications": "set_automatic_applications",
     "evaluateautomaticaapplication": "evaluate_automatic_application",
@@ -681,57 +685,46 @@ def packet_cover(p): return str(first(p, "cover_letter", "cover", default="") or
 # Eligibility, keyword lists, fit
 # --------------------------------------------------------------------------
 
-RESTRICTED_PATTERNS = [
-    r"\b(us|u\.s\.|uk|u\.k\.|eu|eea|canadian|australian)\s+citizens?\s+only\b",
-    r"\bonly\s+(open\s+to|available\s+to|for)\s+(us|uk|eu|eea|canadian|australian)\b",
-    r"\bmust\s+be\s+(based|located|resident|living)\s+in\s+(the\s+)?(us|usa|united states|uk|united kingdom|eu|europe|canada|australia|germany|france|india)\b",
-    r"\bno\s+(visa\s+)?sponsorship\b.*\b(must|required to)\s+be\s+(based|located|authorised|authorized)\b",
-    r"\bcountry[- ]restricted\b",
-    r"\bnot\s+open\s+to\s+(international|overseas|non[- ])\b",
-]
-WORLDWIDE_PATTERNS = [
-    r"\bworldwide\b", r"\bremote\s*[-\u2013\u2014]?\s*global\b", r"\bglobally\s+remote\b",
-    r"\banywhere\s+in\s+the\s+world\b", r"\bwork\s+from\s+anywhere\b",
-]
-# Broad region words. The user's own home country is matched first,
-# from profile/settings; this list only catches regional postings.
-REGION_PATTERNS = [r"\bafrica\b", r"\bemea\b", r"\bapac\b",
-                   r"\blatam\b", r"\basia[- ]pacific\b",
-                   r"\blatin america\b", r"\bsouth america\b",
-                   r"\bnorth america\b", r"\beurope\b",
-                   r"\bmiddle east\b", r"\boceania\b"]
+def _filters_module():
+    """Load scoring.filters (evidence-based filter rules, v0.6.0)."""
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from scoring import filters
+    return filters
 
 
-def tag_eligibility(text: str, home_country: str = "") -> str:
-    """Tag from real posting text. Never guess: unclear stays unclear."""
-    low = (text or "").lower()
-    if home_country and home_country.lower() in low:
-        return "home_country"
-    if any(re.search(p, low) for p in RESTRICTED_PATTERNS):
-        return "country_restricted"
-    if any(re.search(p, low) for p in WORLDWIDE_PATTERNS):
-        return "worldwide"
-    if any(re.search(p, low) for p in REGION_PATTERNS):
-        return "region"
-    if re.search(r"\brelocat\w+\b.*\bsponsor", low) or re.search(
-            r"\bsponsor\w*\b.*\brelocat", low):
-        return "relocation_sponsorship"
-    return "unclear"
+def eligibility_evidence_for(text, home_country="", regions=(),
+                             location=""):
+    return _filters_module().eligibility_evidence(
+        text, home_country=home_country, regions=regions,
+        location=location)
 
 
-def match_keyword_list(job: dict, keywords) -> str:
-    """Case-insensitive, title first, description second."""
-    title = job_title(job).lower()
-    desc = str(first(job, "description", "job_description", default="") or "").lower()
-    for kw in keywords or []:
-        kw = str(kw).strip()
-        if kw and kw.lower() in title:
-            return kw
-    for kw in keywords or []:
-        kw = str(kw).strip()
-        if kw and kw.lower() in desc:
-            return kw
-    return ""
+def tag_eligibility(text: str, home_country: str = "",
+                    regions=(), location: str = "") -> str:
+    """Tag from real posting evidence. Never guess: unclear stays
+    unclear, and country_restricted needs explicit restriction
+    evidence naming a place outside home and regions."""
+    return eligibility_evidence_for(
+        text, home_country, regions, location)["tag"]
+
+
+def match_keyword_list(job: dict, keywords, kind="blacklist") -> str:
+    """Exact-phrase match on word boundaries (v0.6.0).
+
+    Whitelist counts in the title only. Blacklist counts in title
+    and company, then the description with negated mentions
+    ignored, so "no gambling clients" never blacklists a legit
+    role and a description mention never promotes a wrong role.
+    """
+    title = job_title(job)
+    if kind == "blacklist":
+        title = title + " " + job_company(job)
+    desc = str(first(job, "description", "job_description",
+                     default="") or "")
+    return _filters_module().keyword_match(title, desc, keywords,
+                                           kind=kind)
 
 
 def banned_phrases_in(text: str):
@@ -1607,6 +1600,12 @@ class Context:
                    or self.profile().get("home_country")
                    or self.profile().get("country") or "")
 
+    def regions(self):
+        value = self.db.get_setting("regions", None)
+        if value is None:
+            value = self.profile().get("regions") or []
+        return [str(v) for v in as_list(value)]
+
     def fit_threshold(self):
         try:
             return float(self.db.get_setting("fit_threshold", 50) or 50)
@@ -1687,12 +1686,16 @@ def classify_new_job(ctx: Context, raw: dict, source_kind: str):
     description = str(first(job, "description", "job_description",
                             default="") or "")
     job["description"] = description
-    if not job.get("eligibility"):
-        job["eligibility"] = tag_eligibility(
-            description + " " + str(job.get("location") or ""),
-            ctx.home_country())
-    black = match_keyword_list(job, ctx.blacklist())
-    white = match_keyword_list(job, ctx.whitelist())
+    evidence = eligibility_evidence_for(
+        description, ctx.home_country(), ctx.regions(),
+        location=str(job.get("location") or ""))
+    if not job.get("eligibility") or (
+            job.get("eligibility") == "country_restricted"
+            and not evidence["restricted_evidence"]):
+        job["eligibility"] = evidence["tag"]
+    job["eligibility_evidence"] = evidence
+    black = match_keyword_list(job, ctx.blacklist(), kind="blacklist")
+    white = match_keyword_list(job, ctx.whitelist(), kind="whitelist")
     job["blacklist_keyword"] = black
     job["whitelist_keyword"] = white
     fit = job.get("fit_score")
@@ -1702,9 +1705,19 @@ def classify_new_job(ctx: Context, raw: dict, source_kind: str):
         fit = None
     if fit is not None:
         job["fit_score"] = fit
+    threshold = ctx.fit_threshold()
+    restricted = bool(evidence["restricted_evidence"])
+    filters = _filters_module()
+    reasons = filters.fit_reasons_list(
+        job, eligibility=evidence, fit_score=fit, threshold=threshold,
+        whitelist_hit=white, blacklist_hit=black)
     if black:
         job["status"] = "filtered"
         job["fit_reason"] = f"Blacklisted: {black}"
+    elif restricted:
+        job["status"] = "filtered"
+        job["fit_reason"] = ("Country-restricted: " + "; ".join(
+            evidence["restricted_evidence"]))
     elif ring in ("ring3", "unknown"):
         job["status"] = "manual_browse"
         job["fit_reason"] = (f"Whitelisted: {white}" if white else
@@ -1712,13 +1725,24 @@ def classify_new_job(ctx: Context, raw: dict, source_kind: str):
     elif white:
         job["status"] = "awaiting_approval"
         job["fit_reason"] = f"Whitelisted: {white}"
-    elif fit is not None and fit < ctx.fit_threshold():
-        job["status"] = "filtered"
-        job["fit_reason"] = (f"Fit score {fit:g} below bar "
-                             f"{ctx.fit_threshold():g}")
+    elif fit is not None and fit < threshold:
+        near_miss = fit >= threshold - 15
+        if filters.is_product_title(job["title"]) or near_miss:
+            job["status"] = "awaiting_approval"
+            job["fit_reason"] = (
+                f"Fit score {fit:g} below bar {threshold:g}; kept "
+                "for review (eligibility "
+                f"{job['eligibility']}, no restriction evidence)")
+            reasons.append("kept for review: unclear or positive "
+                           "eligibility never hard-filters")
+        else:
+            job["status"] = "filtered"
+            job["fit_reason"] = (f"Fit score {fit:g} below bar "
+                                 f"{threshold:g}")
     else:
         job["status"] = "awaiting_approval"
         job.setdefault("fit_reason", "")
+    job["fit_reasons"] = reasons
     job["workflow_stage"] = job["status"]
     return job, None
 
@@ -1726,8 +1750,16 @@ def classify_new_job(ctx: Context, raw: dict, source_kind: str):
 def save_jobs_batch(ctx, raw_jobs, source_kind):
     saved, dropped, duplicates = [], [], []
     existing = ctx.db.list_jobs()
-    seen_keys = {(job_company(j).lower(), job_title(j).lower())
-                 for j in existing if job_company(j) and job_title(j)}
+
+    def dedupe_identity(j):
+        url = str(j.get("canonical_url") or "")
+        if url:
+            return ("url", url)
+        return ("ct", job_company(j).lower(), job_title(j).lower(),
+                str(j.get("location") or "").strip().lower())
+
+    seen_keys = {dedupe_identity(j) for j in existing
+                 if job_company(j) and job_title(j)}
     seen_messages = {str(j.get("message_id")) for j in existing
                      if j.get("message_id")}
     for raw in raw_jobs or []:
@@ -1740,10 +1772,11 @@ def save_jobs_batch(ctx, raw_jobs, source_kind):
                             "company": job_company(job),
                             "reason": drop_reason})
             continue
-        key = (job_company(job).lower(), job_title(job).lower())
+        key = dedupe_identity(job)
         message_id = str(job.get("message_id") or "")
         if (message_id and message_id in seen_messages) or (
-                key in seen_keys and key != ("", "")):
+                key in seen_keys and job_company(job)
+                and job_title(job)):
             duplicates.append({"title": job_title(job),
                                "company": job_company(job),
                                "reason": "duplicate_company_title_or_message"})
@@ -1753,7 +1786,8 @@ def save_jobs_batch(ctx, raw_jobs, source_kind):
                       "company": job_company(job), "ring": job.get("ring"),
                       "status": job.get("status"),
                       "eligibility": job.get("eligibility"),
-                      "fit_reason": job.get("fit_reason", "")})
+                      "fit_reason": job.get("fit_reason", ""),
+                      "fit_reasons": job.get("fit_reasons", [])})
         seen_keys.add(key)
         if message_id:
             seen_messages.add(message_id)
@@ -1935,8 +1969,8 @@ def tool_save_job_description(ctx, args):
     if not job.get("eligibility") or job.get("eligibility") == "unclear":
         job["eligibility"] = tag_eligibility(job["description"],
                                              ctx.home_country())
-    black = match_keyword_list(job, ctx.blacklist())
-    white = match_keyword_list(job, ctx.whitelist())
+    black = match_keyword_list(job, ctx.blacklist(), kind="blacklist")
+    white = match_keyword_list(job, ctx.whitelist(), kind="whitelist")
     job["blacklist_keyword"], job["whitelist_keyword"] = black, white
     if black and job_status(job) not in ("approved", "applied", "skipped"):
         job["status"] = "filtered"
@@ -3066,8 +3100,10 @@ def recheck_keyword_lists(ctx):
                                "approved", "ready_to_submit",
                                "discarded") or is_discarded(job):
             continue  # skipped stays skipped; discarded stays out
-        black = match_keyword_list(job, ctx.blacklist())
-        white = match_keyword_list(job, ctx.whitelist())
+        black = match_keyword_list(job, ctx.blacklist(),
+                                   kind="blacklist")
+        white = match_keyword_list(job, ctx.whitelist(),
+                                   kind="whitelist")
         old = job_status(job)
         job["blacklist_keyword"], job["whitelist_keyword"] = black, white
         if black:
@@ -3080,7 +3116,9 @@ def recheck_keyword_lists(ctx):
             fit = job.get("fit_score")
             if normalise_ring(job.get("ring")) in ("ring3", "unknown"):
                 job["status"] = "manual_browse"
-            elif fit is None or float(fit) >= ctx.fit_threshold():
+            elif fit is None or float(fit) >= ctx.fit_threshold() \
+                    or _filters_module().is_product_title(
+                        job_title(job)):
                 job["status"] = "awaiting_approval"
                 job["fit_reason"] = ""
         job["workflow_stage"] = job_status(job) if job.get("status") \
@@ -3978,6 +4016,41 @@ def tool_update_notification_settings(ctx, args):
                     "pending and still go out."}
 
 
+# -- self-improvement tools (v0.6.0) -------------------------------------
+
+def _self_improve_module():
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    import self_improve
+    return self_improve
+
+
+def tool_self_improve_report(ctx, args):
+    module = _self_improve_module()
+    metrics = module.collect_metrics(_store(ctx))
+    return {"metrics": metrics,
+            "blocker_triage": module.triage_blockers(metrics)}
+
+
+def tool_self_improve_run(ctx, args):
+    apply_fixes = args.get("apply_fixes", False)
+    if not isinstance(apply_fixes, bool):
+        raise ToolError("apply_fixes must be true or false")
+    module = _self_improve_module()
+    report = module.run_daily(_store(ctx), apply_fixes=apply_fixes)
+    ctx.log("self_improve_run", report["one_line_log"])
+    return report
+
+
+def tool_self_improve_calibrate(ctx, args):
+    return _self_improve_module().calibrate_fit_threshold(_store(ctx))
+
+
+def tool_self_improve_audit(ctx, args):
+    return _self_improve_module().audit_filter_decisions(_store(ctx))
+
+
 TOOLS = [
     # name, description, schema, handler
     ("get_workflow_state", "Counts per stage and ring, plus ring-ordered "
@@ -4340,6 +4413,30 @@ TOOLS = [
               "do_not_contact": {"type": "array",
                                  "items": {"type": "string"}}}),
      tool_draft_exec_outreach),
+    ("self_improve_report", "Daily self-improvement metrics: "
+     "discovery yield, ring mix, filter decisions, submission "
+     "blockers, checklist blocks, caps, discards, response signals, "
+     "plus blocker triage ranked by frequency times impact. "
+     "Read-only.",
+     _schema({}), tool_self_improve_report),
+    ("self_improve_run", "One daily self-improvement pass: metrics, "
+     "blocker triage, ranked proposals, escalations for product "
+     "decisions, and a one-line log. Safe fixes (config thresholds "
+     "inside documented bounds, allow-listed parser rules) apply "
+     "only with apply_fixes=true, each logged and reversible in "
+     "the outcomes log. Never changes approval or safety rules.",
+     _schema({"apply_fixes": {"type": "boolean"}}),
+     tool_self_improve_run),
+    ("self_improve_calibrate", "Weekly fit-threshold calibration "
+     "from the user's own approve/skip labels. Bounded to a move "
+     "of at most 5 points; reports insufficient_data plainly when "
+     "labels are too few. Read-only suggestion.",
+     _schema({}), tool_self_improve_calibrate),
+    ("self_improve_audit", "Filter decision audit: false-filter "
+     "labels (user approved under the bar), skip-in-fit signals, "
+     "and filtered roles with unclear eligibility and no "
+     "restriction evidence. Read-only.",
+     _schema({}), tool_self_improve_audit),
     # User-only tools. Token + user_initiated required; see Context.
     ("set_automatic_applications", "USER-ONLY. Turn the automatic-"
      "applications toggle on or off and edit its preset parameters "

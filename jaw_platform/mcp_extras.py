@@ -132,8 +132,13 @@ def score_job_fit(job, profile=None, now=None):
     targets = _as_list(_first(profile, "target_roles", "titles",
                                "target_titles", default=[]))
     if targets:
-        hit = [t for t in targets if _contains(title, t)
-               or _contains(text, t)]
+        # Title only: a sales role mentioning product managers in
+        # the description is not a target match. Variants count.
+        try:
+            from scoring.filters import title_matches_target
+            hit = [t for t in targets if title_matches_target(title, t)]
+        except Exception:
+            hit = [t for t in targets if _contains(title, t)]
         score += add("target_role", 25.0 if hit else 0.0, 25,
                      "matches target: " + ", ".join(hit) if hit
                      else "no target role match")
@@ -142,7 +147,7 @@ def score_job_fit(job, profile=None, now=None):
     # Whitelist (15).
     white = _as_list(profile.get("whitelist"))
     if white:
-        hit = [w for w in white if _contains(text, w)]
+        hit = [w for w in white if _contains(title, w)]
         score += add("whitelist", 15.0 if hit else 0.0, 15,
                      "whitelist hit: " + ", ".join(hit) if hit
                      else "no whitelist hit")
@@ -179,13 +184,35 @@ def score_job_fit(job, profile=None, now=None):
         score += add("freshness", 0.0, 10, f"stale: {age:.0f} days old")
 
     caps = []
-    black = [b for b in _as_list(profile.get("blacklist"))
-             if _contains(text, b)]
+    try:
+        from scoring.filters import eligibility_evidence, keyword_match
+        _black_hit = keyword_match(
+            title, str(_first(job, "description", "job_description",
+                              default="") or ""),
+            _as_list(profile.get("blacklist")), kind="blacklist")
+        black = [_black_hit] if _black_hit else []
+        _evidence = eligibility_evidence(
+            text, home_country=home,
+            regions=_as_list(profile.get("regions")),
+            location=loc)
+    except Exception:
+        black = [b for b in _as_list(profile.get("blacklist"))
+                 if _contains(title, b)]
+        _evidence = {"tag": eligibility, "restricted_evidence": []}
     if black:
         caps.append({"cap": 0, "reason": "blacklist hit: " + ", ".join(black)})
-    if eligibility == "country_restricted" and pts == 0.0:
+    if _evidence.get("tag") == "country_restricted" and \
+            _evidence.get("restricted_evidence"):
         caps.append({"cap": 34,
-                     "reason": "country-restricted, profile cannot meet it"})
+                     "reason": "explicit restriction evidence: " +
+                     "; ".join(_evidence["restricted_evidence"])})
+    elif eligibility == "country_restricted":
+        # Stored tag with no restriction evidence in the text:
+        # unclear, never a hard cap on its own.
+        factors.append({"factor": "eligibility_evidence", "points": 0,
+                        "max": 0,
+                        "detail": "stored country_restricted tag has "
+                        "no restriction evidence; treated as unclear"})
     if age is not None and age > 30:
         caps.append({"cap": 34, "reason": "posting over 30 days old"})
     for cap in caps:

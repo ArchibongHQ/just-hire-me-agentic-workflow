@@ -11,7 +11,11 @@ from .compensation import (normalise_comp_config, parse_compensation,
 from .evaluate import DECISIONS, applicability_decision, evaluate_opportunity
 from .feedback import (adjustments_for_fit, apply_feedback,
                        decay_feedback, new_feedback_state)
-from .fit import DEFAULT_CAPS, DEFAULT_WEIGHTS, band_for, fit_breakdown
+from .filters import (canonical_title, eligibility_evidence,
+                      fit_reasons_list, is_product_title, keyword_match,
+                      title_matches_target)
+from .fit import (DEFAULT_CAPS, DEFAULT_WEIGHTS, band_for, fit_breakdown,
+                  role_match_score)
 from .freshness import freshness_score, ring_for_age, true_age
 from .ghost import ghost_risk
 from .opportunity import (ALIASES, CANONICAL_FIELDS, canonicalize_url,
@@ -39,6 +43,9 @@ __all__ = [
     "ghost_risk", "channel_weight", "classify_channel", "CHANNEL_WEIGHTS",
     "route_realism", "proof_fit", "demanded_proof",
     "fit_breakdown", "band_for", "DEFAULT_WEIGHTS", "DEFAULT_CAPS",
+    "role_match_score", "eligibility_evidence", "keyword_match",
+    "is_product_title", "canonical_title", "title_matches_target",
+    "fit_reasons_list",
     "apply_feedback", "decay_feedback", "new_feedback_state",
     "adjustments_for_fit",
     "tfidf_cosine", "semantic_similarity", "tokenize",

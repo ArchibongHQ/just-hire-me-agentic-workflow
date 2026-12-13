@@ -17,13 +17,19 @@ accept::
 The score is 0-100 with reasons. A hard block (country-restricted
 to somewhere the user cannot work, on-site where they cannot be)
 returns ``blocked: True`` so the quality gate can reject outright.
-Unclear eligibility is scored cautiously, never assumed fine.
+Unclear eligibility is scored cautiously, never assumed fine, and
+never hard-blocks on its own: a country restriction needs explicit
+restriction evidence in the posting text (see filters.py). A stored
+country_restricted tag with no evidence in the text is treated as
+unclear, not as a block.
 """
 
 from __future__ import annotations
 
 import re
 from typing import Optional
+
+from .filters import eligibility_evidence
 
 _RESTRICTED_RE = re.compile(
     r"\b(citizens?\s+only|must\s+be\s+(based|located|resident|living)\s+in|"
@@ -32,7 +38,7 @@ _RESTRICTED_RE = re.compile(
     r"authori[sz]ed\s+to\s+work\s+in)\b", re.I)
 _WORLDWIDE_RE = re.compile(
     r"\b(worldwide|work\s+from\s+anywhere|globally\s+remote|"
-    r"remote\s*[-\u2013\u2014]?\s*global)\b", re.I)
+    r"remote\s*[-]?\s*global)\b", re.I)
 _SPONSOR_RE = re.compile(r"\b(sponsor\w*|relocation\s+(package|support|"
                          r"assistance))\b", re.I)
 
@@ -62,41 +68,57 @@ def route_realism(job: dict, profile: Optional[dict] = None) -> dict:
     reasons: list[str] = []
     score = 50.0
     blocked = False
-    matched_place = next((p for p in places
-                          if p and (p in location
-                                    or p in description.lower())), None)
-
-    if eligibility == "country_restricted" and not matched_place:
+    evidence = eligibility_evidence(
+        description, home_country=str(profile.get("home_country") or ""),
+        regions=list(profile.get("regions") or []) +
+        list(profile.get("work_authorizations") or []),
+        location=str(job.get("location") or ""))
+    # A place matches only from the location field or a positive
+    # eligibility signal, never from a bare description mention.
+    matched_place = next((p for p in places if p and p in location),
+                         None)
+    if matched_place is None and evidence["tag"] in (
+            "home_country", "region"):
+        matched_place = evidence["tag"]
+    tag = evidence["tag"]
+    if tag == "country_restricted":
         score, blocked = 0.0, True
-        reasons.append("country-restricted and no profile place matches")
+        reasons.append("explicit restriction evidence: " + "; ".join(
+            evidence["restricted_evidence"]))
     elif matched_place:
         score = 95.0
         reasons.append(f"location matches profile place: {matched_place}")
-    elif eligibility in ("worldwide",) or _WORLDWIDE_RE.search(
-            location + " " + description):
+    elif tag == "worldwide" or eligibility == "worldwide":
         score = 90.0
         reasons.append("open worldwide / work from anywhere")
-    elif eligibility in ("home_country", "region"):
-        score = 80.0
-        reasons.append(f"eligibility tag {eligibility}")
-    elif eligibility == "relocation_sponsorship":
+    elif tag in ("home_country", "region") or eligibility in (
+            "home_country", "region", "nigeria", "emea_africa"):
+        score = 85.0
+        reasons.append("positive eligibility signal: " + "; ".join(
+            evidence["positive_signals"] or [eligibility]))
+    elif tag == "relocation_sponsorship" or \
+            eligibility == "relocation_sponsorship":
         if profile.get("relocation_willing"):
             score = 75.0
             reasons.append("relocation with sponsorship; user is willing")
         else:
             score = 25.0
             reasons.append("needs relocation; profile does not accept it")
-    elif _RESTRICTED_RE.search(description):
-        score = 20.0
-        reasons.append("restriction language in description; verify "
-                       "before applying")
     else:
         score = 50.0
-        reasons.append("eligibility unclear; scored cautiously")
+        if eligibility == "country_restricted":
+            reasons.append("stored country_restricted tag has no "
+                           "restriction evidence in the posting; "
+                           "treated as unclear, kept for review")
+        else:
+            reasons.append("eligibility unclear; scored cautiously, "
+                           "kept for review")
 
     if profile.get("sponsorship_needed") and not _SPONSOR_RE.search(
-            description) and not matched_place:
-        score = min(score, 35.0)
+            description) and not matched_place and tag == "unclear":
+        # A caution, not a drag to the floor: unclear remote roles
+        # must not fall under the fit bar on this alone.
+        score = min(score, 45.0)
         reasons.append("profile needs sponsorship; none mentioned")
 
     acceptable = [str(m).lower() for m in
@@ -110,4 +132,5 @@ def route_realism(job: dict, profile: Optional[dict] = None) -> dict:
 
     return {"score": round(max(0.0, min(100.0, score)), 1),
             "blocked": blocked, "work_mode": work_mode or None,
-            "matched_place": matched_place, "reasons": reasons}
+            "matched_place": matched_place, "reasons": reasons,
+            "eligibility": evidence}

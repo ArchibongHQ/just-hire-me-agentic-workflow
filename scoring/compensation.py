@@ -221,8 +221,15 @@ def screen_pay(pay: dict, comp_config: Optional[dict]) -> dict:
             f"range reaches floor {floor:g} {currency}/year"
     else:
         verdict, detail = "meets_target", "no floor/target constraint binds"
+    ratio = (round(annual_max / floor, 3)
+             if floor else None)
     return {"verdict": verdict, "flags": flags, "detail": detail,
-            "currency": currency, "floor": floor, "target": target}
+            "currency": currency, "floor": floor, "target": target,
+            "ratio_to_floor": ratio,
+            # Far below means the whole range top is under 65 percent
+            # of the floor. Only then may a hard filter apply; a range
+            # just under the floor is a flag for the user, not an out.
+            "far_below_floor": bool(ratio is not None and ratio < 0.65)}
 
 
 def pay_score(screen: dict) -> Optional[float]:

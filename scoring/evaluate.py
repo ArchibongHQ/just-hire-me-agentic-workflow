@@ -23,6 +23,7 @@ from typing import Optional
 
 from .channels import channel_weight
 from .compensation import pay_score
+from .filters import fit_reasons_list
 from .fit import fit_breakdown, role_match_score
 from .freshness import freshness_score
 from .ghost import ghost_risk
@@ -133,10 +134,15 @@ def evaluate_opportunity(job: dict, profile: Optional[dict] = None,
     canonical["seniority_level"] = canonical.get("seniority_level") \
         or gate["seniority"]["level"]
 
+    fit_reasons = fit_reasons_list(
+        canonical, eligibility=route.get("eligibility"),
+        fit_score=fit["score"], threshold=fit["show_bar"])
+    fit_reasons += decision["reasons"]
     return {
         "job": canonical,
         "decision": decision["decision"],
         "decision_reasons": decision["reasons"],
+        "fit_reasons": fit_reasons,
         "fit": fit, "fit_score": fit["score"], "band": fit["band"],
         "quality_gate": {k: gate[k] for k in
                          ("passed", "hard_reasons", "warnings")},

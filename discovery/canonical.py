@@ -301,21 +301,28 @@ def make_job(*, source, source_family, company="", title="", job_url="",
 
 
 def dedupe_jobs(jobs):
-    """Drop duplicates by canonical URL, then by company + title."""
+    """Drop duplicates by canonical URL, then company+title+location.
+
+    Two openings with the same title at one company but different
+    URLs or different locations are distinct roles and both stay.
+    The company+title+location pair only dedupes when neither record
+    carries a URL to tell them apart.
+    """
     seen_urls = set()
     seen_pairs = set()
     kept = []
     for job in jobs:
         url = job.get("canonical_url") or ""
         pair = ((job.get("company") or "").lower(),
-                (job.get("title") or "").lower())
+                (job.get("title") or "").lower(),
+                (job.get("location") or "").lower())
         if url and url in seen_urls:
             continue
         if pair[0] and pair[1] and pair in seen_pairs and not url:
             continue
         if url:
             seen_urls.add(url)
-        if pair[0] and pair[1]:
+        elif pair[0] and pair[1]:
             seen_pairs.add(pair)
         kept.append(job)
     return kept
