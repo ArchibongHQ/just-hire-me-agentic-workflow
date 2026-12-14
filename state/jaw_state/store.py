@@ -3875,6 +3875,10 @@ class Store:
         generation does."""
         created = 0
         skipped = 0
+        tables = {row[0] for row in self._conn.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "packets" not in tables or "artifact" not in tables:
+            return {"created": 0, "skipped": 0}
         for packet in self.list_packets():
             existing = {row["kind"] for row in self.list_artifacts(
                 packet_id=packet["id"])}

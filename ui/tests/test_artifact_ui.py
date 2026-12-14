@@ -2,14 +2,44 @@
 
 Artifacts tab: six kinds, coverage, draft-only LinkedIn note,
 failure class, single next blocker. Synthetic demo data only.
+Standalone case, not a UiTest subclass, so inherited tests do
+not run twice and counts stay honest.
 """
 
+import os
+import sys
+import tempfile
+import threading
 import unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
 
-from test_ui import UiTest
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "state"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from jaw_state import Store          # noqa: E402
+import seed_demo                     # noqa: E402
+from server import App, make_handler  # noqa: E402
+from test_ui import Client           # noqa: E402
 
 
-class ArtifactUiTest(UiTest):
+class ArtifactUiTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.store = Store(os.path.join(self.tmp.name, "ui.db"))
+        self.ids = seed_demo.seed(self.store)
+        self.app = App(self.store, user_token="test-token")
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0),
+                                          make_handler(self.app))
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever,
+                         daemon=True).start()
+        self.client = Client(self.port)
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.store.close()
+        self.tmp.cleanup()
+
     def seed_artifacts(self):
         packets = self.store.list_packets()
         packet = packets[0]
