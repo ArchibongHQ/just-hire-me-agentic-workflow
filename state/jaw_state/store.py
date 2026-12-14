@@ -662,7 +662,8 @@ CREATE INDEX IF NOT EXISTS idx_gate_events_job
 # role asks for; requirement_evidence links them to claims. Fit v2
 # surfacing columns are additive and record-only: the stored
 # fit_score and the fit bar never change here.
-PROFILE_SOURCE_KINDS = ("file", "json_resume", "manual", "master_cv")
+PROFILE_SOURCE_KINDS = ("file", "json_resume", "manual", "master_cv",
+                        "github", "portfolio", "linkedin_zip")
 CLAIM_KINDS = ("experience", "skill", "education", "certification",
                "project", "achievement", "language", "summary",
                "responsibility", "qualification", "other")
@@ -670,7 +671,8 @@ _SCHEMA_V11_TABLES = """
 CREATE TABLE IF NOT EXISTS profile_source (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL
-        CHECK (kind IN ('file','json_resume','manual','master_cv')),
+        CHECK (kind IN ('file','json_resume','manual','master_cv',
+                        'github','portfolio','linkedin_zip')),
     label TEXT NOT NULL,
     filename TEXT,
     content_hash TEXT NOT NULL,
@@ -764,6 +766,13 @@ _SCHEMA_V11_JOB_COLUMNS = (
     ("fit_breakdown", "TEXT NOT NULL DEFAULT '{}'"),
     ("fit_model_version", "TEXT"),
 )
+# Phase 3 reach (migration v13): closed-role detection and cities.
+_SCHEMA_V13_JOB_COLUMNS = (
+    ("closed_at", "TEXT"),
+    ("missed_sweeps", "INTEGER NOT NULL DEFAULT 0"),
+    ("cities", "TEXT NOT NULL DEFAULT '[]'"),
+    ("closed_evidence", "TEXT"),
+)
 
 # Artifact suite (migration v12, v0.9.0 Phase 2). Six kinds, no
 # X DM, enforced by CHECK. Every generation is a new version;
@@ -818,7 +827,7 @@ MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
               (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9),
               (10, _SCHEMA_V10), (11, _SCHEMA_V11_TABLES),
-              (12, _SCHEMA_V12)]
+              (12, _SCHEMA_V12), (13, "")]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -838,6 +847,7 @@ JOB_COLUMNS = [
     "contact_email", "shade", "priority", "flag",
     "discard_reason", "discard_source", "discarded_at",
     "fit_reasons", "eligibility_evidence",
+    "closed_at", "missed_sweeps", "cities", "closed_evidence",
 ]
 
 # Input aliases accepted by save_job / update_job, mapped to columns.
@@ -1120,6 +1130,8 @@ class Store:
                     self._migrate_v7_master_files()
                 elif version == 11:
                     self._migrate_v11_proof_spine()
+                elif version == 13:
+                    self._migrate_v13_reach()
                 elif version == 3:
                     # Add only the columns that are missing, so a
                     # half-migrated file still opens cleanly.
@@ -1267,6 +1279,47 @@ class Store:
             if column not in existing:
                 self._conn.execute(
                     f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
+
+    def _migrate_v13_reach(self) -> None:
+        existing = {
+            row[1] for row in self._conn.execute(
+                "PRAGMA table_info(jobs)")
+        }
+        for column, kind in _SCHEMA_V13_JOB_COLUMNS:
+            if column not in existing:
+                self._conn.execute(
+                    f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
+        # Widen profile_source kind CHECK for Phase 3 ingest kinds.
+        row = self._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type='table' "
+            "AND name='profile_source'").fetchone()
+        if row and "linkedin_zip" not in (row[0] or ""):
+            self._conn.execute("PRAGMA foreign_keys = OFF")
+            self._conn.executescript("""
+                CREATE TABLE profile_source_v13 (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    kind TEXT NOT NULL CHECK (kind IN (
+                        'file','json_resume','manual','master_cv',
+                        'github','portfolio','linkedin_zip')),
+                    label TEXT NOT NULL,
+                    filename TEXT,
+                    content_hash TEXT NOT NULL,
+                    location TEXT,
+                    location_status TEXT NOT NULL DEFAULT 'not_stated'
+                        CHECK (location_status IN
+                               ('detected','not_stated')),
+                    metadata TEXT NOT NULL DEFAULT '{}',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE (kind, content_hash)
+                );
+                INSERT INTO profile_source_v13
+                    SELECT * FROM profile_source;
+                DROP TABLE profile_source;
+                ALTER TABLE profile_source_v13
+                    RENAME TO profile_source;
+            """)
+            self._conn.execute("PRAGMA foreign_keys = ON")
 
     def close(self) -> None:
         with self._lock:
@@ -1744,6 +1797,7 @@ class Store:
             else:
                 data["resume_form_filled"] = match[0]
         for field, default in (("fit_reasons", []),
+                               ("cities", []),
                                ("eligibility_evidence", {})):
             if field in data:
                 data[field] = _json_text(data[field], default)
@@ -1856,6 +1910,7 @@ class Store:
         job["fit_reasons"] = _json_value(job.get("fit_reasons"), [])
         job["eligibility_evidence"] = _json_value(
             job.get("eligibility_evidence"), {})
+        job["cities"] = _json_value(job.get("cities"), [])
         for flag in ("yc_badge", "funded_badge", "promoted_from_manual"):
             job[flag] = bool(job[flag])
         job["whitelist_keyword"] = job["whitelist_match"]
