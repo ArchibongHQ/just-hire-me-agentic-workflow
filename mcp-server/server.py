@@ -96,7 +96,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.9.0"
+SERVER_VERSION = "0.10.1"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -2001,6 +2001,27 @@ def tool_cadence_status(ctx, args):
     return _honesty().cadence_status(
         scan_runs=runs, events=events, timezone_name=tz_name,
         paused=paused)
+
+
+def tool_grow_gaps(ctx, args):
+    """Repeated missing proof terms across strong matches (Grow view)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from scoring.grow import grow_gaps
+    from scoring.proof import proof_fit
+    master = ctx.master_resume() or ""
+    matches = []
+    for job in ctx.db.list_jobs():
+        fit = job.get("fit_score")
+        if fit is None:
+            continue
+        proof = proof_fit(str(job.get("description") or ""), master,
+                          profile=ctx.profile())
+        matches.append({"fit": fit, "missing": proof["missing"],
+                        "company": job_company(job),
+                        "title": job_title(job)})
+    return grow_gaps(matches,
+                     min_fit=int(args.get("min_fit") or 65),
+                     limit=int(args.get("limit") or 10))
 
 
 def tool_get_workflow_state(ctx, args):
@@ -5886,6 +5907,13 @@ TOOLS = [
      "Read-only.",
      _schema({"timezone": {"type": "string"}}),
      tool_cadence_status),
+    ("grow_gaps", "Grow view: repeated missing proof terms across "
+     "strong matches, counted once per role, with examples. A gap "
+     "means not found in profile evidence, never that you lack it. "
+     "Rules only, read-only.",
+     _schema({"min_fit": {"type": "integer"},
+              "limit": {"type": "integer"}}),
+     tool_grow_gaps),
     ("ledger_ingest", "Ingest a profile source into the proof "
      "ledger: file (PDF, DOCX, TXT, MD), JSON Resume, or manual "
      "text. Dedup by kind plus content hash; report pulled, "

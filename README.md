@@ -547,7 +547,7 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 92 MCP tools (stdio + Streamable HTTP), 72 workflow actions, 13 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 93 MCP tools (stdio + Streamable HTTP), 72 workflow actions, 14 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
@@ -1111,6 +1111,23 @@ Open work is tracked in
 per-agent install test execution, live IMAP verification, real-ATS
 runner hardening, and the first release. PACKAGING-PLAN.md holds the
 build history and what remains unproven.
+
+## Grow insights and openings snapshot (v0.10.1)
+
+The `grow_gaps` tool counts missing proof terms across strong
+matches (fit 65 by default), once per role, with example employers.
+A gap means "not found in profile evidence", never that you lack
+the skill. The hint is always the same honest one: add real
+evidence, or practise it, then update your profile. Missing terms
+are never claimed in a packet. Skill evidence is weighted by
+origin: work proof 1.0, project 0.9, qualification 0.7, a skills
+list alone 0.4, so proven work outweighs a list. The openings
+snapshot exports public fields only (title, company, location,
+posting date, apply link), excludes closed, discarded, applied
+and skipped roles, and says "not recorded" for the checked date
+until a recheck exists. Privacy in one page: [docs/PRIVACY.md](docs/PRIVACY.md).
+Tool count is 93.
+
 
 ## Contributing
 
