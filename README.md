@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.9.0](https://img.shields.io/badge/status-v0.9.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.10.0](https://img.shields.io/badge/status-v0.10.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -539,7 +539,7 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 80 MCP tools (stdio + Streamable HTTP), 67 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 85 MCP tools (stdio + Streamable HTTP), 72 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
@@ -860,9 +860,9 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.9.0 (948 unit tests in the CI suites): core 106,
-state 53, MCP server 91, UI 75, email 23, scoring 85, writing 81,
-discovery 61, pipeline 184, jaw_platform 21, providers 159,
+Test counts at v0.10.0 (964 unit tests in the CI suites): core
+106, state 53, MCP server 95, UI 75, email 23, scoring 85, writing
+81, discovery 67, pipeline 190, jaw_platform 21, providers 159,
 self_improve 9, plus the export round-trip checks and the
 conformance harness (26 passed, 1 skipped). Runner tests (18) run
 outside CI and need Playwright. Runner tests need
@@ -905,6 +905,42 @@ on first generation. The checklist stays at 16 items, legacy
 packets keep the exact gate they had, and nothing is waived.
 Tool count is 80 (67 workflow actions, 6 read-only extras, 7
 read-only provider tools).
+## Phase 3 reach (v0.10.0)
+
+Discovery reaches further, inside each source's terms, checked live
+on 14 Dec 2026. The existing Lever, Workable, SmartRecruiters,
+Personio and Hacker News lanes sweep through the seed and reach
+tools. GitHub hiring issues join as a keyless public lane: the
+GitHub REST API allows unauthenticated public-data requests at 60
+per hour per IP, one sweep per cadence, attribution kept. Reddit is
+manual deep-link only: Reddit blocks unauthenticated API traffic
+and requires approved OAuth access, so nothing is fetched or
+scraped keyless; a payload from your own approved OAuth client can
+be supplied for parsing, with Reddit attribution kept.
+
+Closed roles: a role missing from two consecutive sweeps of its
+board gets `closed_at` with sweep evidence and leaves the board
+(`list_jobs` and the Review tab agree; `include_closed=true` shows
+them). Approval state never changes, a failed board fetch never
+closes anything, and a role seen again reopens. The same role in
+several cities collapses to one row listing every city.
+
+Profile proof grows three ingest kinds, claims starting unreviewed
+as always: GitHub profile (keyless public API or supplied payload),
+portfolio crawl (SSRF guarded: private, local, credentialed and
+cross-host targets refused, same-host pages only, size capped), and
+the LinkedIn export zip you download and supply yourself (profile
+files only; connections and messages are never read; LinkedIn is
+hunt-only, never scraped, never applied on). Schema v13 is additive
+and idempotent.
+
+Onboarding is a six-step wizard (identity, target roles, locations,
+sources, profile sources, review) that dry-runs by default, saves
+nothing on a dry run, and replays to the same summary from the same
+answers. Per-source quality calibration reads outcomes, stays at
+zero until five scored outcomes, and is bounded at 5 points with a
+plain label; it reorders close calls only. Tool count is 85 (72
+workflow actions, 6 read-only extras, 7 read-only provider tools).
 
 ## Phase 1 proof spine (v0.8.0)
 
@@ -935,8 +971,8 @@ Feedback is bounded (5 points per component, 10 total) and never
 overrides approval, the 16-item checklist, or your fit bar. The fit
 bar itself is your setting: for example, a user might set it at 65,
 another at 80; the shipped default preset stays OFF and nobody
-changes your bar for you. Tool count at v0.8.0 was 78 (65 workflow
-actions, 6 read-only extras, 7 read-only provider tools).
+changes your bar for you. Tool count is 78 (72 workflow actions, 6
+read-only extras, 7 read-only provider tools).
 
 ## Phase 0 honesty (v0.7.0, includes v0.6.8)
 

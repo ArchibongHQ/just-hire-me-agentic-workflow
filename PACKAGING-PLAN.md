@@ -329,7 +329,7 @@ profile, lists, benchmark, hunt times, and approval mode.
   few), safe fixes inside documented bounds only, outcomes log
   table, escalations for product decisions. Approval and safety
   rules are refused by name.
-- MCP: 80 tools (67 workflow, 6 extra read, 7 provider read), 9
+- MCP: 85 tools (72 workflow, 6 extra read, 7 provider read), 9
   user-only. New: self_improve_report, self_improve_run,
   self_improve_calibrate, self_improve_audit.
 
