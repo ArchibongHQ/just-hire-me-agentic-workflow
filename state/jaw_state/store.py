@@ -138,6 +138,8 @@ __all__ = [
     "PACKET_FILE_SOURCES",
     "PROFILE_SOURCE_KINDS",
     "CLAIM_KINDS",
+    "ARTIFACT_KINDS",
+    "ARTIFACT_STATUSES",
 ]
 
 RINGS = ("ring1", "ring2", "ring3", "unknown", "stale")
@@ -763,10 +765,60 @@ _SCHEMA_V11_JOB_COLUMNS = (
     ("fit_model_version", "TEXT"),
 )
 
+# Artifact suite (migration v12, v0.9.0 Phase 2). Six kinds, no
+# X DM, enforced by CHECK. Every generation is a new version;
+# failures are rows too, status failed with a transient or
+# permanent class, and a failed row never counts as ready. PDF
+# artifacts reference packet_files or master_files through
+# source_ref and keep sha256 plus master_sha256 lineage; the
+# bytes stay where they already live. Packet files and cover
+# letters migrate by reference when v12 lands.
+ARTIFACT_KINDS = ("tailored_resume_pdf", "full_cv_pdf",
+                  "cover_letter", "cold_email", "linkedin_note",
+                  "founder_three_liner")
+ARTIFACT_STATUSES = ("ready", "failed")
+_SCHEMA_V12 = """
+CREATE TABLE IF NOT EXISTS artifact (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    packet_id INTEGER NOT NULL
+        REFERENCES packets(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN
+        ('tailored_resume_pdf','full_cv_pdf','cover_letter',
+         'cold_email','linkedin_note','founder_three_liner')),
+    version INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ready'
+        CHECK (status IN ('ready','failed')),
+    content_text TEXT NOT NULL DEFAULT '',
+    filename TEXT,
+    format TEXT,
+    sha256 TEXT,
+    master_sha256 TEXT,
+    source_ref TEXT,
+    model_or_rules TEXT NOT NULL DEFAULT 'rules_only_no_model_v1',
+    input_claim_ids TEXT NOT NULL DEFAULT '[]',
+    coverage_json TEXT NOT NULL DEFAULT '{}',
+    writing_json TEXT NOT NULL DEFAULT '{}',
+    draft_only INTEGER NOT NULL DEFAULT 0,
+    failure_class TEXT
+        CHECK (failure_class IS NULL OR failure_class IN
+            ('transient','permanent')),
+    failure_reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (packet_id, kind, version)
+);
+CREATE INDEX IF NOT EXISTS idx_artifact_packet
+    ON artifact(packet_id, kind, version);
+CREATE INDEX IF NOT EXISTS idx_artifact_job
+    ON artifact(job_id, id);
+"""
+
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
               (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9),
-              (10, _SCHEMA_V10), (11, _SCHEMA_V11_TABLES)]
+              (10, _SCHEMA_V10), (11, _SCHEMA_V11_TABLES),
+              (12, _SCHEMA_V12)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -1058,6 +1110,7 @@ class Store:
             }
             landed_v3 = False
             landed_v6 = False
+            landed_v12 = False
             for version, sql in MIGRATIONS:
                 if version in applied:
                     continue
@@ -1084,6 +1137,8 @@ class Store:
                     self._conn.executescript(sql)
                     if version == 6:
                         landed_v6 = True
+                    if version == 12:
+                        landed_v12 = True
                 self._conn.execute(
                     "INSERT OR IGNORE INTO schema_migrations VALUES (?, ?)",
                     (version, _now()),
@@ -1096,6 +1151,11 @@ class Store:
             # Evidence that predates the outbox is history. It gets
             # a suppressed row for audit and never alerts.
             self.backfill_notification_outbox()
+        if landed_v12:
+            # Existing packet files and cover letters become
+            # artifacts by reference, hash lineage kept. Bytes
+            # are never copied or re-rendered.
+            self.migrate_packet_artifacts()
         return SCHEMA_VERSION
 
     def _migrate_v4_discard(self) -> None:
@@ -3688,6 +3748,194 @@ class Store:
                  int(job_id)))
             self._conn.commit()
 
+    # -- artifacts (Phase 2) -------------------------------------------
+    @staticmethod
+    def _artifact_dict(row) -> dict:
+        entry = dict(row)
+        entry["input_claim_ids"] = _json_value(
+            entry.get("input_claim_ids"), [])
+        entry["coverage"] = _json_value(
+            entry.pop("coverage_json", None), {})
+        entry["writing"] = _json_value(
+            entry.pop("writing_json", None), {})
+        entry["draft_only"] = bool(entry.get("draft_only"))
+        return entry
+
+    def save_artifact(self, artifact: dict) -> dict:
+        """Store one artifact version. Version is max plus one
+        per packet and kind unless an explicit version rides
+        along (import). Six kinds only; anything else, X DM
+        included, is refused."""
+        data = dict(artifact or {})
+        kind = str(data.get("kind") or "")
+        if kind not in ARTIFACT_KINDS:
+            raise ValueError(
+                f"unknown artifact kind: {kind or 'missing'}. "
+                "Six kinds only, no X DM.")
+        status = str(data.get("status") or "ready")
+        if status not in ARTIFACT_STATUSES:
+            raise ValueError(f"unknown artifact status: {status!r}")
+        if data.get("packet_id") is None \
+                or data.get("job_id") is None:
+            raise ValueError("artifact needs job_id and packet_id")
+        content_text = str(data.get("content_text") or "")
+        sha256 = data.get("sha256") or (
+            hashlib.sha256(content_text.encode("utf-8")).hexdigest()
+            if content_text else None)
+        now = _now()
+        with self._lock:
+            version = data.get("version")
+            if version is None:
+                row = self._conn.execute(
+                    "SELECT COALESCE(MAX(version), 0) FROM artifact "
+                    "WHERE packet_id = ? AND kind = ?",
+                    (data["packet_id"], kind)).fetchone()
+                version = int(row[0]) + 1
+            cur = self._conn.execute(
+                "INSERT INTO artifact(job_id, packet_id, kind, "
+                "version, status, content_text, filename, format, "
+                "sha256, master_sha256, source_ref, model_or_rules, "
+                "input_claim_ids, coverage_json, writing_json, "
+                "draft_only, failure_class, failure_reason, "
+                "created_at, updated_at) VALUES "
+                "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                "?, ?, ?, ?)",
+                (data["job_id"], data["packet_id"], kind,
+                 int(version), status, content_text,
+                 data.get("filename"), data.get("format"), sha256,
+                 data.get("master_sha256"), data.get("source_ref"),
+                 str(data.get("model_or_rules")
+                     or "rules_only_no_model_v1"),
+                 json.dumps(list(data.get("input_claim_ids")
+                                 or [])),
+                 json.dumps(data.get("coverage") or {}),
+                 json.dumps(data.get("writing") or {}),
+                 1 if data.get("draft_only") else 0,
+                 data.get("failure_class"),
+                 data.get("failure_reason"), now, now))
+            self._conn.commit()
+            artifact_id = int(cur.lastrowid)
+        return self.get_artifact(artifact_id)
+
+    def get_artifact(self, artifact_id: int):
+        row = self._conn.execute(
+            "SELECT * FROM artifact WHERE id = ?",
+            (artifact_id,)).fetchone()
+        return self._artifact_dict(row) if row else None
+
+    def list_artifacts(self, packet_id=None, job_id=None,
+                       latest_only=False) -> list[dict]:
+        clauses, params = [], []
+        if packet_id is not None:
+            clauses.append("packet_id = ?")
+            params.append(packet_id)
+        if job_id is not None:
+            clauses.append("job_id = ?")
+            params.append(job_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM artifact {where} "
+            "ORDER BY packet_id, kind, version", params).fetchall()
+        out = [self._artifact_dict(row) for row in rows]
+        # Kind order, not alphabetical, for display parity.
+        order = {kind: index for index, kind
+                 in enumerate(ARTIFACT_KINDS)}
+        out.sort(key=lambda row: (row["packet_id"],
+                                  order.get(row["kind"], 99),
+                                  row["version"]))
+        if latest_only:
+            latest = {}
+            for row in out:
+                latest[(row["packet_id"], row["kind"])] = row
+            out = sorted(
+                latest.values(),
+                key=lambda row: (row["packet_id"],
+                                 order.get(row["kind"], 99)))
+        return out
+
+    def record_artifact_failure(self, job_id, packet_id, kind,
+                                failure_class="permanent",
+                                reason="") -> dict:
+        """A generation failure is a row, never a ready artifact.
+        A retry takes the next version."""
+        if failure_class not in ("transient", "permanent"):
+            failure_class = "permanent"
+        return self.save_artifact({
+            "job_id": job_id, "packet_id": packet_id,
+            "kind": kind, "status": "failed", "content_text": "",
+            "model_or_rules": "rules_only_no_model_v1",
+            "failure_class": failure_class,
+            "failure_reason": str(reason or "")})
+
+    def migrate_packet_artifacts(self) -> dict:
+        """Packet files and cover letters become artifacts by
+        reference, hash lineage kept. Idempotent: a kind that
+        already holds any version is left alone. Migrated rows
+        do not arm the checklist extension; first explicit
+        generation does."""
+        created = 0
+        skipped = 0
+        for packet in self.list_packets():
+            existing = {row["kind"] for row in self.list_artifacts(
+                packet_id=packet["id"])}
+            coverage = {
+                "matched": list(packet.get("keywords_matched")
+                                or []),
+                "missing": list(packet.get("keywords_missing")
+                                or []),
+                "injected": [],
+                "note": "coverage carried from the packet record",
+            }
+            packet_file = packet.get("packet_file") or {}
+            if "tailored_resume_pdf" not in existing \
+                    and packet_file.get("sha256") \
+                    and str(packet_file.get("format")
+                            or "").lower() == "pdf":
+                self.save_artifact({
+                    "job_id": packet["job_id"],
+                    "packet_id": packet["id"],
+                    "kind": "tailored_resume_pdf",
+                    "status": "ready",
+                    "content_text":
+                        packet.get("tailored_resume") or "",
+                    "filename": packet_file.get("filename"),
+                    "format": "pdf",
+                    "sha256": packet_file["sha256"],
+                    "master_sha256":
+                        packet_file.get("master_sha256"),
+                    "source_ref": f"packet_files:{packet['id']}",
+                    "model_or_rules": "migrated_by_reference",
+                    "input_claim_ids": [],
+                    "coverage": coverage,
+                    "writing": {
+                        "humanizer_plus_unslop": "ran_on_packet",
+                        "migrated_by_reference": True}})
+                created += 1
+            else:
+                skipped += 1
+            if "cover_letter" not in existing \
+                    and str(packet.get("cover_letter")
+                            or "").strip():
+                self.save_artifact({
+                    "job_id": packet["job_id"],
+                    "packet_id": packet["id"],
+                    "kind": "cover_letter",
+                    "status": "ready",
+                    "content_text": packet["cover_letter"],
+                    "filename": "cover-letter.txt",
+                    "format": "txt",
+                    "source_ref": f"packets:{packet['id']}",
+                    "model_or_rules": "migrated_by_reference",
+                    "input_claim_ids": [],
+                    "coverage": coverage,
+                    "writing": {
+                        "humanizer_plus_unslop": "ran_on_packet",
+                        "migrated_by_reference": True}})
+                created += 1
+            else:
+                skipped += 1
+        return {"created": created, "skipped": skipped}
+
     # -- export / import -----------------------------------------------
     def export_bundle(self) -> dict:
         """Full portable bundle as a dict. Secret-looking keys stripped."""
@@ -3715,6 +3963,7 @@ class Store:
             "claim_edges": self.list_claim_edges(),
             "requirements": self.list_all_requirements(),
             "requirement_evidence": self.list_requirement_evidence(),
+            "artifacts": self.list_artifacts(),
             "master_files": [
                 {**{k: v for k, v in meta.items() if k != "data"},
                  "content_base64": base64.b64encode(
@@ -3759,7 +4008,8 @@ class Store:
                     "immutable and cannot be deleted. Import without "
                     "replace to merge.")
             if replace:
-                for table in ("checklist_results", "screening_answers", "packets",
+                for table in ("artifact", "checklist_results",
+                              "screening_answers", "packets",
                               "referrals", "events", "scan_runs",
                               "gate_events", "requirement_evidence",
                               "requirement", "claim_edge", "claim",
@@ -4092,4 +4342,36 @@ class Store:
                     note=item.get("note"))
                 restored += 1
             counts["requirement_evidence"] = restored
+
+            # Artifacts restore with versions and hash lineage;
+            # claim citations remap to the imported claim ids.
+            restored = 0
+            for row in bundle.get("artifacts") or []:
+                job_id = job_id_map.get(row.get("job_id"),
+                                        row.get("job_id"))
+                packet_id = packet_id_map.get(
+                    row.get("packet_id"), row.get("packet_id"))
+                if job_id is None or packet_id is None \
+                        or self.get_job(job_id) is None \
+                        or self.get_packet(packet_id) is None:
+                    continue
+                if row.get("kind") not in ARTIFACT_KINDS:
+                    continue
+                existing = {(item["kind"], item["version"])
+                            for item in self.list_artifacts(
+                                packet_id=packet_id)}
+                if (row.get("kind"), row.get("version")) in existing:
+                    continue
+                payload = {k: v for k, v in row.items()
+                           if k not in ("id", "created_at",
+                                        "updated_at", "label")}
+                payload["job_id"] = job_id
+                payload["packet_id"] = packet_id
+                payload["input_claim_ids"] = [
+                    claim_id_map.get(claim_id, claim_id)
+                    for claim_id in row.get("input_claim_ids")
+                    or []]
+                self.save_artifact(payload)
+                restored += 1
+            counts["artifacts"] = restored
         return counts
