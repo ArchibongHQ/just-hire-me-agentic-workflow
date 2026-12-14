@@ -23,7 +23,7 @@ class RegistryTests(unittest.TestCase):
             "workable", "recruitee", "personio", "breezy", "rss",
             "hn_who_is_hiring", "google_alerts", "jsearch",
             "yc_work_at_a_startup", "regional_boards", "talent_platforms",
-            "linkedin", "indeed",
+            "linkedin", "indeed", "github_jobs", "reddit_jobs",
         }
         self.assertEqual(set(registry.REGISTRY), expected)
 
