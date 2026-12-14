@@ -161,7 +161,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 78 tools, the 65 workflow actions, the
+stdio and Streamable HTTP: 80 tools, the 67 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 
@@ -188,6 +188,21 @@ PACKAGING-PLAN.md.
   `fit-v2-rules-hash-1`; its semantic component is an offline hash
   labelled rules only, no model. It never changes the stored fit
   score, the fit bar, or approval.
+- Phase 2 artifact actions: `artifactgenerate` (one kind or all
+  six: tailored resume PDF by reference to the packet file, full
+  CV PDF by reference to the master PDF twin, cover letter, cold
+  email, LinkedIn note draft only and never sent in LinkedIn,
+  founder three-liner; no X DM kind exists), `artifactlist`
+  (versions, coverage, hash lineage, interlock single next
+  blocker, checklist extension subchecks). Rules only from
+  reviewed claims, humanizer plus unslop with the voice sample
+  on every artifact, keyword coverage matched, missing and
+  injected-into section plus line. Generation failures record a
+  transient or permanent class and never mark ready. The
+  checklist extension folds presence, banned phrase,
+  removed-content proof and evidence citations into items 11, 4,
+  3 and 16 once a suite arms on first generation; the checklist
+  stays at 16 items.
 - Phase 0 honesty read tools: `gateexplain` (verdict, rule codes,
   evidence, fix hint, recorded gate events), `sourcediagnostics`
   (last attempt and success, failures, error class, repair hint,

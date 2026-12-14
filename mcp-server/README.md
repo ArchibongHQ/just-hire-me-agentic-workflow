@@ -127,7 +127,7 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-78 tools: one per action in `../ACTION-API.md` (65 workflow actions,
+80 tools: one per action in `../ACTION-API.md` (67 workflow actions,
 6 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).
@@ -198,6 +198,8 @@ snake_case; the server also accepts the action spellings
 | `ledger_delete_source` | `ledgerdeletesource` | Delete a source; claims, edges, FTS and evidence cascade |
 | `ledger_backfill_master` | `ledgerbackfillmaster` | Master CV twins only; dry-run by default; claims unreviewed |
 | `record_fit_feedback` | `recordfitfeedback` | Bounded fit feedback; never overrides approval or the fit bar |
+| `artifact_generate` | `artifactgenerate` | Six artifacts, no X DM; rules only from reviewed claims, coverage, failure classes, interlock |
+| `artifact_list` | `artifactlist` | Versions, coverage, hash lineage, single next blocker, checklist extension |
 | `self_improve_report` | `selfimprovereport` | Daily metrics and blocker triage. Read-only |
 | `self_improve_run` | `selfimproverun` | Daily self-improvement pass; safe fixes only with apply_fixes=true, logged and reversible. Never changes approval or safety rules |
 | `self_improve_calibrate` | `selfimprovecalibrate` | Bounded fit-threshold suggestion from your labels, or insufficient_data. Read-only |

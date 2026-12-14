@@ -472,6 +472,39 @@ def main():
                 report("FAIL", "add-only diff proof on packet",
                        "no 'removed: nothing' proof found")
 
+        # 8b. Phase 2 artifact suite: reviewed claims in, six
+        # kinds attempted, failures recorded, interlock named,
+        # X DM refused. No master file in fixtures, so the PDF
+        # kinds fail permanent and never mark ready.
+        if have("artifactgenerate") and apm_id is not None:
+            if have("ledgeringest"):
+                client.call("ledgeringest", {
+                    "kind": "manual", "label": "Conformance claims",
+                    "reviewed": True,
+                    "text": "Experience\n"
+                            "- Shipped an example onboarding flow; "
+                            "activation rose 12 percent\n"
+                            "Skills\nRoadmaps, User interviews, SQL"})
+            is_err, payload = tool_payload(client.call(
+                "artifactgenerate", {"job_id": apm_id}))
+            text = flatten(payload)
+            ok = (not is_err and "cold_email" in text
+                  and "linkedin_note" in text
+                  and "next_blocker" in text
+                  and "permanent" in text
+                  and "draft_only" in text)
+            report("PASS" if ok else "FAIL",
+                   "artifact suite generate + interlock + failures",
+                   str(payload)[:200])
+            bad, payload = refused(client.call(
+                "artifactgenerate",
+                {"job_id": apm_id, "kind": "x_dm"}))
+            report("PASS" if bad else "FAIL",
+                   "artifact x_dm refused (six kinds only)",
+                   str(payload)[:160])
+        else:
+            report("FAIL", "artifact suite", "tool or role missing")
+
         # 9. submission gate: before packet approval, nothing may send
         gate_tool = "requestsubmission" if have("requestsubmission") else (
             "submitallready" if have("submitallready") else None)

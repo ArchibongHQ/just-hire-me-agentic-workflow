@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.8.0](https://img.shields.io/badge/status-v0.8.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.9.0](https://img.shields.io/badge/status-v0.9.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -134,6 +134,15 @@ the first hunt until you confirm.
 - **Sends on external company pages only. Never inside LinkedIn.**
   LinkedIn is hunt-only: find jobs there, learn posting dates there,
   follow links to the external apply page. No Easy Apply, ever.
+- **Builds a six-artifact suite per packet.** Tailored resume PDF
+  (the existing DOCX flow, by reference), full CV PDF, cover
+  letter, cold email, LinkedIn note (draft only, never sent in
+  LinkedIn), and a founder three-liner. No X DM. Every artifact is
+  versioned with its hash, the reviewed claims behind it, and
+  keyword coverage: matched, missing, and injected-into section
+  plus line. Generation failures record transient or permanent
+  and never mark ready. One interlock rail names the single next
+  blocker. See the Artifacts tab.
 - **Tracks referrals.** Your agent finds likely referrers and drafts
   plain 15-minute-chat requests plus a forwardable blurb. You approve
   and send every message yourself. There is no auto-send path.
@@ -372,6 +381,8 @@ token, so automation without the token cannot approve anything.
 
 ![Profile tab: proof ledger sources and claims, reviewed and not reviewed apart](docs/screenshots/profile.png)
 
+![Artifacts tab: six-artifact suite, coverage, draft-only LinkedIn note, single next blocker](docs/screenshots/artifacts.png)
+
 ![Providers tab: capability table in a bounded panel, exec cards paged](docs/screenshots/providers.png)
 
 ![Referrals tab: hiring managers, drafts and referral list, each paged](docs/screenshots/referrals.png)
@@ -528,7 +539,7 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 78 MCP tools (stdio + Streamable HTTP), 65 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 80 MCP tools (stdio + Streamable HTTP), 67 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
@@ -849,16 +860,51 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.8.0 (918 unit tests in the CI suites): core 106,
-state 47, MCP server 86, UI 73, email 23, scoring 85, writing 81,
-discovery 61, pipeline 167, jaw_platform 21, providers 159,
+Test counts at v0.9.0 (970 unit tests in the CI suites): core 106,
+state 53, MCP server 91, UI 97, email 23, scoring 85, writing 81,
+discovery 61, pipeline 184, jaw_platform 21, providers 159,
 self_improve 9, plus the export round-trip checks and the
-conformance harness (24 passed, 1 skipped). Runner tests (18) run
+conformance harness (26 passed, 1 skipped). Runner tests (18) run
 outside CI and need Playwright. Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
 plainly with that message instead of faking a send. Provider tests
 use fixture transports only, no live network, no keys, no spend.
+
+## Phase 2 artifact suite (v0.9.0)
+
+Every packet can carry six artifacts, and only six: tailored
+resume PDF (the existing DOCX flow, referenced from the packet
+file, never re-rendered from text), full CV PDF (referenced from
+the master PDF twin), cover letter, cold email, LinkedIn note,
+and founder three-liner. There is no X DM kind; asking for one is
+refused in code. The LinkedIn note is draft only, labelled in
+its own text, and never sent in LinkedIn. You copy and send
+outreach yourself.
+
+The artifact table (schema v12, additive) holds kind, version,
+sha256, model_or_rules, input_claim_ids and coverage per row.
+Existing packet files and cover letters migrate by reference
+with hash lineage kept; bytes are never copied. Generation is
+rules only, no model and no spend, built from reviewed proof
+ledger claims only. Humanizer plus unslop runs on every
+artifact with your voice sample honoured, and the banned dash
+count ends at zero. Keyword coverage names matched, missing,
+and injected keywords with the section and line they landed in.
+Missing keywords are listed, never claimed.
+
+Failures are rows too: transient (timeout, rate limit, locked)
+or permanent (no PDF twin, no reviewed claims, banned phrase),
+and a failed row never counts as ready. A retry takes the next
+version. The interlock rail names a single next blocker in kind
+order, on the Artifacts tab and in `artifact_list`, so the board
+and the agent always agree. The checklist extension folds
+artifact presence, banned phrase, removed-content proof and
+evidence citations into items 11, 4, 3 and 16 once a suite arms
+on first generation. The checklist stays at 16 items, legacy
+packets keep the exact gate they had, and nothing is waived.
+Tool count is 80 (67 workflow actions, 6 read-only extras, 7
+read-only provider tools).
 
 ## Phase 1 proof spine (v0.8.0)
 
@@ -889,8 +935,8 @@ Feedback is bounded (5 points per component, 10 total) and never
 overrides approval, the 16-item checklist, or your fit bar. The fit
 bar itself is your setting: for example, a user might set it at 65,
 another at 80; the shipped default preset stays OFF and nobody
-changes your bar for you. Tool count is 78 (65 workflow actions, 6
-read-only extras, 7 read-only provider tools).
+changes your bar for you. Tool count at v0.8.0 was 78 (65 workflow
+actions, 6 read-only extras, 7 read-only provider tools).
 
 ## Phase 0 honesty (v0.7.0, includes v0.6.8)
 
