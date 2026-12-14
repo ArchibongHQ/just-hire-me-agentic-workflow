@@ -46,6 +46,7 @@ Outcome dict (always returned, never raised for a blocked page):
     {
       "outcome": "submitted" | "submitted_unconfirmed" |
                  "blocked_linkedin" | "blocked_captcha" | "blocked_login" |
+                 "needs_email_code" |
                  "blocked_duplicate" | "blocked_rate_cap" |
                  "refused_checklist" | "needs_user" | "failed",
       "confirmation_text": exact page wording, or "",
@@ -92,6 +93,13 @@ CAPTCHA_PATTERNS = [
     r"recaptcha",
     r"hcaptcha",
     r"turnstile",
+]
+
+EMAIL_CODE_PATTERNS = [
+    r"(verification|security|one[- ]time|sign[- ]in|access|"
+    r"confirmation) code",
+    r"code (we |was )?(sent|emailed)",
+    r"enter the code",
 ]
 
 LOGIN_PATTERNS = [
@@ -516,6 +524,16 @@ def _detect_gate(page, body_text):
     line = _matching_line(body_text, CAPTCHA_PATTERNS)
     if line or any(m in html for m in captcha_markers):
         return "blocked_captcha", line or "CAPTCHA challenge present on page."
+    # An emailed verification code is not a stop. The submission
+    # agent checks the mailbox and enters the fresh code through
+    # the protected path (pipeline/email_code.py). Password reset
+    # and account recovery wording never takes this route.
+    if not re.search(r"reset (your )?password|forgot (your )?password|"
+                     r"password recovery|recover (your )?account",
+                     body_text or "", re.IGNORECASE):
+        line = _matching_line(body_text, EMAIL_CODE_PATTERNS)
+        if line:
+            return "needs_email_code", line
     has_password = False
     try:
         has_password = page.locator("input[type='password']").count() > 0

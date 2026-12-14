@@ -121,6 +121,49 @@ Dispatch each ready application to its own agent, inside the concurrency cap and
    Humanizer plus unslop run in code on every packet, cover letter, answer, outreach draft, follow-up, digest, tracker note, UI copy and submission text. U+2014 and U+2013 are banned, use and mention: counts zero, always. Rewrite with a period, comma, colon, or plain hyphen. The user voice sample (2 to 3 paragraphs, Settings) guides voice matching. No detector promise.
 A block records the reason and the next step. Nothing sits in limbo.
 
+### Email verification codes: go check the mailbox
+
+When an apply site asks for a verification, security or one-time
+code it sent to the user's email, the submission agent always goes
+and gets it. It never stops, discards the role, or asks the user to
+paste the code. Every dispatch assignment and submission result
+carries this instruction in code
+(`pipeline/email_code.py: submission_agent_instruction`), and the
+runner returns outcome `needs_email_code`, which keeps the role
+ready to submit instead of discarding it.
+
+The bounds are exact:
+
+- Only the current challenge counts: same site, same account email,
+  code sent after the challenge started, inside 15 minutes. A stale
+  code, another sender, or another account never counts. Two fresh
+  candidates mean resend once and use only the newest, never guess.
+- The code moves through the protected mailbox verification-code
+  path straight into the form. Never log the code, never store it,
+  never put it in evidence, screenshots or reports. Name the site
+  and message id only.
+- Resend at most once. Stop at once on an account lock, a rate
+  limit, a second rejection, or a CAPTCHA, with the exact wording
+  recorded.
+- Password reset and account recovery codes are never fetched or
+  entered. Creating a portal account stays refused. This step
+  covers email verification inside an approved application and
+  sign-in to an account the user already holds.
+- The mailbox must be the connected one for the account email used
+  on the form. If that mailbox is not connected, record that exact
+  blocker and tell the user which mailbox to connect. Never take a
+  code from a different account.
+
+Put this text in the submission-dispatch and automation-cycle job
+prompts, beside the alert-drain text:
+
+> If a site asks for a code sent to the user's email during
+> submission, always check the connected mailbox for that account,
+> acquire the fresh code for that exact site and challenge through
+> the protected verification-code path, and enter it. Never log or
+> store the code. Resend at most once. Stop on lock, rate limit,
+> CAPTCHA, or password reset wording.
+
 ### Submission alerts: drain after every submission batch
 
 Every successful submission (confirmation receipt recorded,
@@ -238,6 +281,9 @@ no result", queue one retry with the already-approved packet.
 - A form asks for an account: stop. That is a handoff outcome:
   discard the role with the portal and reason recorded, named in
   the digest. Never create the account, never retry it.
+- A site emails a verification code: go check the mailbox
+  and enter the fresh code yourself (see Email verification
+  codes above). Never log or store the code.
 - A CAPTCHA appears: stop. Discard the role with the reason.
   Never solve, never route around, never resubmit.
 - A posting is closed: mark failed with the exact wording seen. Move on.

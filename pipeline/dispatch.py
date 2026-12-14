@@ -28,6 +28,11 @@ import os
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlparse
 
+try:
+    from pipeline.email_code import submission_agent_instruction
+except ImportError:  # pipeline package imported as top-level modules
+    from email_code import submission_agent_instruction
+
 SITE_CAP_PER_HOUR = 5
 MAX_RUNNING_CEILING = 5
 
@@ -161,6 +166,9 @@ def plan_dispatch(records, site_starts=None, *, now=None,
                 "job_id": job_id, "site": site,
                 "status": "dispatched",
                 "wait_reason": "dispatched to its own agent",
+                "agent_instruction": submission_agent_instruction(
+                    site=site,
+                    account_email=record.get("account_email")),
                 "eta_at": None})
             dispatched += 1
     return {
