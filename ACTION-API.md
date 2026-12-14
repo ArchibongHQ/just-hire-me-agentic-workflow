@@ -152,7 +152,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 66 tools, the 50 workflow actions, the
+stdio and Streamable HTTP: 69 tools, the 53 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 
@@ -164,6 +164,12 @@ PACKAGING-PLAN.md.
 - User-only tools carry an annotation: `userOnly: true`.
   The server refuses calls without a user-action token.
   The token comes from the user's own UI action, never from the agent.
+- Phase 0 honesty read tools: `gateexplain` (verdict, rule codes,
+  evidence, fix hint, recorded gate events), `sourcediagnostics`
+  (last attempt and success, failures, error class, repair hint,
+  never-run named), `cadencestatus` (hunt, pipeline, digest and
+  self-improve slots, last and next, outcome, pause state).
+  Record-only: gate codes never change a decision.
 - Read tools (`getworkflowstate`, `listjobs`,
   `getautomaticaapplications`, `evaluateautomaticaapplication`,
   the six extra read
