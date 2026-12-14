@@ -62,6 +62,10 @@ Safety rules enforced here (see ../RULEBOOK.md and ../AGENT-MANUAL.md):
   approve, send, or mutate state. If that package is missing they
   return status "unavailable" plainly instead of faking a result.
   ats_fetch makes no network call unless JAW_ATS_ALLOW_NETWORK=1.
+- Proof ledger (Phase 1): claims trace to profile sources and
+  start unreviewed; unreviewed claims never explain a role or feed
+  fit. Matching is rules only, offline hash labelled, no model.
+  Fit v2 surfacing never changes the stored fit score or fit bar.
 - Seven read-only provider tools (provider_capabilities,
   top10_strong_fits, best_paying_jobs, salary_benchmark, find_execs,
   exec_posts, draft_exec_outreach) delegate to ../providers/service.py.
@@ -92,7 +96,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.7.0"
+SERVER_VERSION = "0.8.0"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -218,6 +222,15 @@ ACTION_NAME_MAP = {
     "gateexplain": "gate_explain",
     "sourcediagnostics": "source_diagnostics",
     "cadencestatus": "cadence_status",
+    "ledgeringest": "ledger_ingest",
+    "ledgerupsertclaim": "ledger_upsert_claim",
+    "ledgerlink": "ledger_link",
+    "ledgerquery": "ledger_query",
+    "ledgerexplainrole": "ledger_explain_role",
+    "ledgerprofile": "ledger_profile",
+    "ledgerdeletesource": "ledger_delete_source",
+    "ledgerbackfillmaster": "ledger_backfill_master",
+    "recordfitfeedback": "record_fit_feedback",
 }
 
 
@@ -2024,12 +2037,14 @@ def tool_list_jobs(ctx, args):
         by_job.setdefault(str(first(packet, "job_id", "role_id")),
                           []).append(packet)
     rows = []
+    claims = _ledger_claims(ctx)
     for job in jobs:
         row = public_job(job)
         row["signal"] = _honesty().signal_strip(
             job, threshold=ctx.fit_threshold())
         row["gate"] = _honesty().gate_explain(
             job, threshold=ctx.fit_threshold())
+        row["fit_v2"] = _fit_v2_for(ctx, job, claims=claims)
         row["packets"] = by_job.get(str(job.get("id")), [])
         rows.append(row)
     return {"jobs": rows, "count": len(rows),
@@ -3755,10 +3770,20 @@ def tool_import_resume_file(ctx, args):
         raise ToolError("no resume text supplied. Pass text, or "
                         "content_base64 with a filename.")
     found = _apply_master_text(ctx, filename, text)
+    ledger_report = None
+    try:
+        ledger_report = _proof().ingest_source(
+            _store(ctx), kind="file", label=filename,
+            filename=filename, text=text, reviewed=False)
+    except Exception as exc:  # ledger never breaks master import
+        ledger_report = {"error": str(exc),
+                         "note": "master import kept; ledger "
+                                 "ingest failed plainly"}
     ctx.log("resume_imported",
             f"{filename}: {len(text)} chars; found {sorted(found)}")
     return {"filename": filename, "chars": len(text),
             "parsed_fields": found,
+            "ledger": ledger_report,
             "master_file": master_file,
             "master_file_status": ctx.master_file_status(),
             "note": "Nothing invented; missing fields stay empty. "
@@ -4548,6 +4573,276 @@ def tool_self_improve_audit(ctx, args):
     return _self_improve_module().audit_filter_decisions(_store(ctx))
 
 
+# -- proof ledger tools (Phase 1, v0.8.0) ------------------------------
+
+def _proof():
+    return _pipeline_module("proof_ledger")
+
+
+def _ledger_claims(ctx):
+    store = _store(ctx)
+    list_claims = getattr(store, "list_claims", None)
+    return list_claims(limit=100000) if callable(list_claims) else []
+
+
+def _fit_v2_for(ctx, job, claims=None):
+    proof = _proof()
+    feedback = ctx.db.get_setting("fit_feedback_state", {}) or {}
+    return proof.fit_v2(
+        job, profile=ctx.profile(), master_text=ctx.master_resume(),
+        claims=_ledger_claims(ctx) if claims is None else claims,
+        feedback_state=feedback if isinstance(feedback, dict)
+        else {})
+
+
+def tool_ledger_ingest(ctx, args):
+    """Ingest a profile source: file, JSON Resume, or manual text.
+
+    File bytes use the existing extraction paths (master file
+    inspector for PDF and DOCX, UTF-8 for TXT and MD). Claims start
+    unreviewed. A repeat ingest of the same kind and content hash
+    pulls nothing."""
+    proof = _proof()
+    kind = str(args.get("kind") or "manual")
+    if kind not in ("file", "json_resume", "manual", "master_cv"):
+        raise ToolError(
+            "kind must be file, json_resume, manual or master_cv")
+    filename = str(args.get("filename") or "") or None
+    text = str(args.get("text") or "")
+    json_data = args.get("json_resume")
+    if args.get("content_base64"):
+        try:
+            data = base64.b64decode(args["content_base64"])
+        except Exception as exc:
+            raise ToolError(f"content_base64 is not valid base64: {exc}")
+        name = (filename or "").lower()
+        if name.endswith(".json") or kind == "json_resume":
+            try:
+                json_data = json.loads(data.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError) as exc:
+                raise ToolError(f"JSON Resume file is not valid "
+                                f"JSON: {exc}")
+            kind = "json_resume"
+        elif name.endswith((".txt", ".md", ".text")):
+            text = data.decode("utf-8", "replace")
+            if kind == "manual":
+                kind = "file"
+        else:
+            module = _master_file_module()
+            if module is None:
+                raise ToolError(
+                    "master file module unavailable; PDF and DOCX "
+                    "text cannot be extracted here. Paste the text "
+                    "or upload TXT or MD.")
+            try:
+                meta = module.inspect_master_file(
+                    data, filename or "resume.pdf")
+            except ValueError as exc:
+                raise ToolError(str(exc))
+            text = meta.get("text") or ""
+            if kind == "manual":
+                kind = "file"
+            if not text.strip():
+                raise ToolError(
+                    "the file text layer is thin, so no claims "
+                    "were pulled. Paste the resume text or upload "
+                    "the DOCX twin. Nothing was invented.")
+    if kind == "json_resume" and json_data is None and text:
+        try:
+            json_data = json.loads(text)
+        except ValueError as exc:
+            raise ToolError(f"json_resume text is not valid JSON: {exc}")
+    if kind != "json_resume" and not text.strip():
+        raise ToolError("ledger_ingest needs text, json_resume, or "
+                        "content_base64 with a filename")
+    try:
+        report = proof.ingest_source(
+            _store(ctx), kind=kind,
+            label=args.get("label") or filename,
+            filename=filename, text=text, json_data=json_data,
+            reviewed=bool(args.get("reviewed")))
+    except (ValueError, KeyError) as exc:
+        raise ToolError(str(exc))
+    ctx.log("ledger_ingested",
+            f"{kind}: pulled {report['pulled']}, skipped "
+            f"{report['skipped']}, capped {report['capped']}")
+    return {"report": report,
+            "counts": _store(ctx).ledger_counts()}
+
+
+def tool_ledger_upsert_claim(ctx, args):
+    store = _store(ctx)
+    source_id = args.get("source_id")
+    if source_id is None:
+        raise ToolError("ledger_upsert_claim needs source_id")
+    try:
+        claim, created = store.upsert_claim(
+            int(source_id), kind=str(args.get("kind") or "other"),
+            text=str(args.get("text") or ""),
+            section=args.get("section"),
+            detail=args.get("detail") or {},
+            confidence=args.get("confidence"),
+            reviewed=bool(args.get("reviewed")))
+    except (ValueError, KeyError) as exc:
+        raise ToolError(str(exc))
+    return {"claim": claim, "created": created}
+
+
+def tool_ledger_link(ctx, args):
+    store = _store(ctx)
+    try:
+        edge = store.link_claims(
+            int(args.get("from_claim_id")),
+            int(args.get("to_claim_id")),
+            relation=str(args.get("relation") or "supports"))
+    except (TypeError, ValueError, KeyError) as exc:
+        raise ToolError(str(exc))
+    return {"edge": edge}
+
+
+def tool_ledger_query(ctx, args):
+    query = str(args.get("query") or "")
+    if not query.strip():
+        raise ToolError("ledger_query needs a query")
+    return _store(ctx).query_claims(
+        query, limit=int(args.get("limit") or 20),
+        reviewed_only=bool(args.get("reviewed_only")))
+
+
+def tool_ledger_explain_role(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    proof = _proof()
+    store = _store(ctx)
+    claims = _ledger_claims(ctx)
+    fit = _fit_v2_for(ctx, job, claims=claims)
+    explained = proof.explain_role(job, claims, fit=fit)
+    # Persist requirements and their evidence links so the proof
+    # trail survives; record-only, no decision changes.
+    persisted = []
+    for entry in proof.match_claims(
+            proof.extract_requirements(job), claims):
+        requirement, _created = store.upsert_requirement(
+            job["id"], entry["requirement"]["text"],
+            kind=entry["requirement"].get("kind", "requirement"),
+            source_text=entry["requirement"].get("source_text"))
+        if entry["claim"] is not None:
+            store.link_requirement_evidence(
+                requirement["id"], entry["claim"]["id"],
+                strength=entry["strength"],
+                note="reviewed claim covers this requirement")
+        persisted.append(requirement["id"])
+    store.save_fit_breakdown(job["id"], fit)
+    explained["requirement_ids"] = persisted
+    explained["stored_requirements"] = store.list_requirements(
+        job["id"])
+    return explained
+
+
+def tool_ledger_profile(ctx, args):
+    store = _store(ctx)
+    limit = int(args.get("limit") or 1000)
+    return {"sources": store.list_profile_sources(),
+            "claims": store.list_claims(limit=limit),
+            "edges": store.list_claim_edges(),
+            "counts": store.ledger_counts(),
+            "note": "Unreviewed claims are not used until "
+                    "reviewed."}
+
+
+def tool_ledger_delete_source(ctx, args):
+    source_id = args.get("source_id")
+    if source_id is None:
+        raise ToolError("ledger_delete_source needs source_id")
+    try:
+        counts = _store(ctx).delete_profile_source(int(source_id))
+    except (ValueError, KeyError) as exc:
+        raise ToolError(str(exc))
+    ctx.log("ledger_source_deleted",
+            f"source {source_id}: {counts['claims_deleted']} "
+            "claims cascaded")
+    return {**counts, "counts": _store(ctx).ledger_counts()}
+
+
+def tool_ledger_backfill_master(ctx, args):
+    """Backfill from master CV twins only. Dry-run by default.
+
+    A real run needs dry_run=false explicitly, and its claims
+    still start unreviewed: never auto-used before review."""
+    proof = _proof()
+    texts = {}
+    module = _master_file_module()
+    for fmt, meta in _masters_with_content(ctx).items():
+        if module is not None and meta.get("data"):
+            try:
+                inspected = module.inspect_master_file(
+                    meta["data"], meta.get("filename")
+                    or f"master.{fmt}")
+                texts[fmt] = inspected.get("text") or ""
+            except Exception:
+                texts[fmt] = ""
+    if not any(text.strip() for text in texts.values()):
+        master_text = ctx.master_resume()
+        if master_text.strip():
+            texts = {"text": master_text}
+    dry_run = args.get("dry_run", True)
+    if not isinstance(dry_run, bool):
+        raise ToolError("dry_run must be true or false")
+    report = proof.backfill_master_claims(
+        _store(ctx), texts, dry_run=dry_run)
+    if not texts:
+        report["note"] = ("No master CV twins or master text "
+                          "held; nothing to backfill.")
+    ctx.log("ledger_backfill",
+            f"dry_run={dry_run} would_pull={report['would_pull']} "
+            f"pulled={report['pulled']}")
+    return report
+
+
+def tool_record_fit_feedback(ctx, args):
+    proof = _proof()
+    signal = str(args.get("signal") or "")
+    if signal not in proof._FEEDBACK_SIGNALS:
+        raise ToolError(
+            "signal must be one of: "
+            + ", ".join(sorted(proof._FEEDBACK_SIGNALS)))
+    components = args.get("components")
+    job = None
+    if args.get("job_id") is not None:
+        job = ctx.db.get_job(args.get("job_id"))
+        if not job:
+            raise ToolError(f"job {args.get('job_id')} not found")
+    if not components:
+        if job is None:
+            raise ToolError(
+                "record_fit_feedback needs components or a job_id "
+                "to derive them from")
+        fit = _fit_v2_for(ctx, job)
+        ranked = sorted(
+            ((name, comp) for name, comp
+             in fit["components"].items()
+             if comp.get("score") is not None),
+            key=lambda pair: pair[1]["score"], reverse=True)
+        if signal in ("user_bad", "skipped", "rejection",
+                      "no_response"):
+            ranked = list(reversed(ranked))
+        components = [name for name, _comp in ranked[:2]]
+    state = ctx.db.get_setting("fit_feedback_state", {}) or {}
+    updated = proof.apply_fit_feedback(
+        state if isinstance(state, dict) else {}, signal,
+        components)
+    ctx.db.set_setting("fit_feedback_state", updated)
+    ctx.log("fit_feedback",
+            f"{signal} on {', '.join(components)}; bounded "
+            "adjustments saved")
+    return {"feedback": updated, "components": components,
+            "note": "Bounded: 5 points per component, 10 total. "
+                    "Feedback reorders close calls; it never "
+                    "overrides approval, the checklist, or the "
+                    "fit bar."}
+
+
 TOOLS = [
     # name, description, schema, handler
     ("get_workflow_state", "Counts per stage and ring, plus ring-ordered "
@@ -4951,6 +5246,78 @@ TOOLS = [
      "Read-only.",
      _schema({"timezone": {"type": "string"}}),
      tool_cadence_status),
+    ("ledger_ingest", "Ingest a profile source into the proof "
+     "ledger: file (PDF, DOCX, TXT, MD), JSON Resume, or manual "
+     "text. Dedup by kind plus content hash; report pulled, "
+     "skipped, capped; location detected or not stated; claims "
+     "start unreviewed and are not used until reviewed.",
+     _schema({"kind": {"type": "string",
+                       "enum": ["file", "json_resume", "manual",
+                                "master_cv"]},
+              "label": {"type": "string"},
+              "filename": {"type": "string"},
+              "text": {"type": "string"},
+              "json_resume": {"type": "object"},
+              "content_base64": {"type": "string"},
+              "reviewed": {"type": "boolean"}}),
+     tool_ledger_ingest),
+    ("ledger_upsert_claim", "Add or update one claim under a "
+     "profile source. Dedup by kind plus normalised text; "
+     "reviewed=true marks it reviewed and never flips back.",
+     _schema({"source_id": {"type": "integer"},
+              "kind": {"type": "string"},
+              "text": {"type": "string"},
+              "section": {"type": "string"},
+              "detail": {"type": "object"},
+              "confidence": {"type": "number"},
+              "reviewed": {"type": "boolean"}},
+             ["source_id", "text"]),
+     tool_ledger_upsert_claim),
+    ("ledger_link", "Link two claims with a relation (supports, "
+     "uses, proves). Idempotent; a claim cannot link to itself.",
+     _schema({"from_claim_id": {"type": "integer"},
+              "to_claim_id": {"type": "integer"},
+              "relation": {"type": "string"}},
+             ["from_claim_id", "to_claim_id"]),
+     tool_ledger_link),
+    ("ledger_query", "FTS5 claim search plus one-hop edge "
+     "neighbours, each neighbour naming the claim it came via. "
+     "reviewed_only filters to reviewed claims. Read-only.",
+     _schema({"query": {"type": "string"},
+              "limit": {"type": "integer"},
+              "reviewed_only": {"type": "boolean"}}, ["query"]),
+     tool_ledger_query),
+    ("ledger_explain_role", "Why this role, why now, what is "
+     "missing, citing reviewed claims: at least two claims plus "
+     "one gap, or insufficient evidence said plainly. Persists "
+     "requirements, evidence links and the fit v2 breakdown. "
+     "Record-only; changes no decision.",
+     _schema(_JOB_ID, ["job_id"]), tool_ledger_explain_role),
+    ("ledger_profile", "Profile surface: sources with claim and "
+     "reviewed counts, claims, edges and ledger counts. "
+     "Read-only.",
+     _schema({"limit": {"type": "integer"}}), tool_ledger_profile),
+    ("ledger_delete_source", "Delete one profile source; its "
+     "claims, edges, FTS rows and requirement evidence cascade "
+     "away. Counts returned.",
+     _schema({"source_id": {"type": "integer"}}, ["source_id"]),
+     tool_ledger_delete_source),
+    ("ledger_backfill_master", "Backfill claims from master CV "
+     "twins only. Dry-run by default and saves nothing; a real "
+     "run needs dry_run=false and its claims still start "
+     "unreviewed, never auto-used before review.",
+     _schema({"dry_run": {"type": "boolean"}}),
+     tool_ledger_backfill_master),
+    ("record_fit_feedback", "Bounded fit feedback: one signal "
+     "(user_good, user_bad, applied, skipped, response, "
+     "interview, offer, rejection, no_response) moves named "
+     "components by one point, capped at 5 per component and 10 "
+     "total. Never overrides approval or the fit bar.",
+     _schema({**_JOB_ID, "signal": {"type": "string"},
+              "components": {"type": "array",
+                             "items": {"type": "string"}}},
+             ["signal"]),
+     tool_record_fit_feedback),
     ("self_improve_report", "Daily self-improvement metrics: "
      "discovery yield, ring mix, filter decisions, submission "
      "blockers, checklist blocks, caps, discards, response signals, "
