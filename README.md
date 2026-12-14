@@ -1112,7 +1112,7 @@ per-agent install test execution, live IMAP verification, real-ATS
 runner hardening, and the first release. PACKAGING-PLAN.md holds the
 build history and what remains unproven.
 
-## Grow insights and openings snapshot (v0.10.1)
+## Grow insights and openings snapshot (v0.12.1)
 
 The `grow_gaps` tool counts missing proof terms across strong
 matches (fit 65 by default), once per role, with example employers.
