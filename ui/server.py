@@ -936,8 +936,12 @@ class App:
         if job.get("blacklist_match"):
             chips.append(f'<span class="chip bad">Blacklisted: '
                          f'{esc(job["blacklist_match"])}</span>')
+        cities = job.get("cities") or []
         meta = " · ".join(str(x) for x in (
-            job.get("company"), job.get("location"), job.get("work_mode"),
+            job.get("company"),
+            "; ".join(cities) if len(cities) > 1
+            else job.get("location"),
+            job.get("work_mode"),
             f'posted {job["date_posted"]}' if job.get("date_posted") else None,
             job.get("source")) if x)
         apply_link = ""
@@ -1019,8 +1023,11 @@ class App:
                 f'{reason}{gate_html}{fit_html}{buttons}</div>')
 
     def review(self, handler):
-        jobs = [j for j in self.store.list_jobs()
-                if stage(j) in ("awaiting_approval", "manual_browse")]
+        all_jobs = self.store.list_jobs()
+        closed = [j for j in all_jobs if j.get("closed_at")]
+        jobs = [j for j in all_jobs
+                if stage(j) in ("awaiting_approval", "manual_browse")
+                and not j.get("closed_at")]
         queue = [j for j in jobs if stage(j) == "awaiting_approval"]
         manual = len(jobs) - len(queue)
         body = ['<h2>Review</h2><p class="meta">Roles waiting for your '
@@ -1028,6 +1035,8 @@ class App:
                 f'<div class="count"><b>{len(jobs)}</b>Waiting</div>'
                 f'<div class="count"><b>{len(queue)}</b>Auto-queue</div>'
                 f'<div class="count"><b>{manual}</b>Manual browse</div>'
+                f'<div class="count"><b>{len(closed)}</b>Closed '
+                '(missing from two sweeps)</div>'
                 '</div>']
         if queue:
             body.append(

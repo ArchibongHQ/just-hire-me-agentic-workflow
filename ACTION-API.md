@@ -161,7 +161,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 80 tools, the 67 workflow actions, the
+stdio and Streamable HTTP: 85 tools, the 72 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 
@@ -227,3 +227,16 @@ PACKAGING-PLAN.md.
   The token never grants user-only actions by itself.
 - Transport: Streamable HTTP, JSON-RPC 2.0, standard MCP tool listing.
   A stdio variant suits self-hosted agents on the user's own machine.
+- Phase 3 reach actions: `runreachsweep` (HN Who is hiring and
+  GitHub hiring issues keyless public lanes; Reddit manual
+  deep-link under current terms, payload from your own approved
+  OAuth client accepted with attribution; multi-city roles collapse
+  to one row listing cities), `recordsweeppresence` (two missed
+  sweeps mark closed_at with evidence, role leaves the board,
+  approval unchanged, seen again reopens), `profileingest` (GitHub
+  profile, SSRF-guarded same-host portfolio crawl, or the LinkedIn
+  export zip the user supplies; claims start unreviewed; LinkedIn
+  hunt-only, never scraped or applied on), `onboardingrun` (six
+  steps, dry-run saves nothing, replayable), and
+  `sourcecalibration` (per-source outcome quality, bounded at 5
+  points, labelled, zero until five scored outcomes).

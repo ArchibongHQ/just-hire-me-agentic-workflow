@@ -172,6 +172,28 @@ _SOURCES = [
                   "posts, verify details on the employer's page."),
         homepage="https://news.ycombinator.com"),
     SourceDefinition(
+        id="github_jobs", name="GitHub hiring issues",
+        family="community", tier="B", access_mode="public_api",
+        apply_mode="external", cadence_hours=12,
+        adapter="discovery.reach", config_keys=("query",),
+        tos_note=("Public GitHub REST API, keyless: unauthenticated "
+                  "requests for public data are limited to 60 per "
+                  "hour per IP (checked 14 Dec 2026). One sweep per "
+                  "cadence, attribution kept on every job."),
+        homepage="https://github.com"),
+    SourceDefinition(
+        id="reddit_jobs", name="Reddit hiring threads (manual)",
+        family="community", tier="C", access_mode="manual",
+        apply_mode="manual", cadence_hours=24,
+        adapter="discovery.reach", config_keys=("subreddit", "query"),
+        tos_note=("Manual deep-link only. Reddit blocks "
+                  "unauthenticated API traffic and requires approved "
+                  "OAuth access (terms checked 14 Dec 2026), so "
+                  "nothing is fetched or scraped keyless. Payloads "
+                  "from the user's own approved OAuth client can be "
+                  "parsed, with Reddit attribution kept."),
+        homepage="https://www.reddit.com"),
+    SourceDefinition(
         id="google_alerts", name="Google Alerts (email)",
         family="email_alert", tier="B", access_mode="email",
         apply_mode="external", cadence_hours=6,
