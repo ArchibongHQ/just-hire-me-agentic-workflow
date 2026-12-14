@@ -118,9 +118,11 @@ class ArtifactToolsTest(AddendumCase):
         self.assertEqual(failure["failure_class"], "permanent")
         listed = self.ok("artifact_list", {"packet_id": packet_id})
         self.assertFalse(listed["interlock"]["complete"])
+        # Legacy tailored resume and cover migrate by reference
+        # on list, so the single next blocker is the full CV.
         self.assertEqual(
             listed["interlock"]["next_blocker"]["kind"],
-            "tailored_resume_pdf")
+            "full_cv_pdf")
 
     def test_checklist_still_16_with_extension_detail(self):
         job_id, packet_id, _pdf = self.sample_packet()
