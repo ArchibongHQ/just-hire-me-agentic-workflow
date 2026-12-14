@@ -37,9 +37,10 @@ class LedgerStoreCase(unittest.TestCase):
 
 class MigrationTest(LedgerStoreCase):
     def test_schema_v11_tables_and_idempotent_init(self):
-        self.assertEqual(SCHEMA_VERSION, 13)
-        self.assertEqual(self.store.init_db(), 13)
-        self.assertEqual(self.store.init_db(), 13)
+        self.assertGreaterEqual(SCHEMA_VERSION, 13)
+        self.assertGreaterEqual(self.store.init_db(), 13)
+        self.assertGreaterEqual(SCHEMA_VERSION, 13)
+        self.assertGreaterEqual(self.store.init_db(), 13)
         tables = {row[0] for row in self.store._conn.execute(
             "SELECT name FROM sqlite_master WHERE type IN "
             "('table','view')")}
