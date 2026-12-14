@@ -1,4 +1,4 @@
-"""Phase 4 immutable transition log tests (schema v12)."""
+"""Phase 4 immutable transition log tests (schema v14)."""
 import os
 import sqlite3
 import sys
@@ -74,9 +74,9 @@ class TransitionLogTest(unittest.TestCase):
         rows = self.store.list_transitions(entity="dispatch")
         self.assertTrue(any(r["to_status"] == "running" for r in rows))
 
-    def test_schema_version_at_least_12_and_idempotent(self):
-        self.assertGreaterEqual(self.store.init_db(), 12)
-        self.assertGreaterEqual(self.store.init_db(), 12)
+    def test_schema_version_at_least_14_and_idempotent(self):
+        self.assertGreaterEqual(self.store.init_db(), 14)
+        self.assertGreaterEqual(self.store.init_db(), 14)
 
 
 if __name__ == "__main__":

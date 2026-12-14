@@ -36,11 +36,11 @@ class InstrumentToolsTest(AddendumCase):
         self.assertFalse(second["baseline"])
         self.assertFalse(second["recorded"])
 
-    def test_tools_list_is_85_with_instrument_tools(self):
+    def test_tools_list_is_92_with_instrument_tools(self):
         response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
                                     "method": "tools/list"})
         tools = response["result"]["tools"]
-        self.assertEqual(len(tools), 85)
+        self.assertEqual(len(tools), 92)
         names = {t["name"] for t in tools}
         self.assertTrue({
             "dashboard_kpis", "activity_stream", "claims_graph",

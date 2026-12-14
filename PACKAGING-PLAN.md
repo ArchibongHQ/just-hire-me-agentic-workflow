@@ -329,9 +329,15 @@ profile, lists, benchmark, hunt times, and approval mode.
   few), safe fixes inside documented bounds only, outcomes log
   table, escalations for product decisions. Approval and safety
   rules are refused by name.
-- MCP: 85 tools (72 workflow, 6 extra read, 7 provider read), 9
-  user-only. New: self_improve_report, self_improve_run,
-  self_improve_calibrate, self_improve_audit.
+- MCP: 92 tools (72 workflow, 13 extra read, 7 provider read), 9
+  user-only. Phase 4 adds dashboard_kpis, activity_stream,
+  claims_graph, provider_routing_status, delta_digest,
+  followup_queue and transition_log, all read-only.
+- Phase 4 packaging (v0.11.0): doctor command plus Windows,
+  macOS and Linux installers. The Linux bundle is built,
+  checksummed and install-tested; macOS and Windows scripts are
+  labelled script-only-unverified until run on their own
+  platforms. See packaging/README.md.
 
 ## Pipeline stall fix (v0.6.8)
 

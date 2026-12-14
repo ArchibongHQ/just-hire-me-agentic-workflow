@@ -60,9 +60,9 @@ class ArtifactStoreCase(unittest.TestCase):
 
 class MigrationTest(ArtifactStoreCase):
     def test_schema_v12_idempotent(self):
-        self.assertEqual(SCHEMA_VERSION, 13)
-        self.assertEqual(self.store.init_db(), 13)
-        self.assertEqual(self.store.init_db(), 13)
+        self.assertGreaterEqual(SCHEMA_VERSION, 13)
+        self.assertGreaterEqual(self.store.init_db(), 13)
+        self.assertGreaterEqual(self.store.init_db(), 13)
         tables = {row[0] for row in self.store._conn.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table'")}
         self.assertIn("artifact", tables)

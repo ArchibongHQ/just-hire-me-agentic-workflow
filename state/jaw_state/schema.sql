@@ -1,8 +1,8 @@
 -- Final schema snapshot. The canonical definition lives in
 -- jaw_state/store.py as versioned migrations; this file is for reading.
 -- Regenerate after a migration change; do not edit by hand.
--- Schema version 12 (proof ledger, fit v2 columns, immutable
--- transition log).
+-- Schema version 14 (proof ledger, artifacts, closed-role
+-- detection, immutable transition log).
 
 CREATE TRIGGER submission_evidence_no_delete
 BEFORE DELETE ON submission_evidence
@@ -19,6 +19,37 @@ BEGIN SELECT RAISE(ABORT, 'transition log is immutable'); END;
 CREATE TRIGGER transition_log_no_update
 BEFORE UPDATE ON transition_log
 BEGIN SELECT RAISE(ABORT, 'transition log is immutable'); END;
+
+CREATE TABLE artifact (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    packet_id INTEGER NOT NULL
+        REFERENCES packets(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL CHECK (kind IN
+        ('tailored_resume_pdf','full_cv_pdf','cover_letter',
+         'cold_email','linkedin_note','founder_three_liner')),
+    version INTEGER NOT NULL,
+    status TEXT NOT NULL DEFAULT 'ready'
+        CHECK (status IN ('ready','failed')),
+    content_text TEXT NOT NULL DEFAULT '',
+    filename TEXT,
+    format TEXT,
+    sha256 TEXT,
+    master_sha256 TEXT,
+    source_ref TEXT,
+    model_or_rules TEXT NOT NULL DEFAULT 'rules_only_no_model_v1',
+    input_claim_ids TEXT NOT NULL DEFAULT '[]',
+    coverage_json TEXT NOT NULL DEFAULT '{}',
+    writing_json TEXT NOT NULL DEFAULT '{}',
+    draft_only INTEGER NOT NULL DEFAULT 0,
+    failure_class TEXT
+        CHECK (failure_class IS NULL OR failure_class IN
+            ('transient','permanent')),
+    failure_reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (packet_id, kind, version)
+);
 
 CREATE TABLE checklist_results (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -168,7 +199,7 @@ CREATE TABLE jobs (
     proof_url TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-, connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT, discard_reason TEXT, discard_source TEXT, discarded_at TEXT, fit_reasons TEXT NOT NULL DEFAULT '[]', eligibility_evidence TEXT NOT NULL DEFAULT '{}', fit_breakdown TEXT NOT NULL DEFAULT '{}', fit_model_version TEXT);
+, connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT, discard_reason TEXT, discard_source TEXT, discarded_at TEXT, fit_reasons TEXT NOT NULL DEFAULT '[]', eligibility_evidence TEXT NOT NULL DEFAULT '{}', fit_breakdown TEXT NOT NULL DEFAULT '{}', fit_model_version TEXT, closed_at TEXT, missed_sweeps INTEGER NOT NULL DEFAULT 0, cities TEXT NOT NULL DEFAULT '[]', closed_evidence TEXT);
 
 CREATE TABLE master_files (
     format TEXT PRIMARY KEY CHECK (format IN ('pdf','docx')),
@@ -244,7 +275,8 @@ CREATE TABLE packets (
 CREATE TABLE profile_source (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL
-        CHECK (kind IN ('file','json_resume','manual','master_cv')),
+        CHECK (kind IN ('file','json_resume','manual','master_cv',
+                        'github','portfolio','linkedin_zip')),
     label TEXT NOT NULL,
     filename TEXT,
     content_hash TEXT NOT NULL,
@@ -386,6 +418,12 @@ CREATE TABLE transition_log (
     metadata TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
+
+CREATE INDEX idx_artifact_job
+    ON artifact(job_id, id);
+
+CREATE INDEX idx_artifact_packet
+    ON artifact(packet_id, kind, version);
 
 CREATE INDEX idx_checklist_packet ON checklist_results(packet_id, id);
 

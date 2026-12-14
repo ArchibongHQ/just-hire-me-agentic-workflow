@@ -367,7 +367,7 @@ in the registry (`provider_capabilities` shows them all).
 ## The board
 
 A local web UI runs on your own machine. No account, no cloud.
-Review, Pipeline, Profile, Instrument, Providers, Referrals, Tracker, Settings, the same board for
+Review, Pipeline, Profile, Artifacts, Instrument, Providers, Referrals, Tracker, Settings, the same board for
 every agent family. Reading is open; every change needs your user
 token, so automation without the token cannot approve anything.
 
@@ -549,7 +549,7 @@ The pieces, and who drives them:
 | `jaw_platform/` | Extra MCP tools, LLM adapters, cost cap, digest, dashboard data, evals, launcher. | Your agent |
 | `docs/playbooks/` | LinkedIn profile rebuild and credential/visa evidence playbooks. You do the profile actions. | You |
 | `state/` | Portable state store (schema v14): jobs, packets, profile, referrals, events, cursors, benchmark, immutable submission evidence, dispatch records, submission-alert outbox, gate events, proof ledger (profile sources, claims with FTS5 search, claim edges, requirements and evidence), artifacts, closed-role detection, immutable transition log. One SQLite file. | Everything |
-| `ui/` | The board: Review, Pipeline, Profile, Instrument, Providers, Referrals, Tracker, Settings. Instrument shows key numbers with reconciliation, activity per source and agent, the claims graph, provider routing, the delta digest, follow-ups and the transition log, with Ctrl+K and authenticated live updates. Profile shows ledger sources and claims with review state; job cards show the signal strip, gate explanation and fit v2 breakdown. Movement tiles, tracker human-detail columns with SHADE and connections, expandable evidence with download, tracker deep links from submission alerts, automatic-applications toggle and parameters, submission-alert settings. Standard library only. | You |
+| `ui/` | The board: Review, Pipeline, Profile, Artifacts, Instrument, Providers, Referrals, Tracker, Settings. Instrument shows key numbers with reconciliation, activity per source and agent, the claims graph, provider routing, the delta digest, follow-ups and the transition log, with Ctrl+K and authenticated live updates. Profile shows ledger sources and claims with review state; job cards show the signal strip, gate explanation and fit v2 breakdown. Movement tiles, tracker human-detail columns with SHADE and connections, expandable evidence with download, tracker deep links from submission alerts, automatic-applications toggle and parameters, submission-alert settings. Standard library only. | You |
 | `runner/` | Browser submission runner (Playwright/Chromium): form fill and upload on external apply pages only. | Your agent |
 | `email/` | Email lane: IMAP alert scan and confirmation checks for Outlook, Yahoo, self-hosted mail. | Your agent |
 | `conformance/` | Mock MCP client harness plus one install-test script per agent family. | Setup |
