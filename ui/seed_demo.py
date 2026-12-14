@@ -379,6 +379,43 @@ def seed(store):
                 ("skill", "IV therapy", "Skills", False)):
             store.upsert_claim(source["id"], kind=kind, text=text,
                                section=section, reviewed=reviewed)
+    # Artifact suite demo rows for the approved packet: outreach
+    # drafts ready, PDF kinds still missing because the demo
+    # packet file is DOCX, so the Artifacts tab shows the
+    # interlock naming the tailored resume PDF as next blocker.
+    if hasattr(store, "save_artifact"):
+        demo_coverage = {"matched": ["triage", "patient assessment"],
+                         "missing": ["dialysis"], "injected": [],
+                         "target_count": 3, "coverage_percent": 67}
+        for kind, text, draft_only in (
+                ("cold_email",
+                 "Subject: Senior Nurse at Example Health Network\n\n"
+                 "Hello,\n\nI lead triage for a 40-bed acute-care "
+                 "unit and cut handover time from 40 minutes to 12. "
+                 "My tailored resume is ready to share.\n\n"
+                 "Demo Candidate", False),
+                ("linkedin_note",
+                 "Draft only. Copy and send this yourself; it is "
+                 "never sent in LinkedIn.\n\nHello, I saw the "
+                 "Senior Nurse role. I lead triage for a 40-bed "
+                 "acute-care unit. I would value a short chat.\n\n"
+                 "Demo Candidate", True),
+                ("founder_three_liner",
+                 "I am applying for Senior Nurse at Example Health "
+                 "Network. I lead triage for a 40-bed unit.\n"
+                 "I cut handover time from 40 minutes to 12.\n"
+                 "Happy to share my resume and evidence map.",
+                 False)):
+            store.save_artifact({
+                "job_id": approved, "packet_id": packet,
+                "kind": kind, "status": "ready",
+                "content_text": text, "format": "txt",
+                "model_or_rules": "rules_only_no_model_v1",
+                "input_claim_ids": [1, 2],
+                "coverage": demo_coverage,
+                "writing": {"humanizer_plus_unslop": "ran",
+                            "voice_sample_used": True},
+                "draft_only": draft_only})
     store.set_voice_sample(
         "I write short sentences. I say what happened, then what it "
         "changed. Numbers first, adjectives last.\n\n"
