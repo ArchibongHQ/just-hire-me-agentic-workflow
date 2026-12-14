@@ -14,8 +14,11 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.7.0](https://img.shields.io/badge/status-v0.7.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.8.0](https://img.shields.io/badge/status-v0.8.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
+
+Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
+(zip attached to each GitHub Release).
 
 Maintainer: Peter Archibong (ArchibongHQ)
 
@@ -355,7 +358,7 @@ in the registry (`provider_capabilities` shows them all).
 ## The board
 
 A local web UI runs on your own machine. No account, no cloud.
-Review, Pipeline, Providers, Referrals, Tracker, Settings, the same board for
+Review, Pipeline, Profile, Providers, Referrals, Tracker, Settings, the same board for
 every agent family. Reading is open; every change needs your user
 token, so automation without the token cannot approve anything.
 
@@ -366,6 +369,8 @@ token, so automation without the token cannot approve anything.
 ![Review tab in dark mode](docs/screenshots/review-dark.png)
 
 ![Pipeline tab: movement tiles, dispatched, running and queued agents](docs/screenshots/pipeline.png)
+
+![Profile tab: proof ledger sources and claims, reviewed and not reviewed apart](docs/screenshots/profile.png)
 
 ![Providers tab: capability table in a bounded panel, exec cards paged](docs/screenshots/providers.png)
 
@@ -523,16 +528,16 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 69 MCP tools (stdio + Streamable HTTP), 53 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 78 MCP tools (stdio + Streamable HTTP), 65 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
 | `discovery/` | ATS/feed/community/alert adapters, source registry, health, scheduler. | Your agent |
-| `pipeline/` | Consent model, automatic-applications preset, handoff discard, per-application dispatch, queue triage, preflight, audit, follow-up drafts, funnel metrics, tracker, submission-alert format and webhook sender. | Your agent |
+| `pipeline/` | Consent model, automatic-applications preset, handoff discard, per-application dispatch, queue triage, preflight, audit, follow-up drafts, funnel metrics, tracker, submission-alert format and webhook sender, Phase 0 honesty surface, Phase 1 proof ledger (ingest, explain, fit v2). | Your agent |
 | `jaw_platform/` | Extra MCP tools, LLM adapters, cost cap, digest, dashboard data, evals, launcher. | Your agent |
 | `docs/playbooks/` | LinkedIn profile rebuild and credential/visa evidence playbooks. You do the profile actions. | You |
-| `state/` | Portable state store: jobs, packets, profile, referrals, events, cursors, benchmark, immutable submission evidence, dispatch records, submission-alert outbox. One SQLite file. | Everything |
-| `ui/` | The board: Review, Pipeline, Providers, Referrals, Tracker, Settings. Movement tiles, tracker human-detail columns with SHADE and connections, expandable evidence with download, tracker deep links from submission alerts, automatic-applications toggle and parameters, submission-alert settings. Standard library only. | You |
+| `state/` | Portable state store (schema v11): jobs, packets, profile, referrals, events, cursors, benchmark, immutable submission evidence, dispatch records, submission-alert outbox, gate events, proof ledger (profile sources, claims with FTS5 search, claim edges, requirements and evidence). One SQLite file. | Everything |
+| `ui/` | The board: Review, Pipeline, Profile, Providers, Referrals, Tracker, Settings. Profile shows ledger sources and claims with review state; job cards show the signal strip, gate explanation and fit v2 breakdown. Movement tiles, tracker human-detail columns with SHADE and connections, expandable evidence with download, tracker deep links from submission alerts, automatic-applications toggle and parameters, submission-alert settings. Standard library only. | You |
 | `runner/` | Browser submission runner (Playwright/Chromium): form fill and upload on external apply pages only. | Your agent |
 | `email/` | Email lane: IMAP alert scan and confirmation checks for Outlook, Yahoo, self-hosted mail. | Your agent |
 | `conformance/` | Mock MCP client harness plus one install-test script per agent family. | Setup |
@@ -844,16 +849,48 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.7.0 (862 unit tests): writing gate 6, windows compat 8,
-autostart 10, catch-up 11, backup 5, secret lock-down 5, transport 6, source health 4, CI workflow 2, prune 3, cost log 3, state 40,
-MCP server 78, UI 25, email 23, runner 18, scoring 85, writing 81,
-discovery 61, pipeline 156, jaw_platform 21, providers 159,
-self_improve 9, plus the export
-round-trip checks and the conformance harness (24 passed, 1 skipped). Runner tests need
+Test counts at v0.8.0 (918 unit tests in the CI suites): core 106,
+state 47, MCP server 86, UI 73, email 23, scoring 85, writing 81,
+discovery 61, pipeline 167, jaw_platform 21, providers 159,
+self_improve 9, plus the export round-trip checks and the
+conformance harness (24 passed, 1 skipped). Runner tests (18) run
+outside CI and need Playwright. Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
 plainly with that message instead of faking a send. Provider tests
 use fixture transports only, no live network, no keys, no spend.
+
+## Phase 1 proof spine (v0.8.0)
+
+Every claim about you now traces to a source. The proof ledger
+(schema v11, additive and idempotent) holds profile sources, claims
+with FTS5 search, claim edges, role requirements and the evidence
+linking them. Ingest a file (PDF, DOCX, TXT, MD through the existing
+extraction paths), a JSON Resume, or manual text; a repeat ingest
+of the same source pulls nothing twice, and the import report names
+pulled, skipped and capped counts. Location is detected from a
+labelled line or JSON Resume field, or it says not stated. Nothing
+is invented, and non-tech CV families parse first-class: clinical,
+teaching, legal, finance, operations, sales, hospitality, trades.
+
+Claims start unreviewed, and unreviewed claims never explain a role
+or feed fit. `ledger_explain_role` answers why this role, why now
+and what is missing, citing at least two reviewed claims plus one
+gap, or it says insufficient evidence plainly. Backfill from master
+CV twins is dry-run by default and its claims still start
+unreviewed. The Profile tab lists sources and claims with review
+state; deleting a source cascades its claims, edges and evidence.
+
+Fit v2 is surfacing only: job cards and `list_jobs` show the
+component breakdown and `fit_model_version`
+(`fit-v2-rules-hash-1`). The semantic component is an offline hash
+similarity, labelled rules only, no model download, no network.
+Feedback is bounded (5 points per component, 10 total) and never
+overrides approval, the 16-item checklist, or your fit bar. The fit
+bar itself is your setting: for example, a user might set it at 65,
+another at 80; the shipped default preset stays OFF and nobody
+changes your bar for you. Tool count is 78 (65 workflow actions, 6
+read-only extras, 7 read-only provider tools).
 
 ## Phase 0 honesty (v0.7.0, includes v0.6.8)
 

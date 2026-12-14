@@ -35,13 +35,14 @@ class ProfileLedgerUiTest(UiTest):
 
     def test_delete_source_requires_unlock_then_cascades(self):
         source, _ = self.seed_ledger()
+        before = len(self.store.list_claims())
         _, _, page = self.client.request("GET", "/profile")
         status, location, _ = self.client.request(
             "POST", f"/profile/sources/{source['id']}/delete",
             {"csrf": csrf_of(page)})
         self.assertEqual(status, 303)
         self.assertIn("err=", location)
-        self.assertEqual(len(self.store.list_claims()), 1)
+        self.assertEqual(len(self.store.list_claims()), before)
         self.unlock()
         _, _, page = self.client.request("GET", "/profile")
         status, location, _ = self.client.request(
@@ -49,8 +50,11 @@ class ProfileLedgerUiTest(UiTest):
             {"csrf": csrf_of(page)})
         self.assertEqual(status, 303)
         self.assertIn("ok=", location)
-        self.assertEqual(self.store.list_claims(), [])
-        self.assertEqual(self.store.list_profile_sources(), [])
+        self.assertEqual(len(self.store.list_claims()), before - 1)
+        self.assertNotIn(
+            source["id"],
+            [row["id"] for row in
+             self.store.list_profile_sources()])
 
     def test_review_toggle_and_manual_ingest(self):
         _, claim = self.seed_ledger()

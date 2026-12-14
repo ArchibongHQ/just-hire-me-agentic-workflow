@@ -357,6 +357,28 @@ def seed(store):
     store.update_dispatch(
         queued_job, "queued",
         wait_reason="per-site cap: 5 starts per hour on example.com")
+    # Proof ledger demo claims: fictional, one source, reviewed
+    # and unreviewed apart so the Profile tab shows both states.
+    if hasattr(store, "upsert_profile_source"):
+        source, _created = store.upsert_profile_source(
+            kind="manual", label="Demo CV notes", filename=None,
+            content_hash="demo-ledger-seed-v1",
+            location="Toronto, Canada", location_status="detected",
+            metadata={"demo": True})
+        for kind, text, section, reviewed in (
+                ("experience",
+                 "Triage lead for a 40-bed acute-care unit",
+                 "Clinical Experience", True),
+                ("achievement",
+                 "Cut patient handover time from 40 minutes to 12",
+                 "Clinical Experience", True),
+                ("certification",
+                 "Registered Nurse licence, renewed 2025",
+                 "Qualifications", True),
+                ("skill", "Patient assessment", "Skills", False),
+                ("skill", "IV therapy", "Skills", False)):
+            store.upsert_claim(source["id"], kind=kind, text=text,
+                               section=section, reviewed=reviewed)
     store.set_voice_sample(
         "I write short sentences. I say what happened, then what it "
         "changed. Numbers first, adjectives last.\n\n"

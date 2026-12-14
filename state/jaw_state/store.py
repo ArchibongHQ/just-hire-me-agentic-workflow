@@ -3538,8 +3538,16 @@ class Store:
             "LIMIT ?", (match, candidate_limit)).fetchall()
         lowered = [token.lower() for token in tokens]
         scored = []
-        for (claim_id,) in id_rows:
-            entry = self.get_claim(claim_id)
+        candidate_ids = [row[0] for row in id_rows]
+        by_id = {}
+        if candidate_ids:
+            marks = ", ".join("?" * len(candidate_ids))
+            for row in self._conn.execute(
+                    f"SELECT * FROM claim WHERE id IN ({marks})",
+                    candidate_ids).fetchall():
+                by_id[row["id"]] = self._claim_dict(row)
+        for claim_id in candidate_ids:
+            entry = by_id.get(claim_id)
             if entry is None:
                 continue
             if reviewed_only and not entry["reviewed"]:

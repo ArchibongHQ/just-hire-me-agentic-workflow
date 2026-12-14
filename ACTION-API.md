@@ -120,6 +120,15 @@ environment only and default to zero paid spend.
 | `downloadmasterfile` | Download one stored master twin with metadata. Read-only. | format |
 | `getpacketfile` | The exact CV file a packet uploads, with filename, format, hash lineage and design proof. Upload this exact file; never re-render from text. | packet id or role id |
 | `setapplicationdetails` | Record how an application was sent and the proof link. Can mark a role applied when a real confirmation exists. | role id, method, proof link |
+| `ledgeringest` | Ingest a profile source (file, JSON Resume, manual text) into the proof ledger. Dedup, pulled/skipped/capped report, location detected or not stated, claims unreviewed. | kind, label, filename, text, json_resume, content_base64 |
+| `ledgerupsertclaim` | Add or update one claim under a source; reviewed flag never flips back. | source id, kind, text, section, reviewed |
+| `ledgerlink` | Link two claims with a relation. Idempotent. | from claim id, to claim id, relation |
+| `ledgerquery` | FTS5 claim search plus one-hop neighbours. Read-only. | query, limit, reviewed_only |
+| `ledgerexplainrole` | Why this role, why now, what is missing, citing reviewed claims plus a gap, or insufficient evidence. Persists requirements and evidence. Record-only. | role id |
+| `ledgerprofile` | Sources, claims, edges and counts. Read-only. | optional limit |
+| `ledgerdeletesource` | Delete one source; claims, edges, FTS rows and evidence cascade. | source id |
+| `ledgerbackfillmaster` | Backfill from master CV twins only. Dry-run by default; claims unreviewed. | dry_run |
+| `recordfitfeedback` | Bounded fit feedback signal. Never overrides approval or the fit bar. | signal, role id or components |
 | `updatetrackerrow` | Edit tracker fields: notes, follow-up date, salary, industry, role family, work mode, location, connections, cover letter mode (yes/no/website/no option/unknown), resume variant, resume upload, resume form (yes/no/Indeed/unknown), latest word and date, contact name, contact email (verified or user-entered only, never guessed), SHADE, priority, flag. | role id, fields |
 
 ## Rules every caller obeys
@@ -152,7 +161,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 69 tools, the 53 workflow actions, the
+stdio and Streamable HTTP: 78 tools, the 65 workflow actions, the
 6 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 
@@ -164,6 +173,21 @@ PACKAGING-PLAN.md.
 - User-only tools carry an annotation: `userOnly: true`.
   The server refuses calls without a user-action token.
   The token comes from the user's own UI action, never from the agent.
+- Phase 1 proof ledger actions: `ledgeringest` (file, JSON
+  Resume or manual text; dedup by kind plus content hash; pulled,
+  skipped and capped report; location detected or not stated;
+  claims start unreviewed), `ledgerupsertclaim`, `ledgerlink`,
+  `ledgerquery` (FTS5 plus one-hop neighbours), `ledgerexplainrole`
+  (why this role, why now, what is missing, citing at least two
+  reviewed claims plus one gap or insufficient evidence),
+  `ledgerprofile`, `ledgerdeletesource` (cascades claims, edges,
+  FTS rows and evidence), `ledgerbackfillmaster` (master CV twins
+  only, dry-run by default, claims unreviewed until reviewed), and
+  `recordfitfeedback` (bounded: 5 points per component, 10 total).
+  Fit v2 surfacing carries `fit_model_version`
+  `fit-v2-rules-hash-1`; its semantic component is an offline hash
+  labelled rules only, no model. It never changes the stored fit
+  score, the fit bar, or approval.
 - Phase 0 honesty read tools: `gateexplain` (verdict, rule codes,
   evidence, fix hint, recorded gate events), `sourcediagnostics`
   (last attempt and success, failures, error class, repair hint,

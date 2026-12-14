@@ -40,6 +40,7 @@ PAGES = [
     ("review", "/review", 1440, 1000),
     ("review-page2", "/review?p_ring1=2", 1440, 1000),
     ("pipeline", "/pipeline", 1440, 1100),
+    ("profile", "/profile", 1440, 1100),
     ("providers", "/providers", 1440, 1100),
     ("referrals", "/referrals", 1440, 1000),
     ("tracker", "/tracker", 1440, 1100),
@@ -54,7 +55,8 @@ PAGES = [
 ]
 
 # Tabs that must show pagination controls with the enlarged seed.
-PAGED = {"review", "review-page2", "pipeline", "providers",
+PAGED = {"review", "review-page2", "pipeline", "profile",
+         "providers",
          "referrals", "tracker", "tracker-evidence",
          "tracker-deeplink", "review-phone",
          "tracker-phone", "review-dark"}

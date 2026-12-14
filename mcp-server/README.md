@@ -63,7 +63,7 @@ JAW_DB_PATH=/path/to/jaw.db JAW_USER_TOKEN='choose-a-long-secret' \
 
 ## User-only tools and the token
 
-Seven tools are user-only: `approve_all_roles`, `approve_all_packets`,
+Nine tools are user-only: `approve_all_roles`, `approve_all_packets`,
 `set_job_status`, `decide_packet`, `override_fit`,
 `promote_from_manual_browse`, `update_packet`. They carry the
 `userOnly: true` annotation in `tools/list`.
@@ -127,7 +127,7 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-69 tools: one per action in `../ACTION-API.md` (53 workflow actions,
+78 tools: one per action in `../ACTION-API.md` (65 workflow actions,
 6 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).
@@ -189,6 +189,15 @@ snake_case; the server also accepts the action spellings
 | `find_execs` | `findexecs` | Read-only exec finder: ownership confidence, verified-email waterfall, do-not-contact hard block |
 | `exec_posts` | `execposts` | Read-only 90-day post research; company news labelled apart |
 | `draft_exec_outreach` | `draftexecoutreach` | Quote-tied outreach draft. Draft only; nothing is sent, ever |
+| `ledger_ingest` | `ledgeringest` | Ingest file, JSON Resume or manual text; dedup, pulled/skipped/capped, location detected or not stated, claims unreviewed |
+| `ledger_upsert_claim` | `ledgerupsertclaim` | Add or update one claim; reviewed never flips back |
+| `ledger_link` | `ledgerlink` | Link two claims; idempotent |
+| `ledger_query` | `ledgerquery` | FTS5 search plus one-hop neighbours. Read-only |
+| `ledger_explain_role` | `ledgerexplainrole` | Why this role, why now, what is missing; cites reviewed claims plus a gap or insufficient evidence. Record-only |
+| `ledger_profile` | `ledgerprofile` | Sources, claims, edges, counts. Read-only |
+| `ledger_delete_source` | `ledgerdeletesource` | Delete a source; claims, edges, FTS and evidence cascade |
+| `ledger_backfill_master` | `ledgerbackfillmaster` | Master CV twins only; dry-run by default; claims unreviewed |
+| `record_fit_feedback` | `recordfitfeedback` | Bounded fit feedback; never overrides approval or the fit bar |
 | `self_improve_report` | `selfimprovereport` | Daily metrics and blocker triage. Read-only |
 | `self_improve_run` | `selfimproverun` | Daily self-improvement pass; safe fixes only with apply_fixes=true, logged and reversible. Never changes approval or safety rules |
 | `self_improve_calibrate` | `selfimprovecalibrate` | Bounded fit-threshold suggestion from your labels, or insufficient_data. Read-only |
