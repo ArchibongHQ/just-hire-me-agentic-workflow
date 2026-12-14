@@ -1,8 +1,8 @@
 -- Final schema snapshot. The canonical definition lives in
 -- jaw_state/store.py as versioned migrations; this file is for reading.
 -- Regenerate after a migration change; do not edit by hand.
--- Schema version 10 (fit reasons, eligibility evidence,
--- self-improvement outcomes, waiting dispatch, gate events).
+-- Schema version 12 (proof ledger, fit v2 columns, immutable
+-- transition log).
 
 CREATE TRIGGER submission_evidence_no_delete
 BEFORE DELETE ON submission_evidence
@@ -11,6 +11,14 @@ BEGIN SELECT RAISE(ABORT, 'submission evidence is immutable'); END;
 CREATE TRIGGER submission_evidence_no_update
 BEFORE UPDATE ON submission_evidence
 BEGIN SELECT RAISE(ABORT, 'submission evidence is immutable'); END;
+
+CREATE TRIGGER transition_log_no_delete
+BEFORE DELETE ON transition_log
+BEGIN SELECT RAISE(ABORT, 'transition log is immutable'); END;
+
+CREATE TRIGGER transition_log_no_update
+BEFORE UPDATE ON transition_log
+BEGIN SELECT RAISE(ABORT, 'transition log is immutable'); END;
 
 CREATE TABLE checklist_results (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -24,20 +32,51 @@ CREATE TABLE checklist_results (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE claim (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id INTEGER NOT NULL
+        REFERENCES profile_source(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'other',
+    text TEXT NOT NULL,
+    normalized_hash TEXT NOT NULL,
+    section TEXT,
+    detail TEXT NOT NULL DEFAULT '{}',
+    confidence REAL,
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (source_id, kind, normalized_hash)
+);
+
+CREATE TABLE claim_edge (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_claim_id INTEGER NOT NULL
+        REFERENCES claim(id) ON DELETE CASCADE,
+    to_claim_id INTEGER NOT NULL
+        REFERENCES claim(id) ON DELETE CASCADE,
+    relation TEXT NOT NULL DEFAULT 'supports',
+    created_at TEXT NOT NULL,
+    UNIQUE (from_claim_id, to_claim_id, relation),
+    CHECK (from_claim_id <> to_claim_id)
+);
+
+CREATE VIRTUAL TABLE claim_fts USING fts5(
+    text, kind, section, content='claim', content_rowid='id');
+
 CREATE TABLE cursors (
     name TEXT PRIMARY KEY,
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
-CREATE TABLE dispatch_tasks (
+CREATE TABLE "dispatch_tasks" (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id INTEGER NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
     packet_id INTEGER REFERENCES packets(id) ON DELETE SET NULL,
     kind TEXT NOT NULL DEFAULT 'application',
     status TEXT NOT NULL DEFAULT 'queued'
         CHECK (status IN ('queued','dispatched','running','completed',
-                          'blocked','failed','discarded')),
+                          'blocked','failed','discarded','waiting')),
     site TEXT,
     agent_id TEXT,
     wait_reason TEXT,
@@ -57,6 +96,16 @@ CREATE TABLE events (
     message TEXT NOT NULL,
     job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
     metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE gate_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    verdict TEXT NOT NULL,
+    rule_codes TEXT NOT NULL DEFAULT '[]',
+    evidence TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT 'classify',
     created_at TEXT NOT NULL
 );
 
@@ -119,7 +168,7 @@ CREATE TABLE jobs (
     proof_url TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
-, connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT, discard_reason TEXT, discard_source TEXT, discarded_at TEXT, fit_reasons TEXT NOT NULL DEFAULT '[]', eligibility_evidence TEXT NOT NULL DEFAULT '{}');
+, connections TEXT, cover_letter_mode TEXT, resume_variant TEXT, resume_upload TEXT, resume_form_filled TEXT, latest_word TEXT, latest_word_date TEXT, contact_name TEXT, contact_email TEXT, shade TEXT, priority TEXT, flag TEXT, discard_reason TEXT, discard_source TEXT, discarded_at TEXT, fit_reasons TEXT NOT NULL DEFAULT '[]', eligibility_evidence TEXT NOT NULL DEFAULT '{}', fit_breakdown TEXT NOT NULL DEFAULT '{}', fit_model_version TEXT);
 
 CREATE TABLE master_files (
     format TEXT PRIMARY KEY CHECK (format IN ('pdf','docx')),
@@ -192,6 +241,22 @@ CREATE TABLE packets (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE profile_source (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL
+        CHECK (kind IN ('file','json_resume','manual','master_cv')),
+    label TEXT NOT NULL,
+    filename TEXT,
+    content_hash TEXT NOT NULL,
+    location TEXT,
+    location_status TEXT NOT NULL DEFAULT 'not_stated'
+        CHECK (location_status IN ('detected','not_stated')),
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (kind, content_hash)
+);
+
 CREATE TABLE referrals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     job_id INTEGER REFERENCES jobs(id) ON DELETE SET NULL,
@@ -206,6 +271,28 @@ CREATE TABLE referrals (
     draft_message TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
+);
+
+CREATE TABLE requirement (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'requirement',
+    normalized_hash TEXT NOT NULL,
+    source_text TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (job_id, normalized_hash)
+);
+
+CREATE TABLE requirement_evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    requirement_id INTEGER NOT NULL
+        REFERENCES requirement(id) ON DELETE CASCADE,
+    claim_id INTEGER NOT NULL REFERENCES claim(id) ON DELETE CASCADE,
+    strength REAL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (requirement_id, claim_id)
 );
 
 CREATE TABLE salary_benchmark (
@@ -286,12 +373,72 @@ CREATE TABLE submission_evidence (
     recorded_at TEXT NOT NULL
 , cv_file_sha256 TEXT, cv_file_size_bytes INTEGER, cv_file_page_count INTEGER, cv_file_format TEXT, cv_filename TEXT, cv_master_sha256 TEXT, cv_design_proof TEXT);
 
-CREATE TABLE gate_events (
+CREATE TABLE transition_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
-    verdict TEXT NOT NULL,
-    rule_codes TEXT NOT NULL DEFAULT '[]',
-    evidence TEXT NOT NULL DEFAULT '[]',
-    source TEXT NOT NULL DEFAULT 'classify',
+    entity TEXT NOT NULL
+        CHECK (entity IN ('job','packet','dispatch')),
+    entity_id INTEGER NOT NULL,
+    job_id INTEGER,
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'system',
+    reason TEXT NOT NULL DEFAULT '',
+    metadata TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL
 );
+
+CREATE INDEX idx_checklist_packet ON checklist_results(packet_id, id);
+
+CREATE INDEX idx_claim_edge_from
+    ON claim_edge(from_claim_id);
+
+CREATE INDEX idx_claim_edge_to
+    ON claim_edge(to_claim_id);
+
+CREATE INDEX idx_claim_reviewed ON claim(reviewed, id);
+
+CREATE INDEX idx_claim_source ON claim(source_id, id);
+
+CREATE INDEX idx_dispatch_status_site
+    ON dispatch_tasks(status, site);
+
+CREATE INDEX idx_events_job ON events(job_id, id);
+
+CREATE INDEX idx_evidence_job ON submission_evidence(job_id);
+
+CREATE INDEX idx_gate_events_job
+    ON gate_events(job_id, id);
+
+CREATE INDEX idx_jobs_company_title ON jobs(lower(company), lower(title));
+
+CREATE INDEX idx_jobs_status_ring ON jobs(status, ring);
+
+CREATE INDEX idx_notifications_job
+    ON notification_outbox(job_id);
+
+CREATE INDEX idx_notifications_status
+    ON notification_outbox(status, id);
+
+CREATE INDEX idx_packet_files_job ON packet_files(job_id);
+
+CREATE INDEX idx_packets_job ON packets(job_id, status);
+
+CREATE INDEX idx_referrals_job ON referrals(job_id);
+
+CREATE INDEX idx_req_evidence_claim
+    ON requirement_evidence(claim_id);
+
+CREATE INDEX idx_req_evidence_req
+    ON requirement_evidence(requirement_id);
+
+CREATE INDEX idx_requirement_job
+    ON requirement(job_id, id);
+
+CREATE INDEX idx_self_improve_outcomes_id
+    ON self_improve_outcomes(id);
+
+CREATE INDEX idx_transition_entity
+    ON transition_log(entity, entity_id, id);
+
+CREATE INDEX idx_transition_job
+    ON transition_log(job_id, id);

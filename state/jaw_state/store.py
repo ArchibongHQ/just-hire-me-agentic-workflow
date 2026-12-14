@@ -823,11 +823,42 @@ CREATE INDEX IF NOT EXISTS idx_artifact_job
     ON artifact(job_id, id);
 """
 
+# Instrument transition log (migration v14, Phase 4). Every status
+# change for a job, packet or dispatch lands here exactly once and
+# can never be edited or deleted: triggers refuse UPDATE and DELETE,
+# the same immutability rule as submission evidence. The log is the
+# audit spine behind the activity stream and the delta digest.
+_SCHEMA_V14 = """
+CREATE TABLE IF NOT EXISTS transition_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    entity TEXT NOT NULL
+        CHECK (entity IN ('job','packet','dispatch')),
+    entity_id INTEGER NOT NULL,
+    job_id INTEGER,
+    from_status TEXT,
+    to_status TEXT NOT NULL,
+    actor TEXT NOT NULL DEFAULT 'system',
+    reason TEXT NOT NULL DEFAULT '',
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_transition_entity
+    ON transition_log(entity, entity_id, id);
+CREATE INDEX IF NOT EXISTS idx_transition_job
+    ON transition_log(job_id, id);
+CREATE TRIGGER IF NOT EXISTS transition_log_no_update
+BEFORE UPDATE ON transition_log
+BEGIN SELECT RAISE(ABORT, 'transition log is immutable'); END;
+CREATE TRIGGER IF NOT EXISTS transition_log_no_delete
+BEFORE DELETE ON transition_log
+BEGIN SELECT RAISE(ABORT, 'transition log is immutable'); END;
+"""
+
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
               (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9),
               (10, _SCHEMA_V10), (11, _SCHEMA_V11_TABLES),
-              (12, _SCHEMA_V12), (13, "")]
+              (12, _SCHEMA_V12), (13, ""), (14, _SCHEMA_V14)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -1882,6 +1913,11 @@ class Store:
                 )
                 cur = self._conn.execute(sql, [data[c] for c in columns] + [now, now])
                 self._conn.commit()
+                self.record_transition(
+                    "job", cur.lastrowid, None,
+                    data.get("status") or "pending",
+                    actor=data.get("decided_by") or "system",
+                    reason="role saved", job_id=cur.lastrowid)
                 return SaveResult(cur.lastrowid, merged=False)
             # Merge: new non-empty values win, except a settled decision.
             updates = {}
@@ -1903,6 +1939,13 @@ class Store:
                     list(updates.values()) + [now, existing["id"]],
                 )
                 self._conn.commit()
+                if updates.get("status") and \
+                        updates["status"] != existing["status"]:
+                    self.record_transition(
+                        "job", existing["id"], existing["status"],
+                        updates["status"],
+                        actor=updates.get("decided_by") or "system",
+                        reason="role merge", job_id=existing["id"])
             return SaveResult(existing["id"], merged=True)
 
     def _job_dict(self, row: sqlite3.Row) -> dict:
@@ -1973,6 +2016,11 @@ class Store:
                 list(data.values()) + [_now(), job_id],
             )
             self._conn.commit()
+        if data.get("status") and data["status"] != current.get("status"):
+            self.record_transition(
+                "job", job_id, current.get("status"), data["status"],
+                actor=data.get("decided_by") or "system",
+                job_id=job_id)
         return self.get_job(job_id)
 
     def backfill_tracker_details(self) -> dict:
@@ -2073,6 +2121,9 @@ class Store:
                 (status, decided_by, now, now, job_id),
             )
             self._conn.commit()
+        self.record_transition(
+            "job", job_id, current.get("status"), status,
+            actor=decided_by or "system", job_id=job_id)
         self.add_event("job_status", f"Job {job_id} set to {status}.", job_id=job_id)
         return self.get_job(job_id)
 
@@ -2111,6 +2162,10 @@ class Store:
                 "AND status = 'pending'",
                 ("job discarded; never notify as success", job_id))
             self._conn.commit()
+        self.record_transition(
+            "job", job_id, current.get("status"), "discarded",
+            actor=source or "system", reason=reason_text,
+            job_id=job_id)
         title = current.get("title") or "role"
         company = current.get("company") or ""
         where = f"{title} at {company}" if company else title
@@ -2165,6 +2220,10 @@ class Store:
                 (now, now, job_id),
             )
             self._conn.commit()
+        self.record_transition(
+            "job", job_id, current.get("status"), "approved",
+            actor="automation",
+            reason="automatic-applications preset", job_id=job_id)
         self.add_event(
             "automatic_application_approved",
             str((audit or {}).get("message")
@@ -2293,7 +2352,8 @@ class Store:
                           decided_by: Optional[str] = None) -> dict:
         if status not in PACKET_STATUSES:
             raise ValueError(f"unknown packet status: {status!r}")
-        if self.get_packet(packet_id) is None:
+        current_packet = self.get_packet(packet_id)
+        if current_packet is None:
             raise KeyError(f"no packet with id {packet_id}")
         self._guard_packet_approval({"status": status, "decided_by": decided_by})
         now = _now()
@@ -2304,6 +2364,10 @@ class Store:
                 (status, decided_by, now, now, packet_id),
             )
             self._conn.commit()
+        self.record_transition(
+            "packet", packet_id, current_packet.get("status"), status,
+            actor=decided_by or "system",
+            job_id=current_packet.get("job_id"))
         return self.get_packet(packet_id)
 
     # -- checklist -----------------------------------------------------
@@ -2414,6 +2478,52 @@ class Store:
             event["metadata"] = _json_value(event["metadata"], {})
             events.append(event)
         return events
+
+    # -- transition log (Phase 4 instrument, immutable) ---------------
+    def record_transition(self, entity, entity_id, from_status,
+                          to_status, actor="system", reason="",
+                          job_id=None, metadata=None) -> int:
+        """Append one immutable status transition. Never edits."""
+        if entity not in ("job", "packet", "dispatch"):
+            raise ValueError(f"unknown transition entity: {entity!r}")
+        if from_status is not None and from_status == to_status:
+            return 0  # not a transition; keep the log signal clean
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO transition_log(entity, entity_id, job_id, "
+                "from_status, to_status, actor, reason, metadata, "
+                "created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (entity, int(entity_id),
+                 int(job_id) if job_id is not None else None,
+                 from_status, str(to_status),
+                 str(actor or "system"), str(reason or ""),
+                 json.dumps(strip_secrets(metadata or {})), _now()))
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_transitions(self, entity=None, entity_id=None,
+                         job_id=None, limit=200) -> list[dict]:
+        clauses, params = [], []
+        if entity is not None:
+            clauses.append("entity = ?")
+            params.append(entity)
+        if entity_id is not None:
+            clauses.append("entity_id = ?")
+            params.append(int(entity_id))
+        if job_id is not None:
+            clauses.append("job_id = ?")
+            params.append(int(job_id))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM transition_log {where} "
+            "ORDER BY id DESC LIMIT ?",
+            params + [int(limit)]).fetchall()
+        out = []
+        for row in rows:
+            entry = dict(row)
+            entry["metadata"] = _json_value(entry["metadata"], {})
+            out.append(entry)
+        return out
 
     # -- gate events (Phase 0 honesty, record-only) -------------------
     def record_gate_event(self, job_id, verdict, rule_codes,
@@ -3302,6 +3412,9 @@ class Store:
                  f"agent-job-{job_id}", "queued for dispatch", now, now))
             self._conn.commit()
             dispatch_id = int(cur.lastrowid)
+        self.record_transition(
+            "dispatch", dispatch_id, None, "queued",
+            actor="system", reason="dispatch created", job_id=job_id)
         self.add_event(
             "dispatch_created",
             f"Dispatch {dispatch_id} created for job {job_id} "
@@ -3361,6 +3474,10 @@ class Store:
                 f"UPDATE dispatch_tasks SET {', '.join(assignments)} "
                 "WHERE job_id = ?", values + [job_id])
             self._conn.commit()
+        self.record_transition(
+            "dispatch", current.get("id") or job_id,
+            current.get("status"), status, actor="system",
+            reason=wait_reason or "", job_id=job_id)
         return self.get_dispatch(job_id)
 
     def dispatch_report(self) -> dict:

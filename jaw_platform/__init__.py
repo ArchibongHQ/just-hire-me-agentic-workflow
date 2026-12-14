@@ -9,6 +9,7 @@ from .costs import BudgetExceeded, CostTracker
 from .dashboard import (aggregate_dashboard, sources_screen,
                         targeting_automation_panel, today_journal)
 from .digest import DigestConfig, build_digest
+from . import instrument
 from .evals import contract_checks, run_evals
 from .llm import (ADAPTERS, LLMRequest, LLMResponse, get_adapter,
                   provider_statuses)
