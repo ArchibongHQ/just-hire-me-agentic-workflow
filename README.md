@@ -860,8 +860,8 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.9.0 (970 unit tests in the CI suites): core 106,
-state 53, MCP server 91, UI 97, email 23, scoring 85, writing 81,
+Test counts at v0.9.0 (948 unit tests in the CI suites): core 106,
+state 53, MCP server 91, UI 75, email 23, scoring 85, writing 81,
 discovery 61, pipeline 184, jaw_platform 21, providers 159,
 self_improve 9, plus the export round-trip checks and the
 conformance harness (26 passed, 1 skipped). Runner tests (18) run
