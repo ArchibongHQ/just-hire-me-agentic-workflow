@@ -1,5 +1,7 @@
 # Just Hire Me
 
+**Just Hire Me is an agentic workflow to help job seekers using a personal AI agent run a full job hunt from that agent with role matching, CV tailoring and application tracking in one repeatable workflow.**
+
 Introducing job search for ChatGPT, Claude and personal agents.
 → Match your resume to 7.5M+ roles
 → Find the best paying jobs for your location and skills
