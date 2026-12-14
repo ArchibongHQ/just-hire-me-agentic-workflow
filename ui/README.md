@@ -32,6 +32,13 @@ JAW_DB_PATH=/tmp/demo.db JAW_USER_TOKEN=demo python3 ui/server.py
   no approve action. Packet cards show ATS score,
   the requirement-evidence map, the "Removed from master: nothing"
   diff proof, checklist results, and the salary pick with its source.
+- **Instrument**: key numbers with reconciliation, activity stream
+  per source and agent, claims graph with table fallback, provider
+  routing (rules-only banner, allowlist, secrets never rendered),
+  delta digest, follow-ups, immutable transition log. Ctrl+K opens
+  the command palette with safety classes; it navigates and reads,
+  never executes a change. Live updates use server-sent events and
+  need the unlocked session; locked, the stream stays off.
 - **Providers**: capability table with connect links and free
   allowances, Top 10 strong fits and best paying tables from stored
   jobs, percentile salary card, exec cards, and outreach drafts.
