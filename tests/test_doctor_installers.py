@@ -65,9 +65,23 @@ class InstallerTest(unittest.TestCase):
                                  "script-only-unverified")
             sums = (Path(tmp) / "SHA256SUMS.txt").read_text()
             self.assertIn("linux", sums)
+            # Scan text members, not raw zip bytes: compressed binary
+            # data can contain the byte sequence by chance.
+            import zipfile
             for row in manifest["artifacts"]:
-                text = (Path(tmp) / row["file"]).read_bytes()
-                self.assertNotIn("\u2014".encode(), text[:200000])
+                blob = Path(tmp) / row["file"]
+                if zipfile.is_zipfile(blob):
+                    with zipfile.ZipFile(blob) as zf:
+                        for name in zf.namelist():
+                            if name.endswith((".py", ".md", ".txt",
+                                              ".sh", ".ps1", ".bat",
+                                              ".json", ".toml")):
+                                self.assertNotIn(
+                                    "\u2014".encode(),
+                                    zf.read(name), name)
+                else:
+                    self.assertNotIn("\u2014".encode(),
+                                     blob.read_bytes())
 
 
 if __name__ == "__main__":
