@@ -136,11 +136,11 @@ class HonestCountsAlertsTest(AddendumCase):
                     "pending_total", "failed", "sent", "suppressed"):
             self.assertIn(key, block)
 
-    def test_tools_list_is_78_with_phase0_read_tools(self):
+    def test_tools_list_is_80_with_phase0_read_tools(self):
         response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
                                     "method": "tools/list"})
         tools = response["result"]["tools"]
-        self.assertEqual(len(tools), 78)
+        self.assertEqual(len(tools), 80)
         names = {t["name"] for t in tools}
         self.assertTrue({"gate_explain", "source_diagnostics",
                          "cadence_status"} <= names)

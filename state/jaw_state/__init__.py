@@ -1,6 +1,8 @@
 """Portable state store for Just Hire Me (Agentic Workflow)."""
 
 from .store import (
+    ARTIFACT_KINDS,
+    ARTIFACT_STATUSES,
     COVER_LETTER_MODES,
     DISCARD_COLUMNS,
     DISPATCH_STATUSES,
@@ -28,6 +30,8 @@ from .store import (
 )
 
 __all__ = [
+    "ARTIFACT_KINDS",
+    "ARTIFACT_STATUSES",
     "Store",
     "SaveResult",
     "assign_ring",

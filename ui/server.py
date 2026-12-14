@@ -419,6 +419,23 @@ def _proof_module():
     return module
 
 
+def _artifacts_module():
+    """Phase 2 artifact helpers by path, or None."""
+    import importlib.util
+    path = (Path(__file__).resolve().parent.parent / "pipeline"
+            / "artifacts.py")
+    if not path.exists():
+        return None
+    if "jaw_artifacts" in sys.modules:
+        return sys.modules["jaw_artifacts"]
+    spec = importlib.util.spec_from_file_location(
+        "jaw_artifacts", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["jaw_artifacts"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def _master_file_module():
     """Master CV file module by path, or None when unavailable."""
     import importlib.util
@@ -580,7 +597,7 @@ class App:
         sess = self.session(handler)
         density, theme = self._prefs(handler)
         tabs = [("review", "Review"), ("pipeline", "Pipeline"),
-                ("profile", "Profile"),
+                ("profile", "Profile"), ("artifacts", "Artifacts"),
                 ("providers", "Providers"), ("referrals", "Referrals"),
                 ("tracker", "Tracker"), ("settings", "Settings")]
         nav = "".join(
@@ -782,6 +799,121 @@ class App:
         body.append(pager)
         return self.page(handler, "Profile", "".join(body),
                          "profile")
+
+
+    # -- Artifacts (Phase 2 suite) ------------------------------------
+    def artifacts(self, handler):
+        store = self.store
+        migrate = getattr(store, "migrate_packet_artifacts", None)
+        if callable(migrate):
+            try:
+                migrate()
+            except Exception:
+                pass
+        module = _artifacts_module()
+        labels = module.ARTIFACT_LABELS if module else {}
+        kinds = module.ARTIFACT_KINDS if module else ()
+        packets = store.list_packets() \
+            if hasattr(store, "list_packets") else []
+        jobs = {job["id"]: job for job in store.list_jobs()} \
+            if hasattr(store, "list_jobs") else {}
+        body = [
+            '<h2>Artifacts</h2><p class="meta">Six artifacts per '
+            'packet, no X DM: tailored resume PDF, full CV PDF, '
+            'cover letter, cold email, LinkedIn note (draft only, '
+            'never sent in LinkedIn), founder three-liner. Rules '
+            'only from reviewed claims. One next blocker at a '
+            'time.</p>']
+        if not packets:
+            body.append('<div class="card">No packets yet. '
+                        'Artifacts appear once a packet exists.'
+                        '</div>')
+        page_packets, pager = self.paginate(
+            handler, packets, "packets", "Packets", default_per=10)
+        body.append(pager)
+        for packet in page_packets:
+            job = jobs.get(packet["job_id"]) or {}
+            rows = store.list_artifacts(packet_id=packet["id"]) \
+                if hasattr(store, "list_artifacts") else []
+            latest = {}
+            for row in rows:
+                latest[row["kind"]] = row
+            rail = module.interlock(rows) if module else {}
+            blocker = rail.get("next_blocker")
+            if blocker:
+                rail_line = (
+                    f'Next blocker: {esc(blocker["label"])} '
+                    f'({esc(blocker["state"])})'
+                    + (f', {esc(blocker["failure_class"])}'
+                       if blocker.get("failure_class") else "")
+                    + f'. {esc(blocker["next_action"])}')
+            else:
+                rail_line = "Suite complete: all six ready."
+            body.append(
+                f'<div class="card"><h3>{esc(job.get("title"))} '
+                f'at {esc(job.get("company"))}</h3>'
+                f'<div class="meta">Packet {esc(packet["id"])} · '
+                f'{esc(rail.get("ready_count", 0))} of '
+                f'{esc(rail.get("total", 6))} ready · '
+                f'{rail_line}</div>')
+            for kind in kinds:
+                row = latest.get(kind)
+                label = labels.get(kind, kind)
+                if row is None:
+                    body.append(
+                        f'<div class="meta">{esc(label)}: '
+                        'not generated yet</div>')
+                    continue
+                coverage = row.get("coverage") or {}
+                matched = ", ".join(coverage.get("matched") or [])
+                missing = ", ".join(coverage.get("missing") or [])
+                injected = "; ".join(
+                    f'{item.get("keyword")} in '
+                    f'{item.get("section")} line '
+                    f'{item.get("line")}'
+                    for item in coverage.get("injected") or [])
+                chip_cls = "good" if row["status"] == "ready" \
+                    else "bad"
+                detail_bits = [
+                    f'v{esc(row["version"])}',
+                    esc(row.get("model_or_rules") or ""),
+                ]
+                if row.get("sha256"):
+                    detail_bits.append(
+                        "sha256 " + esc(str(row["sha256"])[:12]))
+                if row.get("draft_only"):
+                    detail_bits.append(
+                        "Draft only, never sent in LinkedIn")
+                if row["status"] == "failed":
+                    detail_bits.append(
+                        f'{esc(row.get("failure_class"))}: '
+                        f'{esc(row.get("failure_reason"))}')
+                if matched:
+                    detail_bits.append("matched: " + esc(matched))
+                if missing:
+                    detail_bits.append("missing: " + esc(missing))
+                if injected:
+                    detail_bits.append("injected: " + esc(injected))
+                if row.get("input_claim_ids"):
+                    detail_bits.append(
+                        "claims " + esc(", ".join(
+                            str(c) for c in
+                            row["input_claim_ids"])))
+                preview = esc((row.get("content_text") or "")[:600])
+                body.append(
+                    f'<div><span class="chip {chip_cls}">'
+                    f'{esc(row["status"])}</span> '
+                    f'<b>{esc(label)}</b> '
+                    f'<span class="meta">'
+                    + " · ".join(detail_bits) + "</span>"
+                    + (f'<details><summary>Preview</summary>'
+                       f'<pre>{preview}</pre></details>'
+                       if preview else "")
+                    + "</div>")
+            body.append("</div>")
+        body.append(pager)
+        return self.page(handler, "Artifacts", "".join(body),
+                         "artifacts")
 
     # -- Review -------------------------------------------------------
     def job_card(self, handler, job, actions=True):
@@ -2752,6 +2884,8 @@ def make_handler(app):
                     return self.send_body(app.pipeline(self))
                 if path == "/profile":
                     return self.send_body(app.profile(self))
+                if path == "/artifacts":
+                    return self.send_body(app.artifacts(self))
                 if path == "/providers":
                     return self.send_body(app.providers(self))
                 if path == "/referrals":

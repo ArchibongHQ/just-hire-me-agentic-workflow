@@ -96,7 +96,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.8.0"
+SERVER_VERSION = "0.9.0"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -231,6 +231,8 @@ ACTION_NAME_MAP = {
     "ledgerdeletesource": "ledger_delete_source",
     "ledgerbackfillmaster": "ledger_backfill_master",
     "recordfitfeedback": "record_fit_feedback",
+    "artifactgenerate": "artifact_generate",
+    "artifactlist": "artifact_list",
 }
 
 
@@ -1552,6 +1554,35 @@ def run_checklist(ctx, job: dict, packet: dict):
     add(16, bool(evidence),
         f"{len(evidence)} requirements mapped; missing marked, not hidden"
         if evidence else "requirement-evidence map missing")
+
+    # Phase 2 checklist extension, folded into items 3, 4, 11
+    # and 16. The count stays 16 and nothing is waived. A suite
+    # arms on first explicit generation: migrated-by-reference
+    # rows alone never block a legacy packet, and once armed all
+    # six artifacts must be ready, banned-free, add-only and
+    # cited before anything sends.
+    try:
+        list_artifacts = getattr(ctx.db.store, "list_artifacts", None)
+        rows = list_artifacts(packet_id=packet.get("id")) \
+            if callable(list_artifacts) and packet.get("id") else []
+    except Exception:
+        rows = []
+    armed = any(row.get("model_or_rules")
+                != "migrated_by_reference" for row in rows)
+    if armed:
+        extension = _pipeline_module("artifacts").checklist_extension(
+            rows, packet, banned_phrases=BANNED_PHRASES)
+        for subcheck in extension["subchecks"]:
+            item = items[subcheck["checklist_item"] - 1]
+            item["passed"] = bool(item["passed"]
+                                  and subcheck["passed"])
+            item["detail"] += ("; artifact extension "
+                               + subcheck["name"] + ": "
+                               + subcheck["detail"])
+    else:
+        items[10]["detail"] += (
+            "; artifact suite not started for this packet; the "
+            "extension arms on first artifact generation")
     return items
 
 
@@ -4843,6 +4874,146 @@ def tool_record_fit_feedback(ctx, args):
                     "fit bar."}
 
 
+# -- artifact suite tools (Phase 2, v0.9.0) -------------------------------
+
+def _artifacts_module():
+    return _pipeline_module("artifacts")
+
+
+def _artifact_target(ctx, args):
+    """Resolve (job, packet) from packet_id or job_id."""
+    store = _store(ctx)
+    packet = None
+    if args.get("packet_id") is not None:
+        get_packet = getattr(store, "get_packet", None)
+        packet = get_packet(int(args["packet_id"])) \
+            if callable(get_packet) else None
+        if packet is None:
+            raise ToolError(
+                f"packet {args.get('packet_id')} not found")
+    job_id = args.get("job_id") or (packet or {}).get("job_id")
+    if job_id is None:
+        raise ToolError(
+            "artifact tools need a packet_id or a job_id")
+    job = ctx.db.get_job(job_id)
+    if not job:
+        raise ToolError(f"job {job_id} not found")
+    if packet is None:
+        packet = latest_packet_for(ctx, job.get("id"))
+    if packet is None:
+        raise ToolError(
+            f"job {job_id} has no packet yet; prepare one first")
+    return job, packet
+
+
+def _artifact_keywords(job, packet):
+    keywords = []
+    for source in (packet.get("keywords_matched"),
+                   packet.get("keywords_missing"),
+                   jd_keywords(str(first(
+                       job, "description", "job_description",
+                       default="") or ""))):
+        for keyword in as_list(source):
+            if keyword and keyword not in keywords:
+                keywords.append(str(keyword))
+    return keywords
+
+
+def tool_artifact_generate(ctx, args):
+    """Generate one artifact kind, or all six when kind is absent.
+
+    Rules only, reviewed claims only, humanizer plus unslop with
+    the voice sample on every artifact. Failures are recorded
+    with a transient or permanent class and never mark ready.
+    LinkedIn note is draft only. There is no X DM kind."""
+    module = _artifacts_module()
+    kind = str(args.get("kind") or "").strip()
+    if kind and kind not in module.ARTIFACT_KINDS:
+        raise ToolError(
+            f"unknown artifact kind: {kind}. Six kinds only "
+            f"({', '.join(module.ARTIFACT_KINDS)}); no X DM.")
+    job, packet = _artifact_target(ctx, args)
+    if is_discarded(job):
+        raise ToolError(
+            f"job {job.get('id')} was discarded; artifacts are "
+            "never generated for discarded roles.")
+    store = _store(ctx)
+    packet_file = packet.get("packet_file")
+    get_file = getattr(store, "get_packet_file", None)
+    if callable(get_file) and packet.get("id"):
+        packet_file = get_file(packet["id"]) or packet_file
+    masters = {}
+    list_masters = getattr(store, "list_master_files", None)
+    if callable(list_masters):
+        masters = list_masters() or {}
+    kinds = [kind] if kind else list(module.ARTIFACT_KINDS)
+    ready, failures = [], []
+    for one_kind in kinds:
+        try:
+            built = module.generate_artifact(
+                one_kind, job=job, packet=packet,
+                profile=ctx.profile(), claims=_ledger_claims(ctx),
+                master_text=ctx.master_resume(),
+                packet_file=packet_file, master_files=masters,
+                keywords=_artifact_keywords(job, packet),
+                banned_phrases=BANNED_PHRASES,
+                writing_pass=_writing_pass,
+                voice_sample=ctx.voice_sample() or None)
+        except module.ArtifactFailure as exc:
+            failures.append(store.record_artifact_failure(
+                job["id"], packet["id"], one_kind,
+                failure_class=exc.failure_class,
+                reason=exc.reason))
+            continue
+        except Exception as exc:  # noqa: BLE001 - recorded, classed
+            failures.append(store.record_artifact_failure(
+                job["id"], packet["id"], one_kind,
+                failure_class=module.classify_failure(str(exc)),
+                reason=str(exc)))
+            continue
+        built["job_id"] = job["id"]
+        built["packet_id"] = packet["id"]
+        ready.append(store.save_artifact(built))
+    rows = store.list_artifacts(packet_id=packet["id"])
+    ctx.log("artifacts_generated",
+            f"packet {packet['id']}: {len(ready)} ready, "
+            f"{len(failures)} failed", job.get("id"))
+    return {"job_id": job["id"], "packet_id": packet["id"],
+            "artifacts": ready, "failures": failures,
+            "interlock": module.interlock(rows),
+            "checklist_extension": module.checklist_extension(
+                rows, packet, banned_phrases=BANNED_PHRASES),
+            "note": "Rules only, no model. LinkedIn note is "
+                    "draft only, never sent in LinkedIn. "
+                    "Failures never mark ready."}
+
+
+def tool_artifact_list(ctx, args):
+    """Artifacts for one packet: latest per kind by default,
+    every version with include_versions, plus the interlock
+    rail and checklist extension. Packet files migrate by
+    reference first, so legacy packets show honestly."""
+    module = _artifacts_module()
+    job, packet = _artifact_target(ctx, args)
+    store = _store(ctx)
+    migrate = getattr(store, "migrate_packet_artifacts", None)
+    if callable(migrate):
+        migrate()
+    rows = store.list_artifacts(packet_id=packet["id"])
+    shown = rows if args.get("include_versions") else [
+        row for row in store.list_artifacts(
+            packet_id=packet["id"], latest_only=True)]
+    return {"job_id": job["id"], "packet_id": packet["id"],
+            "artifacts": shown,
+            "interlock": module.interlock(rows),
+            "checklist_extension": module.checklist_extension(
+                rows, packet, banned_phrases=BANNED_PHRASES),
+            "kinds": list(module.ARTIFACT_KINDS),
+            "note": "Six kinds, no X DM. One next blocker at a "
+                    "time. LinkedIn note is draft only."}
+
+
+
 TOOLS = [
     # name, description, schema, handler
     ("get_workflow_state", "Counts per stage and ring, plus ring-ordered "
@@ -5318,6 +5489,29 @@ TOOLS = [
                              "items": {"type": "string"}}},
              ["signal"]),
      tool_record_fit_feedback),
+    ("artifact_generate", "Generate the six-artifact suite for one "
+     "packet, or one kind: tailored resume PDF (existing DOCX flow "
+     "by reference), full CV PDF, cover letter, cold email, "
+     "LinkedIn note (draft only, never sent in LinkedIn), founder "
+     "three-liner. No X DM. Rules only from reviewed claims, "
+     "humanizer plus unslop with voice sample, keyword coverage "
+     "matched/missing/injected, failures recorded transient or "
+     "permanent and never ready.",
+     _schema({**_JOB_ID, "packet_id": {"type": "integer"},
+              "kind": {"type": "string",
+                       "enum": ["tailored_resume_pdf",
+                                "full_cv_pdf", "cover_letter",
+                                "cold_email", "linkedin_note",
+                                "founder_three_liner"]}}),
+     tool_artifact_generate),
+    ("artifact_list", "Artifacts for one packet with versions, "
+     "coverage, hash lineage, the interlock rail (single next "
+     "blocker) and the checklist extension subchecks. Packet "
+     "files migrate by reference first. Read-only apart from "
+     "that idempotent migration.",
+     _schema({**_JOB_ID, "packet_id": {"type": "integer"},
+              "include_versions": {"type": "boolean"}}),
+     tool_artifact_list),
     ("self_improve_report", "Daily self-improvement metrics: "
      "discovery yield, ring mix, filter decisions, submission "
      "blockers, checklist blocks, caps, discards, response signals, "
