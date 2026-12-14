@@ -233,6 +233,11 @@ ACTION_NAME_MAP = {
     "recordfitfeedback": "record_fit_feedback",
     "artifactgenerate": "artifact_generate",
     "artifactlist": "artifact_list",
+    "runreachsweep": "run_reach_sweep",
+    "recordsweeppresence": "record_sweep_presence",
+    "profileingest": "profile_ingest",
+    "onboardingrun": "onboarding_run",
+    "sourcecalibration": "source_calibration",
 }
 
 
@@ -1960,7 +1965,8 @@ def tool_source_diagnostics(ctx, args):
     known = ["discovery", "email_scan", "ats_sweep", "greenhouse",
              "lever", "ashby", "workable", "smartrecruiters",
              "recruitee", "personio", "breezy", "rss", "hn_hiring",
-             "jsearch", "adzuna", "remotive", "jobicy"]
+             "jsearch", "adzuna", "remotive", "jobicy",
+             "github_jobs", "reddit_jobs", "hn_who_is_hiring"]
     return _honesty().source_diagnostics(runs, known_sources=known)
 
 
@@ -2027,13 +2033,17 @@ def tool_get_workflow_state(ctx, args):
             referrals = [dict(r) for r in (list_referrals() or [])]
         except TypeError:
             referrals = []
+    closed_jobs = [j for j in jobs if j.get("closed_at")]
     return {
+        "closed_count": len(closed_jobs),
+        "closed_job_ids": [j.get("id") for j in closed_jobs],
         "counts_by_status": dict(by_status),
         "counts_by_ring": dict(by_ring),
         "honest_counts": _honesty().honest_counts(jobs),
         "total_jobs": len(jobs),
         "awaiting_approval": [brief(j) for j in ordered
-                              if job_status(j) == "awaiting_approval"],
+                              if job_status(j) == "awaiting_approval"
+                              and not j.get("closed_at")],
         "awaiting_tailoring": [brief(j) for j in ordered
                                if job_status(j) == "approved" and not any(
                                    str(first(p, "job_id", "role_id"))
@@ -2062,6 +2072,9 @@ def tool_get_workflow_state(ctx, args):
 
 def tool_list_jobs(ctx, args):
     jobs = ctx.db.list_jobs(args.get("status"), args.get("ring"))
+    closed = [j for j in jobs if j.get("closed_at")]
+    if not args.get("include_closed"):
+        jobs = [j for j in jobs if not j.get("closed_at")]
     packets = ctx.db.list_packets()
     by_job = {}
     for packet in packets:
@@ -2079,6 +2092,8 @@ def tool_list_jobs(ctx, args):
         row["packets"] = by_job.get(str(job.get("id")), [])
         rows.append(row)
     return {"jobs": rows, "count": len(rows),
+            "closed_count": len(closed),
+            "closed_job_ids": [j.get("id") for j in closed],
             "profile": {k: v for k, v in ctx.profile().items()
                         if k != "master_resume"},
             "master_resume_present": bool(ctx.master_resume()),
@@ -2428,8 +2443,26 @@ def tool_run_ats_sweep(ctx, args):
                 "source": f"ats:{instance['source_id']}",
                 "canonical_url": job.get("canonical_url"),
                 "hunt_only": bool(job.get("hunt_only")),
+                "cities": entry["places"],
             })
         result = save_jobs_batch(ctx, rows, "ats_sweep")
+        # Closed-role detection for this board only, and only after
+        # a successful fetch: a failed board never closes roles.
+        fetched_keys = {
+            (str(j.get("company") or instance["company"])
+             .strip().casefold(),
+             str(j.get("title") or "").strip().casefold())
+            for j in jobs}
+        board_source = f"ats:{instance['source_id']}"
+        seen_ids = [
+            j["id"] for j in ctx.db.list_jobs()
+            if j.get("source") == board_source
+            and (str(j.get("company") or "").strip().casefold(),
+                 str(j.get("title") or "").strip().casefold())
+            in fetched_keys]
+        presence = tool_record_sweep_presence(ctx, {
+            "seen_job_ids": seen_ids, "source": board_source,
+            "sweep_id": f"{instance_id}@{now.isoformat()}"})
         health_log.record(instance_id, ok=True, jobs_found=len(rows))
         last_runs[instance_id] = now.isoformat()
         boards.append({
@@ -2440,6 +2473,7 @@ def tool_run_ats_sweep(ctx, args):
             "saved": result["saved_count"],
             "duplicates": len(result["duplicates"]),
             "dropped": len(result["dropped"]),
+            "closed_now": presence["closed_now"],
         })
         saved_rows.extend(result["saved"])
     ctx.db.set_setting("ats_last_runs", json.dumps(last_runs))
@@ -5014,6 +5048,283 @@ def tool_artifact_list(ctx, args):
 
 
 
+# -- Phase 3 reach tools ----------------------------------------------------
+
+def _reach_modules():
+    root = Path(__file__).resolve().parent.parent
+    if str(root) not in sys.path:
+        sys.path.insert(0, str(root))
+    from discovery import community, reach
+    return community, reach
+
+
+def _canonical_rows(jobs, source_label):
+    rows = []
+    for job in jobs:
+        rows.append({
+            "company": job.get("company") or "",
+            "title": job.get("title") or "",
+            "location": job.get("location"),
+            "cities": job.get("cities") or (
+                [job["location"]] if job.get("location") else []),
+            "url": job.get("apply_url") or job.get("job_url") or "",
+            "apply_url": job.get("apply_url") or job.get("job_url"),
+            "posted_at": job.get("date_posted"),
+            "description": str(job.get("description") or "")[:12000],
+            "external_id": job.get("external_id"),
+            "source": source_label,
+            "canonical_url": job.get("canonical_url"),
+            "hunt_only": bool(job.get("hunt_only")),
+            "provenance": job.get("provenance") or {},
+        })
+    return rows
+
+
+def tool_run_reach_sweep(ctx, args):
+    """Sweep HN, GitHub and Reddit lanes. Payloads work offline.
+
+    Network fetch (HN thread, GitHub public issues) needs
+    JAW_ATS_ALLOW_NETWORK=1, same gate as the ATS sweep. Reddit is
+    manual deep-link only under its current terms; a payload from
+    the user's own approved OAuth client can be supplied instead.
+    """
+    community, reach = _reach_modules()
+    lanes = args.get("lanes") or ["hn_who_is_hiring", "github_jobs",
+                                  "reddit_jobs"]
+    payloads = args.get("payloads") or {}
+    network = os.environ.get("JAW_ATS_ALLOW_NETWORK") == "1"
+    report, all_rows = {}, []
+    for lane in lanes:
+        try:
+            if lane == "hn_who_is_hiring":
+                if "hn_who_is_hiring" in payloads:
+                    jobs = community.parse(
+                        payloads["hn_who_is_hiring"],
+                        story_id=args.get("story_id"))
+                elif network and args.get("story_id"):
+                    jobs = community.fetch(
+                        {"story_id": args["story_id"]})
+                else:
+                    report[lane] = {
+                        "status": "needs_story_id_or_payload",
+                        "note": "Find the current thread, pass "
+                                "story_id with network enabled, or "
+                                "supply the Algolia payload."}
+                    continue
+            elif lane == "github_jobs":
+                if "github_jobs" in payloads:
+                    jobs = reach.parse_github(payloads["github_jobs"])
+                elif network:
+                    jobs = reach.fetch_github(
+                        {"query": args.get("query") or
+                         "product manager hiring"})
+                else:
+                    report[lane] = {
+                        "status": "network_off",
+                        "note": "Keyless public GitHub API (60/hour "
+                                "per IP). Set JAW_ATS_ALLOW_NETWORK=1 "
+                                "or supply a payload."}
+                    continue
+            elif lane == "reddit_jobs":
+                if "reddit_jobs" in payloads:
+                    jobs = reach.parse_reddit(payloads["reddit_jobs"])
+                else:
+                    report[lane] = {
+                        "status": "manual",
+                        "deep_link": reach.reddit_deep_link(
+                            args.get("subreddit") or "forhire",
+                            args.get("query") or ""),
+                        "note": "Reddit blocks unauthenticated API "
+                                "traffic and requires approved OAuth "
+                                "access (checked 14 Dec 2026). "
+                                "Browse the deep link or supply a "
+                                "payload from your own approved "
+                                "client. Nothing is scraped."}
+                    continue
+            else:
+                report[lane] = {"status": "unknown_lane"}
+                continue
+        except Exception as exc:  # one lane down, sweep continues
+            report[lane] = {"status": "error", "detail": str(exc)[:300]}
+            continue
+        collapsed = reach.collapse_multicity(jobs)
+        rows = _canonical_rows(collapsed, lane)
+        all_rows.extend(rows)
+        report[lane] = {"status": "ok", "fetched": len(jobs),
+                        "after_multicity_collapse": len(collapsed)}
+    result = save_jobs_batch(ctx, all_rows, "reach_sweep") \
+        if all_rows else {"saved": [], "saved_count": 0,
+                          "dropped": [], "duplicates": []}
+    ctx.log("reach_sweep",
+            f"lanes {lanes}, saved {result['saved_count']}")
+    return {"lanes": report, "saved_count": result["saved_count"],
+            "saved": result["saved"][:20],
+            "duplicates": len(result["duplicates"]),
+            "dropped": result["dropped"],
+            "note": "Roles are saved for approval, never approved "
+                    "by this tool. Attribution stays in provenance."}
+
+
+def tool_record_sweep_presence(ctx, args):
+    """Closed-role detection: two missed sweeps mark closed_at.
+
+    Approval state is never changed. Closed roles leave the board
+    (list_jobs) and reopen if seen again.
+    """
+    _community, reach = _reach_modules()
+    seen_ids = args.get("seen_job_ids") or []
+    source = args.get("source")
+    jobs = ctx.db.list_jobs()
+    if source:
+        jobs = [j for j in jobs if j.get("source") == source]
+    sweep_id = str(args.get("sweep_id") or iso_now())
+    updated = reach.apply_sweep_presence(
+        jobs, seen_ids, now=iso_now(), sweep_id=sweep_id)
+    closed_now, reopened = [], []
+    for before, after in zip(jobs, updated):
+        if (before.get("missed_sweeps") != after.get("missed_sweeps")
+                or before.get("closed_at") != after.get("closed_at")):
+            ctx.db.update_job({
+                "id": after["id"],
+                "missed_sweeps": after.get("missed_sweeps") or 0,
+                "closed_at": after.get("closed_at"),
+                "closed_evidence": after.get("closed_evidence"),
+            })
+        if after.get("closed_at") and not before.get("closed_at"):
+            closed_now.append(after["id"])
+        if before.get("closed_at") and not after.get("closed_at"):
+            reopened.append(after["id"])
+    ctx.log("sweep_presence",
+            f"{sweep_id}: closed {closed_now}, reopened {reopened}")
+    return {"sweep_id": sweep_id, "checked": len(jobs),
+            "closed_now": closed_now, "reopened": reopened,
+            "note": "Approval state unchanged. Closed roles leave "
+                    "the board; include_closed=true shows them."}
+
+
+def tool_profile_ingest(ctx, args):
+    """Ingest GitHub profile, portfolio, or LinkedIn export zip.
+
+    Claims start unreviewed in the proof ledger, like every other
+    ingest. Portfolio crawl is SSRF guarded and same-host only.
+    LinkedIn reads only the export zip the user supplies.
+    """
+    ingest = _pipeline_module("profile_ingest")
+    proof = _proof()
+    kind = str(args.get("kind") or "")
+    if kind == "github":
+        if args.get("user") is not None:
+            text = ingest.github_profile_text(
+                args.get("user") or {}, args.get("repos") or [])
+            label = "github:" + str(
+                (args.get("user") or {}).get("login") or "profile")
+        elif args.get("username"):
+            if os.environ.get("JAW_ATS_ALLOW_NETWORK") != "1":
+                raise ToolError(
+                    "network is off; supply user and repos payloads, "
+                    "or set JAW_ATS_ALLOW_NETWORK=1 for the keyless "
+                    "public GitHub API fetch (60/hour per IP)")
+            from discovery.fetch import fetch_json
+            user_url, repos_url = ingest.github_profile_urls(
+                args["username"])
+            headers = {"Accept": "application/vnd.github+json"}
+            user = fetch_json(user_url, headers=headers)
+            repos = fetch_json(repos_url, headers=headers)
+            text = ingest.github_profile_text(user, repos)
+            label = "github:" + str(args["username"])
+        else:
+            raise ToolError("github ingest needs username or user "
+                            "and repos payloads")
+        ledger_kind = "github"
+    elif kind == "portfolio":
+        url = str(args.get("url") or "")
+        if not url:
+            raise ToolError("portfolio ingest needs url")
+        if args.get("html") is not None:
+            # Offline payload path, still SSRF checked.
+            ingest.assert_public_url(
+                url, resolver=lambda host: ["93.184.216.34"])
+            text = str(args["html"])
+            label = "portfolio:" + url
+        else:
+            if os.environ.get("JAW_ATS_ALLOW_NETWORK") != "1":
+                raise ToolError(
+                    "network is off; supply html, or set "
+                    "JAW_ATS_ALLOW_NETWORK=1 for the SSRF-guarded "
+                    "same-host crawl")
+            crawled = ingest.crawl_portfolio(url)
+            text = crawled["text"]
+            label = "portfolio:" + url
+        ledger_kind = "portfolio"
+    elif kind == "linkedin_zip":
+        if not args.get("content_base64"):
+            raise ToolError(
+                "linkedin_zip needs content_base64 of the export "
+                "zip the user downloaded themselves")
+        try:
+            data = base64.b64decode(args["content_base64"])
+            text = ingest.linkedin_zip_text(data)
+        except ValueError as exc:
+            raise ToolError(str(exc))
+        label = "linkedin_export"
+        ledger_kind = "linkedin_zip"
+    else:
+        raise ToolError("kind must be github, portfolio or "
+                        "linkedin_zip")
+    if not text.strip():
+        raise ToolError("nothing readable to ingest; no claims "
+                        "were invented")
+    report = proof.ingest_source(
+        _store(ctx), kind=ledger_kind, label=label, text=text,
+        reviewed=bool(args.get("reviewed")))
+    ctx.log("profile_ingested",
+            f"{ledger_kind}: pulled {report['pulled']}")
+    return {"report": report, "counts": _store(ctx).ledger_counts(),
+            "note": "Claims start unreviewed and are not used "
+                    "until reviewed."}
+
+
+def tool_onboarding_run(ctx, args):
+    onboarding = _pipeline_module("onboarding")
+    dry_run = args.get("dry_run", True)
+    if not isinstance(dry_run, bool):
+        raise ToolError("dry_run must be true or false")
+
+    def save(summary):
+        profile = dict(ctx.profile())
+        profile.update({"name": summary["name"],
+                        "email": summary["email"],
+                        "target_titles": summary["titles"],
+                        "home_country": summary["home_country"],
+                        "remote": summary["remote"],
+                        "discovery_lanes": summary["lanes"]})
+        ctx.db.set_setting("profile", profile)
+        ctx.db.set_setting("onboarding_summary", summary)
+
+    result = onboarding.run_onboarding(
+        args.get("answers") or {}, dry_run=dry_run, save=save)
+    ctx.log("onboarding",
+            f"dry_run={dry_run} complete={result['complete']}")
+    return result
+
+
+def tool_source_calibration(ctx, args):
+    _community, reach = _reach_modules()
+    outcomes = args.get("outcomes")
+    if outcomes is None:
+        outcomes = []
+        for job in ctx.db.list_jobs():
+            outcome = job.get("submission_outcome")
+            if outcome:
+                outcomes.append({"source": job.get("source"),
+                                 "outcome": outcome})
+    calibration = reach.calibrate_sources(outcomes)
+    return {"sources": calibration,
+            "note": "Bounded at 5 points, zero until 5 scored "
+                    "outcomes. Reorders close calls only; never "
+                    "overrides approval or the fit bar."}
+
+
 TOOLS = [
     # name, description, schema, handler
     ("get_workflow_state", "Counts per stage and ring, plus ring-ordered "
@@ -5512,6 +5823,55 @@ TOOLS = [
      _schema({**_JOB_ID, "packet_id": {"type": "integer"},
               "include_versions": {"type": "boolean"}}),
      tool_artifact_list),
+    ("run_reach_sweep", "Sweep HN Who is hiring, GitHub hiring "
+     "issues (keyless public API) and Reddit (manual deep-link "
+     "under current terms; payload from your own approved OAuth "
+     "client accepted). Multi-city roles collapse to one row "
+     "listing cities. Saved for approval, never approved here.",
+     _schema({"lanes": {"type": "array",
+                        "items": {"type": "string"}},
+              "payloads": {"type": "object"},
+              "story_id": {"type": "integer"},
+              "query": {"type": "string"},
+              "subreddit": {"type": "string"}}),
+     tool_run_reach_sweep),
+    ("record_sweep_presence", "Closed-role detection: roles "
+     "missing from two consecutive sweeps get closed_at with "
+     "evidence and leave the board. Approval state unchanged. "
+     "Seen again means reopened.",
+     _schema({"seen_job_ids": {"type": "array",
+                               "items": {"type": "integer"}},
+              "source": {"type": "string"},
+              "sweep_id": {"type": "string"}}),
+     tool_record_sweep_presence),
+    ("profile_ingest", "Ingest proof claims from a GitHub profile, "
+     "a portfolio site (SSRF guarded, same-host crawl), or the "
+     "LinkedIn export zip the user supplies. Claims start "
+     "unreviewed. LinkedIn is never scraped or applied on.",
+     _schema({"kind": {"type": "string",
+                       "enum": ["github", "portfolio",
+                                "linkedin_zip"]},
+              "username": {"type": "string"},
+              "user": {"type": "object"},
+              "repos": {"type": "array",
+                        "items": {"type": "object"}},
+              "url": {"type": "string"},
+              "html": {"type": "string"},
+              "content_base64": {"type": "string"},
+              "reviewed": {"type": "boolean"}}, ["kind"]),
+     tool_profile_ingest),
+    ("onboarding_run", "Six-step onboarding wizard. Dry-run by "
+     "default and saves nothing; replayable. A real run saves "
+     "once, only when every step validates.",
+     _schema({"answers": {"type": "object"},
+              "dry_run": {"type": "boolean"}}),
+     tool_onboarding_run),
+    ("source_calibration", "Per-source quality calibration from "
+     "outcomes: bounded at 5 points, labelled, zero until 5 "
+     "scored outcomes per source.",
+     _schema({"outcomes": {"type": "array",
+                           "items": {"type": "object"}}}),
+     tool_source_calibration),
     ("self_improve_report", "Daily self-improvement metrics: "
      "discovery yield, ring mix, filter decisions, submission "
      "blockers, checklist blocks, caps, discards, response signals, "
