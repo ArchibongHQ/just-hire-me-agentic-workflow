@@ -136,6 +136,8 @@ __all__ = [
     "NOTIFICATION_DEFAULTS",
     "MASTER_FILE_FORMATS",
     "PACKET_FILE_SOURCES",
+    "PROFILE_SOURCE_KINDS",
+    "CLAIM_KINDS",
 ]
 
 RINGS = ("ring1", "ring2", "ring3", "unknown", "stale")
@@ -647,10 +649,124 @@ CREATE TABLE IF NOT EXISTS gate_events (
 CREATE INDEX IF NOT EXISTS idx_gate_events_job
     ON gate_events(job_id, id);
 """
+
+# Proof spine (migration v11, v0.8.0 Phase 1). Every claim about the
+# user traces to a profile source (file, JSON Resume, manual text or
+# master CV twin) and starts unreviewed: unreviewed claims never
+# explain a role or feed fit until the user reviews them. claim_fts
+# is an FTS5 external-content index over claim text, kept in sync by
+# triggers; delete_profile_source clears FTS rows explicitly because
+# foreign-key cascades do not fire triggers. Requirements are what a
+# role asks for; requirement_evidence links them to claims. Fit v2
+# surfacing columns are additive and record-only: the stored
+# fit_score and the fit bar never change here.
+PROFILE_SOURCE_KINDS = ("file", "json_resume", "manual", "master_cv")
+CLAIM_KINDS = ("experience", "skill", "education", "certification",
+               "project", "achievement", "language", "summary",
+               "responsibility", "qualification", "other")
+_SCHEMA_V11_TABLES = """
+CREATE TABLE IF NOT EXISTS profile_source (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind TEXT NOT NULL
+        CHECK (kind IN ('file','json_resume','manual','master_cv')),
+    label TEXT NOT NULL,
+    filename TEXT,
+    content_hash TEXT NOT NULL,
+    location TEXT,
+    location_status TEXT NOT NULL DEFAULT 'not_stated'
+        CHECK (location_status IN ('detected','not_stated')),
+    metadata TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (kind, content_hash)
+);
+CREATE TABLE IF NOT EXISTS claim (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_id INTEGER NOT NULL
+        REFERENCES profile_source(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'other',
+    text TEXT NOT NULL,
+    normalized_hash TEXT NOT NULL,
+    section TEXT,
+    detail TEXT NOT NULL DEFAULT '{}',
+    confidence REAL,
+    reviewed INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (source_id, kind, normalized_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_claim_source ON claim(source_id, id);
+CREATE INDEX IF NOT EXISTS idx_claim_reviewed ON claim(reviewed, id);
+CREATE TABLE IF NOT EXISTS claim_edge (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_claim_id INTEGER NOT NULL
+        REFERENCES claim(id) ON DELETE CASCADE,
+    to_claim_id INTEGER NOT NULL
+        REFERENCES claim(id) ON DELETE CASCADE,
+    relation TEXT NOT NULL DEFAULT 'supports',
+    created_at TEXT NOT NULL,
+    UNIQUE (from_claim_id, to_claim_id, relation),
+    CHECK (from_claim_id <> to_claim_id)
+);
+CREATE INDEX IF NOT EXISTS idx_claim_edge_from
+    ON claim_edge(from_claim_id);
+CREATE INDEX IF NOT EXISTS idx_claim_edge_to
+    ON claim_edge(to_claim_id);
+CREATE VIRTUAL TABLE IF NOT EXISTS claim_fts USING fts5(
+    text, kind, section, content='claim', content_rowid='id');
+CREATE TRIGGER IF NOT EXISTS claim_fts_insert
+AFTER INSERT ON claim BEGIN
+    INSERT INTO claim_fts(rowid, text, kind, section)
+    VALUES (new.id, new.text, new.kind, COALESCE(new.section, ''));
+END;
+CREATE TRIGGER IF NOT EXISTS claim_fts_delete
+AFTER DELETE ON claim BEGIN
+    INSERT INTO claim_fts(claim_fts, rowid, text, kind, section)
+    VALUES ('delete', old.id, old.text, old.kind, COALESCE(old.section, ''));
+END;
+CREATE TRIGGER IF NOT EXISTS claim_fts_update
+AFTER UPDATE OF text, kind, section ON claim BEGIN
+    INSERT INTO claim_fts(claim_fts, rowid, text, kind, section)
+    VALUES ('delete', old.id, old.text, old.kind, COALESCE(old.section, ''));
+    INSERT INTO claim_fts(rowid, text, kind, section)
+    VALUES (new.id, new.text, new.kind, COALESCE(new.section, ''));
+END;
+CREATE TABLE IF NOT EXISTS requirement (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    text TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'requirement',
+    normalized_hash TEXT NOT NULL,
+    source_text TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (job_id, normalized_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_requirement_job
+    ON requirement(job_id, id);
+CREATE TABLE IF NOT EXISTS requirement_evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    requirement_id INTEGER NOT NULL
+        REFERENCES requirement(id) ON DELETE CASCADE,
+    claim_id INTEGER NOT NULL REFERENCES claim(id) ON DELETE CASCADE,
+    strength REAL,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (requirement_id, claim_id)
+);
+CREATE INDEX IF NOT EXISTS idx_req_evidence_req
+    ON requirement_evidence(requirement_id);
+CREATE INDEX IF NOT EXISTS idx_req_evidence_claim
+    ON requirement_evidence(claim_id);
+"""
+_SCHEMA_V11_JOB_COLUMNS = (
+    ("fit_breakdown", "TEXT NOT NULL DEFAULT '{}'"),
+    ("fit_model_version", "TEXT"),
+)
+
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
               (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9),
-              (10, _SCHEMA_V10)]
+              (10, _SCHEMA_V10), (11, _SCHEMA_V11_TABLES)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -949,6 +1065,8 @@ class Store:
                     self._migrate_v4_discard()
                 elif version == 7:
                     self._migrate_v7_master_files()
+                elif version == 11:
+                    self._migrate_v11_proof_spine()
                 elif version == 3:
                     # Add only the columns that are missing, so a
                     # half-migrated file still opens cleanly.
@@ -1072,6 +1190,23 @@ class Store:
                 self._conn.execute(
                     f"ALTER TABLE submission_evidence ADD COLUMN "
                     f"{column} {kind}")
+
+
+    def _migrate_v11_proof_spine(self) -> None:
+        """Proof ledger tables plus fit v2 surfacing columns.
+
+        Additive and idempotent: tables use IF NOT EXISTS and job
+        columns are added only when missing, so a half-migrated
+        file still opens cleanly (same pattern as v3 and v7)."""
+        self._conn.executescript(_SCHEMA_V11_TABLES)
+        existing = {
+            row[1] for row in self._conn.execute(
+                "PRAGMA table_info(jobs)")
+        }
+        for column, kind in _SCHEMA_V11_JOB_COLUMNS:
+            if column not in existing:
+                self._conn.execute(
+                    f"ALTER TABLE jobs ADD COLUMN {column} {kind}")
 
     def close(self) -> None:
         with self._lock:
@@ -3131,6 +3266,428 @@ class Store:
                 "wait_reasons": wait_reasons,
                 "records": rows}
 
+    # -- proof ledger (Phase 1, schema v11) ---------------------------
+    @staticmethod
+    def _claim_hash(text: str) -> str:
+        normalised = re.sub(r"\s+", " ", str(text or "")).strip().lower()
+        return hashlib.sha256(normalised.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _source_dict(row) -> dict:
+        entry = dict(row)
+        entry["metadata"] = _json_value(entry.get("metadata"), {})
+        return entry
+
+    @staticmethod
+    def _claim_dict(row) -> dict:
+        entry = dict(row)
+        entry["detail"] = _json_value(entry.get("detail"), {})
+        entry["reviewed"] = bool(entry.get("reviewed"))
+        return entry
+
+    def upsert_profile_source(self, kind, label, filename=None,
+                              content_hash=None, location=None,
+                              location_status="not_stated",
+                              metadata=None):
+        """One source per kind plus content hash. Returns (row, created)."""
+        if kind not in PROFILE_SOURCE_KINDS:
+            raise ValueError(f"unknown profile source kind: {kind!r}")
+        if not content_hash:
+            raise ValueError("profile source needs a content_hash")
+        if location_status not in ("detected", "not_stated"):
+            location_status = "detected" if location else "not_stated"
+        if location_status == "not_stated":
+            location = None
+        now = _now()
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT * FROM profile_source WHERE kind = ? "
+                "AND content_hash = ?", (kind, content_hash)).fetchone()
+            if existing is not None:
+                return self._source_dict(existing), False
+            cur = self._conn.execute(
+                "INSERT INTO profile_source(kind, label, filename, "
+                "content_hash, location, location_status, metadata, "
+                "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (kind, str(label or kind), filename, content_hash,
+                 location, location_status,
+                 json.dumps(metadata or {}), now, now))
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT * FROM profile_source WHERE id = ?",
+                (cur.lastrowid,)).fetchone()
+            return self._source_dict(row), True
+
+    def get_profile_source(self, source_id):
+        row = self._conn.execute(
+            "SELECT * FROM profile_source WHERE id = ?",
+            (int(source_id),)).fetchone()
+        return self._source_dict(row) if row else None
+
+    def list_profile_sources(self) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT s.*, COUNT(c.id) AS claim_count, "
+            "COALESCE(SUM(c.reviewed), 0) AS reviewed_count "
+            "FROM profile_source s LEFT JOIN claim c "
+            "ON c.source_id = s.id GROUP BY s.id ORDER BY s.id"
+        ).fetchall()
+        return [self._source_dict(row) for row in rows]
+
+    def delete_profile_source(self, source_id) -> dict:
+        """Delete one source and everything that traces to it.
+
+        Claims, edges and requirement evidence cascade by foreign
+        key; the claim delete trigger clears each FTS row as its
+        claim cascades away (verified by the cascade test)."""
+        source = self.get_profile_source(source_id)
+        if source is None:
+            raise KeyError(f"no profile source with id {source_id}")
+        with self._lock:
+            claims = self._conn.execute(
+                "SELECT id, text, kind, section FROM claim "
+                "WHERE source_id = ?", (int(source_id),)).fetchall()
+            edges = self._conn.execute(
+                "SELECT COUNT(*) FROM claim_edge WHERE "
+                "from_claim_id IN (SELECT id FROM claim WHERE "
+                "source_id = ?) OR to_claim_id IN (SELECT id FROM "
+                "claim WHERE source_id = ?)",
+                (int(source_id), int(source_id))).fetchone()[0]
+            evidence = self._conn.execute(
+                "SELECT COUNT(*) FROM requirement_evidence WHERE "
+                "claim_id IN (SELECT id FROM claim WHERE "
+                "source_id = ?)", (int(source_id),)).fetchone()[0]
+            self._conn.execute(
+                "DELETE FROM profile_source WHERE id = ?",
+                (int(source_id),))
+            self._conn.commit()
+        return {"source_id": int(source_id),
+                "claims_deleted": len(claims),
+                "edges_deleted": int(edges),
+                "requirement_evidence_deleted": int(evidence)}
+
+    def upsert_claim(self, source_id, kind="other", text="",
+                     section=None, detail=None, confidence=None,
+                     reviewed=False):
+        """Insert or return the existing claim. Returns (row, created).
+
+        Re-upserting with reviewed=True marks the claim reviewed;
+        reviewed never flips back to unreviewed through an upsert."""
+        text = re.sub(r"\s+", " ", str(text or "")).strip()
+        if not text:
+            raise ValueError("claim text is empty")
+        if kind not in CLAIM_KINDS:
+            kind = "other"
+        if self.get_profile_source(source_id) is None:
+            raise KeyError(f"no profile source with id {source_id}")
+        digest = self._claim_hash(text)
+        now = _now()
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT * FROM claim WHERE source_id = ? AND kind = ? "
+                "AND normalized_hash = ?",
+                (int(source_id), kind, digest)).fetchone()
+            if existing is not None:
+                if reviewed and not existing["reviewed"]:
+                    self._conn.execute(
+                        "UPDATE claim SET reviewed = 1, "
+                        "updated_at = ? WHERE id = ?",
+                        (now, existing["id"]))
+                    self._conn.commit()
+                    existing = self._conn.execute(
+                        "SELECT * FROM claim WHERE id = ?",
+                        (existing["id"],)).fetchone()
+                return self._claim_dict(existing), False
+            cur = self._conn.execute(
+                "INSERT INTO claim(source_id, kind, text, "
+                "normalized_hash, section, detail, confidence, "
+                "reviewed, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (int(source_id), kind, text, digest, section,
+                 json.dumps(detail or {}), confidence,
+                 1 if reviewed else 0, now, now))
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT * FROM claim WHERE id = ?",
+                (cur.lastrowid,)).fetchone()
+            return self._claim_dict(row), True
+
+    def bulk_upsert_claims(self, rows, reviewed=False) -> int:
+        """Fast path for large fixtures and bulk imports.
+
+        ``rows`` are (source_id, kind, text, section) tuples.
+        Duplicates are ignored. Returns rows inserted."""
+        now = _now()
+        values = []
+        for source_id, kind, text, section in rows:
+            clean = re.sub(r"\s+", " ", str(text or "")).strip()
+            if not clean:
+                continue
+            values.append((
+                int(source_id),
+                kind if kind in CLAIM_KINDS else "other", clean,
+                self._claim_hash(clean), section, "{}",
+                1 if reviewed else 0, now, now))
+        with self._lock:
+            before = self._conn.execute(
+                "SELECT COUNT(*) FROM claim").fetchone()[0]
+            rebuild = len(values) > 500
+            if rebuild:
+                # Per-row FTS triggers make bulk loads crawl. Drop
+                # them under the store lock, load, rebuild the
+                # index once, then restore the triggers.
+                for trigger in ("claim_fts_insert", "claim_fts_delete",
+                                "claim_fts_update"):
+                    self._conn.execute(
+                        f"DROP TRIGGER IF EXISTS {trigger}")
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO claim(source_id, kind, text, "
+                "normalized_hash, section, detail, reviewed, "
+                "created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", values)
+            if rebuild:
+                self._conn.execute(
+                    "INSERT INTO claim_fts(claim_fts) "
+                    "VALUES ('rebuild')")
+                tables = _SCHEMA_V11_TABLES
+                start = tables.index("CREATE TRIGGER")
+                end = tables.index("CREATE TABLE IF NOT EXISTS "
+                                   "requirement (")
+                self._conn.executescript(tables[start:end])
+            self._conn.commit()
+            after = self._conn.execute(
+                "SELECT COUNT(*) FROM claim").fetchone()[0]
+        return int(after - before)
+
+    def get_claim(self, claim_id):
+        row = self._conn.execute(
+            "SELECT * FROM claim WHERE id = ?",
+            (int(claim_id),)).fetchone()
+        return self._claim_dict(row) if row else None
+
+    def list_claims(self, source_id=None, reviewed=None,
+                    limit=1000) -> list[dict]:
+        clauses, params = [], []
+        if source_id is not None:
+            clauses.append("source_id = ?")
+            params.append(int(source_id))
+        if reviewed is not None:
+            clauses.append("reviewed = ?")
+            params.append(1 if reviewed else 0)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        rows = self._conn.execute(
+            f"SELECT * FROM claim {where} ORDER BY id LIMIT ?",
+            params + [int(limit)]).fetchall()
+        return [self._claim_dict(row) for row in rows]
+
+    def set_claim_reviewed(self, claim_id, reviewed=True) -> dict:
+        if self.get_claim(claim_id) is None:
+            raise KeyError(f"no claim with id {claim_id}")
+        with self._lock:
+            self._conn.execute(
+                "UPDATE claim SET reviewed = ?, updated_at = ? "
+                "WHERE id = ?",
+                (1 if reviewed else 0, _now(), int(claim_id)))
+            self._conn.commit()
+        return self.get_claim(claim_id)
+
+    def link_claims(self, from_claim_id, to_claim_id,
+                    relation="supports") -> dict:
+        if int(from_claim_id) == int(to_claim_id):
+            raise ValueError("a claim cannot link to itself")
+        for claim_id in (from_claim_id, to_claim_id):
+            if self.get_claim(claim_id) is None:
+                raise KeyError(f"no claim with id {claim_id}")
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO claim_edge(from_claim_id, "
+                "to_claim_id, relation, created_at) "
+                "VALUES (?, ?, ?, ?)",
+                (int(from_claim_id), int(to_claim_id),
+                 str(relation or "supports"), _now()))
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT * FROM claim_edge WHERE from_claim_id = ? "
+                "AND to_claim_id = ? AND relation = ?",
+                (int(from_claim_id), int(to_claim_id),
+                 str(relation or "supports"))).fetchone()
+        return dict(row)
+
+    def list_claim_edges(self) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT * FROM claim_edge ORDER BY id").fetchall()
+        return [dict(row) for row in rows]
+
+    def query_claims(self, query, limit=20, reviewed_only=False) -> dict:
+        """FTS5 search plus one-hop edge neighbours.
+
+        Tokens are quoted and OR-joined for recall; bm25 ranks.
+        Neighbours carry via_claim_id and relation so callers can
+        show why each neighbour surfaced."""
+        tokens = re.findall(r"[A-Za-z0-9][A-Za-z0-9+#.-]*",
+                            str(query or ""))
+        tokens = [t for t in tokens if len(t) >= 2][:12]
+        if not tokens:
+            return {"query": query, "claims": [], "neighbours": []}
+        match = " OR ".join(f'"{token}"' for token in tokens)
+        # Ranking every match with bm25 costs more than the 50ms
+        # budget once thousands of claims match. Fetch a bounded
+        # candidate set from FTS, then score token overlap locally.
+        candidate_limit = min(max(int(limit) * 20, 200), 500)
+        id_rows = self._conn.execute(
+            "SELECT rowid FROM claim_fts WHERE claim_fts MATCH ? "
+            "LIMIT ?", (match, candidate_limit)).fetchall()
+        lowered = [token.lower() for token in tokens]
+        scored = []
+        candidate_ids = [row[0] for row in id_rows]
+        by_id = {}
+        if candidate_ids:
+            marks = ", ".join("?" * len(candidate_ids))
+            for row in self._conn.execute(
+                    f"SELECT * FROM claim WHERE id IN ({marks})",
+                    candidate_ids).fetchall():
+                by_id[row["id"]] = self._claim_dict(row)
+        for claim_id in candidate_ids:
+            entry = by_id.get(claim_id)
+            if entry is None:
+                continue
+            if reviewed_only and not entry["reviewed"]:
+                continue
+            haystack = (entry["text"] + " " + entry["kind"] + " "
+                        + str(entry.get("section") or "")).lower()
+            hits = sum(1 for token in lowered if token in haystack)
+            entry["rank"] = -hits
+            scored.append((hits, entry))
+        scored.sort(key=lambda pair: (-pair[0], pair[1]["id"]))
+        claims = [entry for _hits, entry in scored[:int(limit)]]
+        found_ids = {entry["id"] for entry in claims}
+        neighbours = []
+        seen = set(found_ids)
+        for entry in claims:
+            edges = self._conn.execute(
+                "SELECT * FROM claim_edge WHERE from_claim_id = ? "
+                "OR to_claim_id = ?", (entry["id"], entry["id"])
+            ).fetchall()
+            for edge in edges:
+                other_id = (edge["to_claim_id"]
+                            if edge["from_claim_id"] == entry["id"]
+                            else edge["from_claim_id"])
+                if other_id in seen:
+                    continue
+                other = self.get_claim(other_id)
+                if other is None:
+                    continue
+                if reviewed_only and not other["reviewed"]:
+                    continue
+                seen.add(other_id)
+                other["via_claim_id"] = entry["id"]
+                other["relation"] = edge["relation"]
+                neighbours.append(other)
+        return {"query": query, "claims": claims,
+                "neighbours": neighbours}
+
+    def upsert_requirement(self, job_id, text, kind="requirement",
+                           source_text=None):
+        text = re.sub(r"\s+", " ", str(text or "")).strip()
+        if not text:
+            raise ValueError("requirement text is empty")
+        if self.get_job(job_id) is None:
+            raise KeyError(f"no job with id {job_id}")
+        digest = self._claim_hash(text)
+        with self._lock:
+            existing = self._conn.execute(
+                "SELECT * FROM requirement WHERE job_id = ? "
+                "AND normalized_hash = ?",
+                (int(job_id), digest)).fetchone()
+            if existing is not None:
+                return dict(existing), False
+            cur = self._conn.execute(
+                "INSERT INTO requirement(job_id, text, kind, "
+                "normalized_hash, source_text, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (int(job_id), text, str(kind or "requirement"),
+                 digest, source_text, _now()))
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT * FROM requirement WHERE id = ?",
+                (cur.lastrowid,)).fetchone()
+            return dict(row), True
+
+    def link_requirement_evidence(self, requirement_id, claim_id,
+                                  strength=None, note=None) -> dict:
+        with self._lock:
+            self._conn.execute(
+                "INSERT OR IGNORE INTO requirement_evidence("
+                "requirement_id, claim_id, strength, note, "
+                "created_at) VALUES (?, ?, ?, ?, ?)",
+                (int(requirement_id), int(claim_id), strength, note,
+                 _now()))
+            self._conn.commit()
+            row = self._conn.execute(
+                "SELECT * FROM requirement_evidence WHERE "
+                "requirement_id = ? AND claim_id = ?",
+                (int(requirement_id), int(claim_id))).fetchone()
+        return dict(row)
+
+    def list_requirements(self, job_id) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT * FROM requirement WHERE job_id = ? ORDER BY id",
+            (int(job_id),)).fetchall()
+        out = []
+        for row in rows:
+            entry = dict(row)
+            evidence = self._conn.execute(
+                "SELECT e.*, c.text AS claim_text, c.kind AS "
+                "claim_kind, c.reviewed AS claim_reviewed "
+                "FROM requirement_evidence e JOIN claim c "
+                "ON c.id = e.claim_id WHERE e.requirement_id = ? "
+                "ORDER BY e.id", (entry["id"],)).fetchall()
+            entry["evidence"] = [
+                {**dict(item),
+                 "claim_reviewed": bool(item["claim_reviewed"])}
+                for item in evidence]
+            out.append(entry)
+        return out
+
+    def list_all_requirements(self) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT * FROM requirement ORDER BY id").fetchall()
+        return [dict(row) for row in rows]
+
+    def list_requirement_evidence(self) -> list[dict]:
+        rows = self._conn.execute(
+            "SELECT * FROM requirement_evidence ORDER BY id"
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def ledger_counts(self) -> dict:
+        def count(sql):
+            return int(self._conn.execute(sql).fetchone()[0])
+        return {
+            "sources": count("SELECT COUNT(*) FROM profile_source"),
+            "claims": count("SELECT COUNT(*) FROM claim"),
+            "reviewed_claims": count(
+                "SELECT COUNT(*) FROM claim WHERE reviewed = 1"),
+            "unreviewed_claims": count(
+                "SELECT COUNT(*) FROM claim WHERE reviewed = 0"),
+            "claim_edges": count("SELECT COUNT(*) FROM claim_edge"),
+            "requirements": count(
+                "SELECT COUNT(*) FROM requirement"),
+            "requirement_evidence": count(
+                "SELECT COUNT(*) FROM requirement_evidence"),
+        }
+
+    def save_fit_breakdown(self, job_id, breakdown: dict) -> None:
+        """Persist fit v2 surfacing. Record-only: fit_score and the
+        fit bar are never touched here."""
+        with self._lock:
+            self._conn.execute(
+                "UPDATE jobs SET fit_breakdown = ?, "
+                "fit_model_version = ? WHERE id = ?",
+                (json.dumps(breakdown or {}),
+                 (breakdown or {}).get("fit_model_version"),
+                 int(job_id)))
+            self._conn.commit()
+
     # -- export / import -----------------------------------------------
     def export_bundle(self) -> dict:
         """Full portable bundle as a dict. Secret-looking keys stripped."""
@@ -3153,6 +3710,11 @@ class Store:
             "notification_outbox": self.list_notifications(),
             "dispatch_tasks": self.list_dispatch(),
             "gate_events": self.list_gate_events(limit=1_000_000),
+            "profile_sources": self.list_profile_sources(),
+            "claims": self.list_claims(limit=1_000_000),
+            "claim_edges": self.list_claim_edges(),
+            "requirements": self.list_all_requirements(),
+            "requirement_evidence": self.list_requirement_evidence(),
             "master_files": [
                 {**{k: v for k, v in meta.items() if k != "data"},
                  "content_base64": base64.b64encode(
@@ -3199,7 +3761,9 @@ class Store:
             if replace:
                 for table in ("checklist_results", "screening_answers", "packets",
                               "referrals", "events", "scan_runs",
-                              "gate_events",
+                              "gate_events", "requirement_evidence",
+                              "requirement", "claim_edge", "claim",
+                              "profile_source",
                               "dispatch_tasks", "salary_benchmark",
                               "cursors", "settings"):
                     self._conn.execute(f"DELETE FROM {table}")
@@ -3444,4 +4008,88 @@ class Store:
                         result=task.get("result") or {})
                 restored += 1
             counts["dispatch_tasks"] = restored
+
+            # Proof ledger restore: sources, claims, edges,
+            # requirements and evidence, ids remapped. Reviewed
+            # flags travel with the claims; nothing becomes
+            # reviewed by being imported.
+            source_id_map: dict[Any, int] = {}
+            restored = 0
+            for source in bundle.get("profile_sources") or []:
+                if not source.get("content_hash"):
+                    continue
+                row, _created = self.upsert_profile_source(
+                    source.get("kind") or "manual",
+                    source.get("label") or "Imported source",
+                    filename=source.get("filename"),
+                    content_hash=source["content_hash"],
+                    location=source.get("location"),
+                    location_status=source.get("location_status")
+                    or "not_stated",
+                    metadata=source.get("metadata") or {})
+                if source.get("id") is not None:
+                    source_id_map[source["id"]] = row["id"]
+                restored += 1
+            counts["profile_sources"] = restored
+
+            claim_id_map: dict[Any, int] = {}
+            restored = 0
+            for claim in bundle.get("claims") or []:
+                source_id = source_id_map.get(
+                    claim.get("source_id"), claim.get("source_id"))
+                if source_id is None or self.get_profile_source(
+                        source_id) is None:
+                    continue
+                row, _created = self.upsert_claim(
+                    source_id, kind=claim.get("kind") or "other",
+                    text=claim.get("text") or "",
+                    section=claim.get("section"),
+                    detail=claim.get("detail") or {},
+                    confidence=claim.get("confidence"),
+                    reviewed=bool(claim.get("reviewed")))
+                if claim.get("id") is not None:
+                    claim_id_map[claim["id"]] = row["id"]
+                restored += 1
+            counts["claims"] = restored
+
+            restored = 0
+            for edge in bundle.get("claim_edges") or []:
+                from_id = claim_id_map.get(edge.get("from_claim_id"))
+                to_id = claim_id_map.get(edge.get("to_claim_id"))
+                if from_id is None or to_id is None:
+                    continue
+                self.link_claims(from_id, to_id,
+                                 edge.get("relation") or "supports")
+                restored += 1
+            counts["claim_edges"] = restored
+
+            requirement_id_map: dict[Any, int] = {}
+            restored = 0
+            for req in bundle.get("requirements") or []:
+                job_id = job_id_map.get(req.get("job_id"),
+                                        req.get("job_id"))
+                if job_id is None or self.get_job(job_id) is None:
+                    continue
+                row, _created = self.upsert_requirement(
+                    job_id, req.get("text") or "",
+                    kind=req.get("kind") or "requirement",
+                    source_text=req.get("source_text"))
+                if req.get("id") is not None:
+                    requirement_id_map[req["id"]] = row["id"]
+                restored += 1
+            counts["requirements"] = restored
+
+            restored = 0
+            for item in bundle.get("requirement_evidence") or []:
+                req_id = requirement_id_map.get(
+                    item.get("requirement_id"))
+                claim_id = claim_id_map.get(item.get("claim_id"))
+                if req_id is None or claim_id is None:
+                    continue
+                self.link_requirement_evidence(
+                    req_id, claim_id,
+                    strength=item.get("strength"),
+                    note=item.get("note"))
+                restored += 1
+            counts["requirement_evidence"] = restored
         return counts

@@ -402,6 +402,23 @@ def _honesty_module():
     return module
 
 
+def _proof_module():
+    """Phase 1 proof ledger helpers by path, or None."""
+    import importlib.util
+    path = (Path(__file__).resolve().parent.parent / "pipeline"
+            / "proof_ledger.py")
+    if not path.exists():
+        return None
+    if "jaw_proof_ledger" in sys.modules:
+        return sys.modules["jaw_proof_ledger"]
+    spec = importlib.util.spec_from_file_location(
+        "jaw_proof_ledger", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["jaw_proof_ledger"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def _master_file_module():
     """Master CV file module by path, or None when unavailable."""
     import importlib.util
@@ -563,6 +580,7 @@ class App:
         sess = self.session(handler)
         density, theme = self._prefs(handler)
         tabs = [("review", "Review"), ("pipeline", "Pipeline"),
+                ("profile", "Profile"),
                 ("providers", "Providers"), ("referrals", "Referrals"),
                 ("tracker", "Tracker"), ("settings", "Settings")]
         nav = "".join(
@@ -672,6 +690,99 @@ class App:
                 f'<input type="hidden" name="csrf" value="{self.csrf(handler)}">'
                 f'{extra}<button class="{cls}">{esc(label)}</button></form>')
 
+    # -- Profile (Phase 1 proof ledger) --------------------------------
+    def profile(self, handler):
+        store = self.store
+        sources = store.list_profile_sources() \
+            if hasattr(store, "list_profile_sources") else []
+        claims = store.list_claims(limit=1000) \
+            if hasattr(store, "list_claims") else []
+        counts = store.ledger_counts() \
+            if hasattr(store, "ledger_counts") else {}
+        source_labels = {s["id"]: s["label"] for s in sources}
+        body = [
+            '<h2>Profile</h2><p class="meta">Proof ledger: every '
+            'claim traces to a source. Unreviewed claims are not '
+            'used to explain roles or score fit until you review '
+            'them.</p><div class="counts toolbar">'
+            f'<div class="count"><b>{counts.get("sources", 0)}</b>'
+            'Sources</div>'
+            f'<div class="count"><b>{counts.get("claims", 0)}</b>'
+            'Claims</div>'
+            f'<div class="count"><b>'
+            f'{counts.get("reviewed_claims", 0)}</b>Reviewed</div>'
+            f'<div class="count"><b>'
+            f'{counts.get("unreviewed_claims", 0)}</b>'
+            'Not reviewed</div></div>']
+        body.append('<h3>Sources</h3>')
+        if not sources:
+            body.append('<div class="card">No sources yet. Add '
+                        'manual text below, or ingest a file or '
+                        'JSON Resume through your agent.</div>')
+        for source in sources:
+            location = source.get("location") \
+                if source.get("location_status") == "detected" \
+                else "Location not stated"
+            body.append(
+                f'<div class="card"><h3>{esc(source["label"])}</h3>'
+                f'<div class="meta">{esc(source["kind"])}'
+                + (f' · {esc(source["filename"])}'
+                   if source.get("filename") else "")
+                + f' · {esc(location)} · '
+                f'{esc(source.get("claim_count", 0))} claims, '
+                f'{esc(source.get("reviewed_count", 0))} reviewed'
+                '</div>'
+                + self.form(
+                    handler,
+                    f'/profile/sources/{source["id"]}/delete',
+                    "Delete source and its claims", "ghost")
+                + "</div>")
+        body.append(
+            '<div class="card"><h3>Add manual text</h3>'
+            '<div class="meta">Paste CV sections or notes. Claims '
+            'start not reviewed. Nothing is invented; a missing '
+            'location stays not stated.</div>'
+            f'<form method="post" action="/profile/ingest">'
+            f'<input type="hidden" name="csrf" '
+            f'value="{self.csrf(handler)}">'
+            '<label>Label</label><input name="label" '
+            'value="Manual notes"><br>'
+            '<label>Text</label><textarea name="text" rows="8" '
+            'cols="60"></textarea><br>'
+            '<button>Add to ledger</button></form></div>')
+        body.append('<h3>Claims</h3>')
+        if not claims:
+            body.append('<div class="card">No claims yet.</div>')
+        page_claims, pager = self.paginate(
+            handler, claims, "claims", "Claims", default_per=25)
+        body.append(pager)
+        for claim in page_claims:
+            reviewed = bool(claim.get("reviewed"))
+            badge = ('<span class="chip good">Reviewed</span>'
+                     if reviewed else
+                     '<span class="chip warn">Not reviewed</span>')
+            toggle_label = "Mark not reviewed" if reviewed \
+                else "Mark reviewed"
+            body.append(
+                f'<div class="card"><div>{badge} '
+                f'<span class="chip">{esc(claim["kind"])}</span></div>'
+                f'<div>{esc(claim["text"])}</div>'
+                f'<div class="meta">Source: '
+                f'{esc(source_labels.get(claim["source_id"], ""))}'
+                + (f' · {esc(claim["section"])}'
+                   if claim.get("section") else "")
+                + '</div>'
+                + self.form(
+                    handler,
+                    f'/profile/claims/{claim["id"]}/review',
+                    toggle_label, "ghost",
+                    extra='<input type="hidden" name="reviewed" '
+                          f'value="{0 if reviewed else 1}">')
+                + "</div>")
+        body.append(pager)
+        return self.page(handler, "Profile", "".join(body),
+                         "profile")
+
     # -- Review -------------------------------------------------------
     def job_card(self, handler, job, actions=True):
         chips = []
@@ -736,11 +847,44 @@ class App:
                     f'</div></details>')
         except Exception:
             signal_html = gate_html = ""
+        fit_html = ""
+        try:
+            proof = _proof_module()
+            if proof is not None:
+                claims = self.store.list_claims(limit=100000) \
+                    if hasattr(self.store, "list_claims") else []
+                profile = self.store.get_setting("profile", {}) or {}
+                feedback = self.store.get_setting(
+                    "fit_feedback_state", {}) or {}
+                fit = proof.fit_v2(
+                    job, profile=profile,
+                    master_text=self.store.get_setting(
+                        "master_resume", "") or "",
+                    claims=claims,
+                    feedback_state=feedback
+                    if isinstance(feedback, dict) else {})
+                rows = "".join(
+                    f'<li>{esc(name)}: '
+                    f'{esc(comp["score"]) if comp.get("score") is not None else "no data"}'
+                    f' ({esc(comp["points"])} points, weight '
+                    f'{esc(comp["weight"])}) '
+                    f'{esc("; ".join(comp.get("reasons") or []))}</li>'
+                    for name, comp in fit["components"].items())
+                fit_html = (
+                    f'<details><summary>Fit breakdown: '
+                    f'{esc(fit["score"])} ({esc(fit["band"])}) '
+                    f'{esc(fit["fit_model_version"])}</summary>'
+                    f'<div class="meta">Semantic component: '
+                    f'offline hash, rules only, no model. '
+                    f'Surfacing only; stored fit score and fit '
+                    f'bar unchanged.</div><ul>{rows}</ul></details>')
+        except Exception:
+            fit_html = ""
         return (f'<div class="card" id="job-{esc(job.get("id"))}">'
                 f'<h3>{esc(job.get("title"))}</h3>'
                 f'<div class="meta">{esc(meta)}{apply_link}</div>'
                 f'{signal_html}<div>{"".join(chips)}</div>'
-                f'{reason}{gate_html}{buttons}</div>')
+                f'{reason}{gate_html}{fit_html}{buttons}</div>')
 
     def review(self, handler):
         jobs = [j for j in self.store.list_jobs()
@@ -2278,6 +2422,35 @@ you would accept.</div>
                 self.store.set_packet_status(packet["id"], "rejected",
                                              decided_by="user")
                 return "/pipeline?ok=Packet+rejected."
+        if path == "/profile/ingest":
+            proof = _proof_module()
+            if proof is None:
+                raise ValueError("Proof ledger unavailable.")
+            report = proof.ingest_source(
+                self.store, kind="manual",
+                label=form.get("label", ["Manual notes"])[0],
+                text=form.get("text", [""])[0], reviewed=False)
+            return ("/profile?ok=Ledger+ingest:+"
+                    f"{report['pulled']}+claims+pulled,+"
+                    f"{report['skipped']}+skipped,+"
+                    f"{report['capped']}+capped.+"
+                    "Claims+start+not+reviewed.")
+        if len(parts) == 4 and parts[0] == "profile" \
+                and parts[1] == "sources" and parts[3] == "delete":
+            counts = self.store.delete_profile_source(int(parts[2]))
+            self.store.add_event(
+                "ledger_source_deleted",
+                f"Profile source {parts[2]} deleted by the user; "
+                f"{counts['claims_deleted']} claims cascaded.")
+            return ("/profile?ok=Source+deleted;+"
+                    f"{counts['claims_deleted']}+claims+cascaded.")
+        if len(parts) == 4 and parts[0] == "profile" \
+                and parts[1] == "claims" and parts[3] == "review":
+            reviewed = form.get("reviewed", ["1"])[0] == "1"
+            self.store.set_claim_reviewed(int(parts[2]), reviewed)
+            return ("/profile?ok=Claim+marked+"
+                    + ("reviewed." if reviewed
+                       else "not+reviewed."))
         if path == "/referrals":
             self.store.add_referral({
                 "person_name": form.get("person_name", [""])[0],
@@ -2577,6 +2750,8 @@ def make_handler(app):
                     return self.send_body(app.review(self))
                 if path == "/pipeline":
                     return self.send_body(app.pipeline(self))
+                if path == "/profile":
+                    return self.send_body(app.profile(self))
                 if path == "/providers":
                     return self.send_body(app.providers(self))
                 if path == "/referrals":
