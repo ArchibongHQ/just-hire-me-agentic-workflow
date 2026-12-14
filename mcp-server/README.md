@@ -127,8 +127,8 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-85 tools: one per action in `../ACTION-API.md` (72 workflow actions,
-6 read-only extras, 7 read-only provider tools). Names are
+92 tools: one per action in `../ACTION-API.md` (72 workflow actions,
+13 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).
 
@@ -200,12 +200,20 @@ snake_case; the server also accepts the action spellings
 | `record_fit_feedback` | `recordfitfeedback` | Bounded fit feedback; never overrides approval or the fit bar |
 | `artifact_generate` | `artifactgenerate` | Six artifacts, no X DM; rules only from reviewed claims, coverage, failure classes, interlock |
 | `artifact_list` | `artifactlist` | Versions, coverage, hash lineage, single next blocker, checklist extension |
+| `dashboard_kpis` | `dashboardkpis` | Key numbers with reconciliation. Read-only, rules only |
+| `activity_stream` | `activitystream` | Activity per source and agent, newest first. Read-only |
+| `claims_graph` | `claimsgraph` | Claims graph data with honest node cap. Read-only |
+| `provider_routing_status` | `providerroutingstatus` | Allowlist routing, rules-only default, secrets never rendered. Read-only |
+| `delta_digest` | `deltadigest` | Change since the previous snapshot; record_snapshot stores it |
+| `followup_queue` | `followupqueue` | Due, upcoming and missing-date follow-ups. Read-only |
+| `transition_log` | `transitionlog` | Immutable status transitions. Read-only |
 | `self_improve_report` | `selfimprovereport` | Daily metrics and blocker triage. Read-only |
 | `self_improve_run` | `selfimproverun` | Daily self-improvement pass; safe fixes only with apply_fixes=true, logged and reversible. Never changes approval or safety rules |
 | `self_improve_calibrate` | `selfimprovecalibrate` | Bounded fit-threshold suggestion from your labels, or insufficient_data. Read-only |
 | `self_improve_audit` | `selfimproveaudit` | False-filter labels, skip-in-fit signals, filtered-unclear risks. Read-only |
 
-The six extra tools delegate to `../jaw_platform/mcp_extras.py`. If
+The extra tools delegate to `../jaw_platform/mcp_extras.py` and
+`../jaw_platform/instrument.py`. If
 that package is missing they return `status: "unavailable"` plainly;
 the other tools keep working. The seven provider tools delegate to
 `../providers/service.py` the same way. Spend never stalls the

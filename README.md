@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.10.0](https://img.shields.io/badge/status-v0.10.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.11.0](https://img.shields.io/badge/status-v0.11.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -367,7 +367,7 @@ in the registry (`provider_capabilities` shows them all).
 ## The board
 
 A local web UI runs on your own machine. No account, no cloud.
-Review, Pipeline, Profile, Providers, Referrals, Tracker, Settings, the same board for
+Review, Pipeline, Profile, Artifacts, Instrument, Providers, Referrals, Tracker, Settings, the same board for
 every agent family. Reading is open; every change needs your user
 token, so automation without the token cannot approve anything.
 
@@ -382,6 +382,7 @@ token, so automation without the token cannot approve anything.
 ![Profile tab: proof ledger sources and claims, reviewed and not reviewed apart](docs/screenshots/profile.png)
 
 ![Artifacts tab: six-artifact suite, coverage, draft-only LinkedIn note, single next blocker](docs/screenshots/artifacts.png)
+![Instrument tab: key numbers with reconciliation, activity stream per source and agent](docs/screenshots/instrument.png)
 
 ![Providers tab: capability table in a bounded panel, exec cards paged](docs/screenshots/providers.png)
 
@@ -539,7 +540,7 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 85 MCP tools (stdio + Streamable HTTP), 72 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 92 MCP tools (stdio + Streamable HTTP), 72 workflow actions, 13 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
@@ -547,13 +548,13 @@ The pieces, and who drives them:
 | `pipeline/` | Consent model, automatic-applications preset, handoff discard, per-application dispatch, queue triage, preflight, audit, follow-up drafts, funnel metrics, tracker, submission-alert format and webhook sender, Phase 0 honesty surface, Phase 1 proof ledger (ingest, explain, fit v2). | Your agent |
 | `jaw_platform/` | Extra MCP tools, LLM adapters, cost cap, digest, dashboard data, evals, launcher. | Your agent |
 | `docs/playbooks/` | LinkedIn profile rebuild and credential/visa evidence playbooks. You do the profile actions. | You |
-| `state/` | Portable state store (schema v11): jobs, packets, profile, referrals, events, cursors, benchmark, immutable submission evidence, dispatch records, submission-alert outbox, gate events, proof ledger (profile sources, claims with FTS5 search, claim edges, requirements and evidence). One SQLite file. | Everything |
-| `ui/` | The board: Review, Pipeline, Profile, Providers, Referrals, Tracker, Settings. Profile shows ledger sources and claims with review state; job cards show the signal strip, gate explanation and fit v2 breakdown. Movement tiles, tracker human-detail columns with SHADE and connections, expandable evidence with download, tracker deep links from submission alerts, automatic-applications toggle and parameters, submission-alert settings. Standard library only. | You |
+| `state/` | Portable state store (schema v14): jobs, packets, profile, referrals, events, cursors, benchmark, immutable submission evidence, dispatch records, submission-alert outbox, gate events, proof ledger (profile sources, claims with FTS5 search, claim edges, requirements and evidence), artifacts, closed-role detection, immutable transition log. One SQLite file. | Everything |
+| `ui/` | The board: Review, Pipeline, Profile, Artifacts, Instrument, Providers, Referrals, Tracker, Settings. Instrument shows key numbers with reconciliation, activity per source and agent, the claims graph, provider routing, the delta digest, follow-ups and the transition log, with Ctrl+K and authenticated live updates. Profile shows ledger sources and claims with review state; job cards show the signal strip, gate explanation and fit v2 breakdown. Movement tiles, tracker human-detail columns with SHADE and connections, expandable evidence with download, tracker deep links from submission alerts, automatic-applications toggle and parameters, submission-alert settings. Standard library only. | You |
 | `runner/` | Browser submission runner (Playwright/Chromium): form fill and upload on external apply pages only. | Your agent |
 | `email/` | Email lane: IMAP alert scan and confirmation checks for Outlook, Yahoo, self-hosted mail. | Your agent |
 | `conformance/` | Mock MCP client harness plus one install-test script per agent family. | Setup |
 | `export/` | Secret-free JSON bundle export/import with evidence manifest and dispatch records, plus a template bundle. |
-| `tools/` | Humanizer skill installer (verified download, labelled offline fallback), submission-alert drain (`tools/notifications.py list/drain/mark-sent/send-webhook`), daily self-improvement CLI (`tools/self_improve.py report/run/calibrate/audit`), screenshot capture on fictional data. | You / your agent |
+| `tools/` | Humanizer skill installer (verified download, labelled offline fallback), submission-alert drain (`tools/notifications.py list/drain/mark-sent/send-webhook`), daily self-improvement CLI (`tools/self_improve.py report/run/calibrate/audit`), screenshot capture on fictional data, doctor (`tools/doctor.py`), installer builder (`tools/build_installers.py`). | You / your agent |
 | `self_improve/` | Daily self-improvement loop: metrics, blocker triage, filter audit, bounded calibration, safe fixes with an outcomes log. See [SELF-IMPROVE.md](SELF-IMPROVE.md). | Your agent |
 
 Rules live in [RULEBOOK.md](RULEBOOK.md). Daily practice lives in
@@ -941,6 +942,48 @@ answers. Per-source quality calibration reads outcomes, stays at
 zero until five scored outcomes, and is bounded at 5 points with a
 plain label; it reorders close calls only. Tool count is 85 (72
 workflow actions, 6 read-only extras, 7 read-only provider tools).
+## Phase 4 instrument (v0.11.0)
+
+The board can now prove its own numbers. The Instrument tab sits
+beside the current pages, never instead of them: key numbers with a
+reconciliation block (status, ring and source splits that sum to
+the total, discarded apart from approved), an activity stream
+attributed per source and per agent, the claims graph with a table
+fallback and an honest node cap, provider routing per step, the
+delta digest, follow-ups due and missing dates, and the transition
+log.
+
+Every job, packet and dispatch status change lands in an immutable
+transition log (schema v14, additive): rows can never be edited or
+deleted, the same rule as submission evidence. Live updates run
+over server-sent events and fail closed: the stream needs your
+unlocked session because it names roles and companies as they move,
+and with no user token configured it stays off. Ctrl+K opens a
+command palette with explicit safety classes. Navigate and read
+commands are safe; user_action commands only open the page where
+you act unlocked; forbidden commands (submit, approve everything,
+turn on automatic applications, delete data) are listed disabled
+with the reason. The palette never executes a change.
+
+Provider routing is rules-only by default and spends nothing. The
+allowlist is rules plus a local ollama model; a step naming a paid
+provider falls back to rules and says why, and secret values are
+never rendered on any surface. The delta digest compares against
+the previous recorded snapshot; the first run is a baseline, and
+recording a snapshot needs your unlocked session. Seven read-only
+MCP tools expose the same views to your agent: dashboard_kpis,
+activity_stream, claims_graph, provider_routing_status,
+delta_digest, followup_queue and transition_log.
+
+`python3 tools/doctor.py` checks Python, database integrity,
+schema, the transition log triggers, provider routing, alert
+backlog and disk space, reporting secrets as present or absent
+only. `python3 tools/build_installers.py` builds installers for
+Windows, macOS and Linux: the host platform gets a built bundle
+with checksums, the others get installer scripts labelled
+script-only-unverified until a person runs each one on its own
+platform. No installer asks for admin rights or secrets, and an
+existing database is backed up, never overwritten.
 
 ## Phase 1 proof spine (v0.8.0)
 
@@ -971,7 +1014,7 @@ Feedback is bounded (5 points per component, 10 total) and never
 overrides approval, the 16-item checklist, or your fit bar. The fit
 bar itself is your setting: for example, a user might set it at 65,
 another at 80; the shipped default preset stays OFF and nobody
-changes your bar for you. Tool count is 78 (72 workflow actions, 6
+changes your bar for you. Tool count at v0.8.0 was 78 (65 workflow actions, 6
 read-only extras, 7 read-only provider tools).
 
 ## Phase 0 honesty (v0.7.0, includes v0.6.8)
@@ -1091,6 +1134,7 @@ requests against `main`.
 - `conformance/`: install-test harness and per-agent scripts.
 - `export/`: bundle export/import and template.
 - `docs/screenshots/`: board screenshots on fictional demo data.
+- `packaging/`: Windows, macOS and Linux installer scripts; see packaging/README.md for the verified and unverified labels.
 - `LICENSE`: MIT.
 
 ## Licence

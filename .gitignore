@@ -21,3 +21,6 @@ packet-files/
 
 __pycache__/
 *.pyc
+
+# Built installer artifacts
+dist/

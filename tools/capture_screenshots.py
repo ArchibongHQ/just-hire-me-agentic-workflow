@@ -42,6 +42,7 @@ PAGES = [
     ("pipeline", "/pipeline", 1440, 1100),
     ("profile", "/profile", 1440, 1100),
     ("artifacts", "/artifacts", 1440, 1100),
+    ("instrument", "/instrument", 1440, 1100),
     ("providers", "/providers", 1440, 1100),
     ("referrals", "/referrals", 1440, 1000),
     ("tracker", "/tracker", 1440, 1100),

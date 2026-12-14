@@ -70,6 +70,13 @@ try:
 except Exception:  # providers package missing: page says so plainly
     provider_service = None
 
+try:
+    import instrument_page  # noqa: E402
+    from jaw_platform import instrument as _instrument  # noqa: E402
+except Exception:  # instrument surface unavailable: page says so
+    instrument_page = None
+    _instrument = None
+
 RING_LABELS = {
     "ring1": "Ring 1: posted in the last 24 hours",
     "ring2": "Ring 2: posted 1 to 7 days ago",
@@ -336,6 +343,17 @@ table.stack tr{border-bottom:2px solid var(--line);padding:6px 0}
 table.stack td{border-bottom:0;padding:3px 8px}
 table.stack td::before{content:attr(data-label);display:block;color:var(--muted);
 font-size:12px}}
+dialog#palette{border:1px solid var(--line);border-radius:14px;
+background:var(--card);color:var(--ink);max-width:min(560px,92vw);
+width:560px;padding:16px;box-shadow:var(--shadow)}
+dialog#palette::backdrop{background:rgb(0 0 0/.45)}
+dialog#palette ul{list-style:none;margin:10px 0 0;padding:0;
+max-height:min(50dvh,420px);overflow:auto}
+dialog#palette li{margin:4px 0}
+dialog#palette li button{width:100%;text-align:left;background:var(--chip);
+color:var(--ink)}
+dialog#palette li button:disabled{opacity:.55;cursor:not-allowed}
+dialog#palette input{width:100%}
 @media(prefers-reduced-motion:reduce){
 *,*::before,*::after{transition:none!important;animation:none!important;
 scroll-behavior:auto!important}}
@@ -598,6 +616,7 @@ class App:
         density, theme = self._prefs(handler)
         tabs = [("review", "Review"), ("pipeline", "Pipeline"),
                 ("profile", "Profile"), ("artifacts", "Artifacts"),
+                ("instrument", "Instrument"),
                 ("providers", "Providers"), ("referrals", "Referrals"),
                 ("tracker", "Tracker"), ("settings", "Settings")]
         nav = "".join(
@@ -696,8 +715,13 @@ class App:
                 f'<main id="main" tabindex="-1">{notice}{body}</main>'
                 "<footer>Local board. Lists are paged and panels are "
                 "bounded, so no tab scrolls forever. Nothing sends "
-                "without your approval.</footer>"
-                "</body></html>")
+                "without your approval. Press Ctrl+K for the "
+                "command palette.</footer>"
+                + (instrument_page.palette_markup(
+                    _instrument.command_palette("")["commands"])
+                   if instrument_page is not None
+                   and _instrument is not None else "")
+                + "</body></html>")
 
     def csrf(self, handler):
         return self.session(handler)["csrf"]
@@ -706,6 +730,34 @@ class App:
         return (f'<form class="inline" method="post" action="{action}">'
                 f'<input type="hidden" name="csrf" value="{self.csrf(handler)}">'
                 f'{extra}<button class="{cls}">{esc(label)}</button></form>')
+
+    # -- Instrument (Phase 4) ------------------------------------------
+    def instrument_data(self):
+        if instrument_page is None:
+            return {"error": "Instrument module unavailable."}
+        return instrument_page.instrument_data(self.store)
+
+    def instrument(self, handler):
+        data = self.instrument_data()
+        body = instrument_page.render_body(
+            data, csrf=self.csrf(handler)) \
+            if instrument_page is not None else (
+                "<h2>Instrument</h2><div class=\"notice err\" "
+                "role=\"alert\">Instrument module unavailable."
+                "</div>")
+        return self.page(handler, "Instrument", body,
+                         active="instrument")
+
+    def sse_snapshot(self):
+        data = self.instrument_data()
+        transitions = data.get("transitions") or []
+        return {
+            "kpis": data.get("kpis") or {},
+            "activity_total": (data.get("activity") or {}).get(
+                "total", 0),
+            "last_transition_id": transitions[0]["id"]
+            if transitions else 0,
+        }
 
     # -- Profile (Phase 1 proof ledger) --------------------------------
     def profile(self, handler):
@@ -2496,6 +2548,15 @@ you would accept.</div>
         if path == "/lock":
             sess["unlocked"] = False
             return "/review?ok=Locked."
+        if path == "/instrument/digest-snapshot":
+            data = self.instrument_data()
+            self.store.set_cursor(
+                "delta_digest_snapshot", data.get("snapshot") or {})
+            self.store.add_event(
+                "delta_digest_snapshot",
+                "Delta digest snapshot recorded by the user.")
+            return ("/instrument?ok=Snapshot+recorded.+The+next+"
+                    "delta+compares+against+these+numbers.")
         if path == "/approve-all":
             if form.get("confirm", [""])[0] != "1":
                 raise ValueError("Tick the confirm box first.")
@@ -2895,6 +2956,16 @@ def make_handler(app):
                     return self.send_body(app.profile(self))
                 if path == "/artifacts":
                     return self.send_body(app.artifacts(self))
+                if path == "/instrument":
+                    return self.send_body(app.instrument(self))
+                if path == "/api/instrument.json":
+                    data = app.instrument_data()
+                    data.pop("snapshot", None)
+                    return self.send_body(
+                        json.dumps(data, indent=2, default=str),
+                        "application/json")
+                if path == "/events":
+                    return self.send_events()
                 if path == "/providers":
                     return self.send_body(app.providers(self))
                 if path == "/referrals":
@@ -2992,6 +3063,60 @@ def make_handler(app):
             except Exception as exc:  # keep the board up, say what broke
                 return self.send_body(f"Something broke: {esc(exc)}",
                                       status=500)
+
+        def send_events(self):
+            """Authenticated SSE live updates. Fails closed: the
+            stream needs the unlocked session, because it names
+            roles and companies as they move."""
+            import time as _time
+            sess = app.session(self)
+            verdict = _instrument.sse_authorized(
+                bool(sess.get("unlocked")), bool(app.user_token)) \
+                if _instrument is not None else {
+                    "ok": False, "reason": "Instrument unavailable."}
+            if not verdict["ok"]:
+                return self.send_body(
+                    json.dumps({"ok": False,
+                                "reason": verdict["reason"]}),
+                    "application/json", status=401)
+            query = parse_qs(urlparse(self.path).query)
+            once = query.get("once", [""])[0] == "1"
+            self.send_response(200)
+            self.send_header("Content-Type",
+                             "text/event-stream; charset=utf-8")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Accel-Buffering", "no")
+            if self.new_session:
+                self.send_header(
+                    "Set-Cookie",
+                    f"jaw_session={self.new_session}; HttpOnly; "
+                    "SameSite=Strict; Path=/")
+            self.end_headers()
+            try:
+                last_id = None
+                deadline = _time.time() + 300
+                while True:
+                    snap = app.sse_snapshot()
+                    if snap["last_transition_id"] != last_id:
+                        last_id = snap["last_transition_id"]
+                        frame = _instrument.sse_frame(
+                            "snapshot", snap, event_id=last_id)
+                        self.wfile.write(frame.encode())
+                        self.wfile.flush()
+                    if once:
+                        self.wfile.write(
+                            _instrument.sse_heartbeat().encode())
+                        self.wfile.flush()
+                        return
+                    if _time.time() > deadline:
+                        return
+                    _time.sleep(2)
+                    self.wfile.write(
+                        _instrument.sse_heartbeat().encode())
+                    self.wfile.flush()
+            except (BrokenPipeError, ConnectionResetError):
+                return
 
         def do_POST(self):
             path = urlparse(self.path).path
