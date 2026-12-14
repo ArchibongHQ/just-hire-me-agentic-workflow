@@ -171,6 +171,13 @@ the first hunt until you confirm.
   until the window ends, a webhook channel can replace chat, and
   failed or discarded roles never notify as success. Backfilled
   history never alerts. Only new live successes do.
+- **Email codes fetched for you.** When a site asks for a
+  verification code it emailed you mid-application, your
+  submission agent checks your connected mailbox, enters the
+  fresh code for that exact site and challenge, and carries
+  on. The code is never logged or stored. One resend at
+  most; locks, rate limits, CAPTCHAs and password resets
+  still stop the attempt.
 - **One agent per application.** Every approved role creates its own
   dispatch task and agent record. Batch claiming is retired.
   Concurrency is governed by a CPU and load cap, each site takes at

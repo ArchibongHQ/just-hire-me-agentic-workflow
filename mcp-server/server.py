@@ -2812,6 +2812,14 @@ def call_runner(ctx, job, packet, checklist_items):
                           "wording; not counted as submitted", evidence)
     if outcome == "failed":
         return ("failed", "", reason or "runner failed", evidence)
+    if outcome == "needs_email_code":
+        instruction = _pipeline_module(
+            "email_code").submission_agent_instruction(
+                site=domain_of(job_url(job)),
+                account_email=ctx.profile().get("email"))
+        return ("needs_email_code", "",
+                (reason or "site asked for an emailed verification "
+                           "code") + ". " + instruction, evidence)
     discard = _pipeline_module("handoff_discard")
     if discard.is_handoff_outcome(outcome):
         # CAPTCHA, login wall, needs_user: a human would have to
@@ -3013,6 +3021,17 @@ def record_submission_result(ctx, job, outcome, confirmation="",
         discarded = ctx.db.discard_job(
             job.get("id"), reason or outcome, source="handoff")
         return discarded
+    elif outcome == "needs_email_code":
+        # Not a discard and not a failure: the agent checks the
+        # mailbox, enters the fresh code, and retries this role.
+        safe_reason = _pipeline_module("email_code").redact_codes(
+            reason or outcome)
+        job = set_status(ctx, job, "ready_to_submit",
+                         submission_outcome=outcome,
+                         submission_reason=safe_reason)
+        ctx.log("submission_needs_email_code",
+                f"job {job.get('id')}: {safe_reason}"[:500],
+                job.get("id"))
     elif outcome in ("blocked", "failed", "runner_not_installed"):
         status = "blocked" if outcome == "blocked" else job_status(job)
         if outcome == "failed":
@@ -3027,7 +3046,8 @@ def record_submission_result(ctx, job, outcome, confirmation="",
                 job.get("id"))
     else:
         raise ToolError(f"unknown submission outcome: {outcome!r}. Use "
-                        "submitted, blocked, failed, or needs_handoff "
+                        "submitted, blocked, failed, "
+                        "needs_email_code, or needs_handoff "
                         "(discards the role with its reason).")
     return job
 
@@ -3099,6 +3119,7 @@ def attempt_submission(ctx, job):
                 "reason": f"runner error: {exc}", "checklist": items}
     dispatch_status = {"submitted": "completed",
                        "needs_handoff": "discarded",
+                       "needs_email_code": "queued",
                        "blocked": "blocked",
                        "failed": "failed"}.get(outcome, "blocked")
     task = _store(ctx).update_dispatch(
@@ -3113,6 +3134,10 @@ def attempt_submission(ctx, job):
         attempt_chain=task.get("attempts"))
     return {"job_id": job.get("id"), "packet_id": packet.get("id"),
             "dispatch_id": task.get("id"),
+            "agent_instruction": _pipeline_module(
+                "email_code").submission_agent_instruction(
+                    site=domain_of(job_url(job)),
+                    account_email=ctx.profile().get("email")),
             "outcome": outcome, "confirmation": confirmation,
             "reason": reason, "checklist": items,
             "submission_evidence": updated.get("submission_evidence"),
