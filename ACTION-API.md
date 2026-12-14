@@ -211,10 +211,16 @@ PACKAGING-PLAN.md.
   3 and 16 once a suite arms on first generation; the checklist
   stays at 16 items.
 - Phase 0 honesty read tools: `gateexplain` (verdict, rule codes,
-  evidence, fix hint, recorded gate events), `sourcediagnostics`
-  (last attempt and success, failures, error class, repair hint,
+  rule-by-rule blocking or warning detail with label, meaning and
+  fix, human summary, next step, evidence, recorded gate events;
+  the recorded verdict stays authoritative), `sourcediagnostics`
+  (last attempt and success, successes, failures, consecutive
+  failures, degraded at three in a row, error class, repair hint,
   never-run named), `cadencestatus` (hunt, pipeline, digest and
-  self-improve slots, last and next, outcome, pause state).
+  self-improve slots, last and next, outcome, pause state,
+  optional cadence_settings times and cadence_paused_until,
+  next-slot summary). list_jobs signal strips add gate_signal and
+  fresh_days from the posting date only.
   Record-only: gate codes never change a decision.
 - Read tools (`getworkflowstate`, `listjobs`,
   `getautomaticaapplications`, `evaluateautomaticaapplication`,

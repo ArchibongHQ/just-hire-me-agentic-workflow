@@ -1041,6 +1041,19 @@ Providers tab show the same honesty surface. v0.6.8 pipeline stall
 fixes ship inside this release; there is no separate v0.6.8
 release.
 
+P0 package adoption: the separately built P0 package was diffed
+against v0.11.0 and only its better detail was adopted. gate_explain
+now also returns rule-by-rule detail (blocking or warning, label,
+meaning, one fix), a human summary and a next step; the recorded
+verdict stays authoritative. The signal strip adds gate_signal
+(pass, warn, blocked) and fresh_days counted from the posting date
+only, never a discovery date. source_diagnostics adds successes,
+consecutive failures and a degraded flag at three in a row.
+cadence_status reads optional cadence_settings (slot times,
+cadence_paused_until) and returns a next-slot summary. The PRD and
+its implementation report now live in docs/. Everything else in
+the package was an older base and was rejected as regression.
+
 ## Pipeline stall fix (v0.6.8, shipped in v0.7.0)
 
 Four stalls fixed, safety gates unchanged. Absence notes such as
