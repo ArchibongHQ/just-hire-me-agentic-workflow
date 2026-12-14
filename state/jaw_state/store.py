@@ -427,7 +427,7 @@ EVIDENCE_REQUIRED_FIELDS = (
     "confirmation_receipt", "attempt_chain",
 )
 DISPATCH_STATUSES = ("queued", "dispatched", "running", "completed",
-                     "blocked", "failed", "discarded")
+                     "blocked", "failed", "discarded", "waiting")
 _SCHEMA_V5 = """
 CREATE TABLE IF NOT EXISTS submission_evidence (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -599,9 +599,41 @@ CREATE TABLE IF NOT EXISTS self_improve_outcomes (
 CREATE INDEX IF NOT EXISTS idx_self_improve_outcomes_id
     ON self_improve_outcomes(id);
 """
+# Waiting dispatch status (migration v9, v0.6.8). An unhealable
+# block (user knockout review, duplicate, eligibility) marks its
+# dispatch record waiting instead of requeueing every pass. SQLite
+# cannot widen a CHECK in place, so the table is rebuilt and every
+# row copied across.
+_SCHEMA_V9 = """
+CREATE TABLE dispatch_tasks_v9 (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL UNIQUE REFERENCES jobs(id) ON DELETE CASCADE,
+    packet_id INTEGER REFERENCES packets(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL DEFAULT 'application',
+    status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN ('queued','dispatched','running','completed',
+                          'blocked','failed','discarded','waiting')),
+    site TEXT,
+    agent_id TEXT,
+    wait_reason TEXT,
+    eta_at TEXT,
+    attempts TEXT NOT NULL DEFAULT '[]',
+    result TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    dispatched_at TEXT,
+    started_at TEXT,
+    finished_at TEXT
+);
+INSERT INTO dispatch_tasks_v9 SELECT * FROM dispatch_tasks;
+DROP TABLE dispatch_tasks;
+ALTER TABLE dispatch_tasks_v9 RENAME TO dispatch_tasks;
+CREATE INDEX IF NOT EXISTS idx_dispatch_status_site
+    ON dispatch_tasks(status, site);
+"""
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
-              (7, _SCHEMA_V7), (8, _SCHEMA_V8)]
+              (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -1104,7 +1136,8 @@ class Store:
         "rings": ["ring1", "ring2"],
         "allowed_eligibility": [
             "home_country", "region", "nigeria", "emea_africa",
-            "worldwide", "relocation_sponsorship"],
+            "worldwide", "relocation_sponsorship", "unclear"],
+        "excluded_eligibility": [],
         "require_whitelist_match": False,
         "whitelist": [],
         "blacklist": [],
@@ -2947,7 +2980,9 @@ class Store:
         job = self.get_job(job_id)
         if job is None:
             raise KeyError(f"no job with id {job_id}")
-        if job.get("status") == "discarded":
+        if job.get("status") == "discarded" or \
+                job.get("workflow_stage") == "discarded" or \
+                job.get("discarded_at"):
             raise PermissionError(
                 "discarded needs-handoff roles are never dispatched")
         existing = self.get_dispatch(job_id)
@@ -3035,7 +3070,7 @@ class Store:
         wait_reasons: dict[str, int] = {}
         for row in rows:
             counts[row["status"]] = counts.get(row["status"], 0) + 1
-            if row["status"] in ("queued", "dispatched") and \
+            if row["status"] in ("queued", "dispatched", "waiting") and \
                     row.get("wait_reason"):
                 wait_reasons[row["wait_reason"]] = \
                     wait_reasons.get(row["wait_reason"], 0) + 1
@@ -3043,6 +3078,7 @@ class Store:
                 "dispatched": counts.get("dispatched", 0),
                 "running": counts.get("running", 0),
                 "queued": counts.get("queued", 0),
+                "waiting": counts.get("waiting", 0),
                 "wait_reasons": wait_reasons,
                 "records": rows}
 

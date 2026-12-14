@@ -41,6 +41,7 @@ from .checklist_checks import (
     anti_sameness, apply_route, banned_phrases_precise,
     cover_letter_structure,
     clean_legacy_packet, contact_match, master_headings, resume_format_check,
+    classify_knockout_entry, knockout_verdict,
     resume_removed, self_heal_plan,
     writing_check,
 )
@@ -52,7 +53,10 @@ from .dispatch import (
     SITE_CAP_PER_HOUR, concurrency_cap, plan_dispatch,
     simulate_approvals, site_of,
 )
-from .queue_triage import HOST_CAP_PER_HOUR, heal_candidates, triage_queues
+from .queue_triage import (
+    HOST_CAP_PER_HOUR, heal_candidates, triage_queues,
+    waiting_candidates,
+)
 from .handoff_discard import (
     HANDOFF_OUTCOMES, DiscardedRoleError, apply_handoff_outcome,
     assert_not_discarded, digest_lines as handoff_digest_lines,
@@ -109,6 +113,7 @@ __all__ = [
     "quiet_hours_defer_until", "send_webhook", "tracker_deep_link",
     "validate_notification_settings",
     "HOST_CAP_PER_HOUR", "heal_candidates", "triage_queues",
+    "waiting_candidates",
     "HANDOFF_OUTCOMES", "DiscardedRoleError", "apply_handoff_outcome",
     "assert_not_discarded", "handoff_digest_lines",
     "discard_for_handoff", "in_active_queue", "is_discarded",
@@ -132,4 +137,5 @@ __all__ = [
     "clean_legacy_packet", "contact_match", "master_headings",
     "resume_format_check", "resume_removed",
     "self_heal_plan", "writing_check",
+    "classify_knockout_entry", "knockout_verdict",
 ]

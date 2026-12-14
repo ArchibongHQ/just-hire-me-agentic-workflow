@@ -120,8 +120,9 @@ class AutomaticApplicationsTest(unittest.TestCase):
         cases = [
             (preset(), {**JOB, "fit_score": 70}, "fit_below_threshold"),
             (preset(), {**JOB, "ring": "ring3"}, "ring_not_in_preset"),
-            (preset(), {**JOB, "eligibility": "unclear"},
-             "eligibility_not_in_preset"),
+            (preset(excluded_eligibility=["unclear"]),
+             {**JOB, "eligibility": "unclear"},
+             "eligibility_excluded"),
             (preset(), {**JOB, "eligibility": "country_restricted"},
              "eligibility_not_in_preset"),
             (preset(blacklist=["acme"]), JOB, "blacklisted"),

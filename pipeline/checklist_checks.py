@@ -491,6 +491,131 @@ def anti_sameness(cover, other_covers, specifics, banned_phrases):
                       f"opening copied: {copied}"}
 
 
+# Absence statements are notes about what a posting does not say.
+# "No sponsorship wording shown" is not a question, not a knockout,
+# and never a hard stop. Only actual explicit wording gates: a real
+# screening question, or a stated restriction such as no sponsorship
+# available, unable to sponsor, right to work required, citizens
+# only. Ambiguous means real restriction wording whose country is
+# unclear, never the absence of wording.
+_ABSENCE_RES = tuple(re.compile(pattern, re.I) for pattern in (
+    r"^(no|not|none|nothing)\b.*\b(wording|mention|statement|"
+    r"information|details?|description|text)\b.*\b(shown|stated|"
+    r"mentioned|found|recorded|provided|given|present|available|"
+    r"absent|missing)\b",
+    r"^(no|not|none|nothing)\b.*\b(shown|stated|mentioned|found|"
+    r"recorded|specified)\b",
+    r"\b(wording|mention|statement|information|details?)\b.*"
+    r"\b(not|never|absent|missing)\b.*\b(shown|stated|mentioned|"
+    r"found|recorded|provided|present)?\b",
+    r"\b(not|never)\s+(shown|stated|mentioned|found|recorded|"
+    r"provided|specified)\b",
+    r"^absence of\b",
+    r"\babsent from (the|this)\b",
+    r"\bnot publicly available\b",
+    r"^(unknown|unclear)\b.*\b(sponsorship|authorisation|"
+    r"authorization|eligibility|right to work)\b",
+    r"\b(sponsorship|authorisation|authorization|eligibility)\b"
+    r".*\b(unknown|unclear|not stated|not shown)\b",
+))
+_RESTRICTION_RE = re.compile(
+    r"\b(no (visa )?sponsorship|unable to sponsor|cannot sponsor|"
+    r"can not sponsor|right to work|work authori[sz]ation|"
+    r"authori[sz]ed to work|citizens? only|permanent residents? "
+    r"only|must (have|be|reside|live)|sponsorship (is )?not "
+    r"(available|offered|provided))\b", re.I)
+_COUNTRY_RE = re.compile(
+    r"\b(in|for|to)\s+(the\s+)?(US|USA|UK|EU|EEA|United States|"
+    r"United Kingdom|Germany|France|Netherlands|Ireland|Canada|"
+    r"Australia|Nigeria|Spain|Portugal|Poland|Italy|Sweden|"
+    r"Denmark|Norway|Finland|Belgium|Switzerland|Austria|"
+    r"Singapore|India|Brazil|Mexico|South Africa|Kenya|Ghana|"
+    r"this country)\b|\b(US|UK|EU)\s+(citizens?|residents?|only)\b")
+
+
+def _knockout_text(entry):
+    if isinstance(entry, dict):
+        return str(entry.get("question") or entry.get("text")
+                   or entry.get("wording") or "").strip()
+    return str(entry or "").strip()
+
+
+def classify_knockout_entry(entry):
+    """One recorded knockout entry: absence, ambiguous, or explicit.
+
+    Absence of wording never gates. Real wording always gates until
+    answered or reviewed; it is ambiguous only when restriction
+    wording names no country, explicit otherwise.
+    """
+    text = _knockout_text(entry)
+    if not text:
+        return "absence"
+    if "unverified (store error" in text.lower():
+        return "explicit"  # fail closed: answers could not be read
+    if any(pattern.search(text) for pattern in _ABSENCE_RES):
+        return "absence"
+    if _RESTRICTION_RE.search(text) and "?" not in text \
+            and not _COUNTRY_RE.search(text):
+        return "ambiguous"
+    return "explicit"
+
+
+def knockout_verdict(questions, answers=None):
+    """Checklist item 13 verdict over recorded knockout entries.
+
+    Absence statements are listed and ignored. Every real entry,
+    explicit or ambiguous, must carry a recorded answer or the item
+    hard-fails. Nothing here waives a real question.
+    """
+    answers = answers or {}
+    if isinstance(answers, (list, tuple)):
+        answers = {_knockout_text(a): a.get("answer")
+                   for a in answers if isinstance(a, dict)}
+    absence, ambiguous, explicit, unanswered = [], [], [], []
+    for entry in questions or []:
+        text = _knockout_text(entry)
+        if not text:
+            continue
+        kind = classify_knockout_entry(entry)
+        if kind == "absence":
+            absence.append(text)
+            continue
+        (ambiguous if kind == "ambiguous" else explicit).append(text)
+        answer = answers.get(text)
+        if answer in (None, "") and isinstance(entry, dict):
+            answer = entry.get("answer")
+        if answer in (None, ""):
+            unanswered.append(text)
+    return {"passed": not unanswered, "absence": absence,
+            "ambiguous": ambiguous, "explicit": explicit,
+            "unanswered": unanswered,
+            "detail": (
+                "no knockout questions recorded"
+                + (f"; {len(absence)} absence note(s) ignored, "
+                   "absence of wording is not a question"
+                   if absence else "")
+                if not explicit and not ambiguous else
+                f"{len(explicit) + len(ambiguous)} real knockout "
+                "entr(ies) checked"
+                + (f", {len(absence)} absence note(s) ignored"
+                   if absence else "")
+                + (", answers recorded" if not unanswered else
+                   f", unanswered: {unanswered[:3]}"))}
+
+
+# Checklist fails no agent can heal: they wait on the user or on a
+# fact. Self-heal must mark them waiting, never requeue them every
+# pass, and never waive them.
+WAITING_ITEMS = {
+    "knockout_questions_checked": "waiting_user_knockout_review",
+    "knockout": "waiting_user_knockout_review",
+    "no_duplicate_application": "waiting_duplicate_review",
+    "duplicate": "waiting_duplicate_review",
+    "eligibility_tag_present_not_restricted":
+        "waiting_eligibility_review",
+    "eligibility": "waiting_eligibility_review",
+}
+
 _SELF_HEAL = {
     "writing_plain": "reword_cover_letter",
     "anti_sameness": "reword_cover_letter",
@@ -506,7 +631,13 @@ _SELF_HEAL = {
 
 
 def self_heal_plan(items):
-    """Route every real fail to a fix, then recheck. Never a waiver."""
+    """Route every real fail to a fix, then recheck. Never a waiver.
+
+    Unhealable fails (user knockout review, duplicate, eligibility)
+    are marked waiting: no agent retry fixes them, so they leave
+    the heal queue until the user or the facts change. They still
+    hard-fail the checklist; waiting is not a waiver.
+    """
     plan = []
     for item in items or []:
         if isinstance(item, dict):
@@ -516,10 +647,18 @@ def self_heal_plan(items):
             name, passed = str(item), False
         if passed:
             continue
-        plan.append({"item": name,
-                     "action": _SELF_HEAL.get(name, "fix_and_recheck"),
-                     "then": "run the 16-item checklist again",
-                     "waived": False})
+        waiting_action = WAITING_ITEMS.get(name)
+        plan.append({
+            "item": name,
+            "action": waiting_action
+            or _SELF_HEAL.get(name, "fix_and_recheck"),
+            "then": ("wait for the user or the facts to change, "
+                     "then run the 16-item checklist again"
+                     if waiting_action else
+                     "run the 16-item checklist again"),
+            "waiting": bool(waiting_action),
+            "healable": not waiting_action,
+            "waived": False})
     return plan
 
 

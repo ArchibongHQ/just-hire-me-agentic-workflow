@@ -113,18 +113,54 @@ def _bucket(items, now, why):
             "why": why}
 
 
+# Failed keys no agent can heal. A packet blocked only by these
+# waits on the user or the facts; requeueing it every pass is the
+# stall this split ends. Mixed blocks still heal the healable part.
+UNHEALABLE_KEYS = KNOCKOUT_KEYS + DUPLICATE_KEYS + ELIGIBILITY_KEYS
+INACTIVE_PACKET_STATUSES = ("superseded", "discarded", "rejected")
+
+
+def _unhealable_only(keys):
+    return bool(keys) and all(
+        any(n in k for n in UNHEALABLE_KEYS) for k in keys)
+
+
+def waiting_candidates(jobs, packets):
+    """Blocked ready packets waiting unhealable, never requeued."""
+    job_by_id = {j.get("id"): j for j in jobs or []}
+    out = []
+    for packet in packets or []:
+        if packet.get("status") in INACTIVE_PACKET_STATUSES:
+            continue
+        if packet.get("checklistPassed") is not False and \
+                packet.get("checklist_passed") is not False:
+            continue
+        job = job_by_id.get(packet.get("jobId", packet.get("job_id")))
+        if not job or job.get("workflowStage") not in HEAL_STAGES:
+            continue
+        if job.get("status") in ("applied", "discarded") \
+                or is_discarded(job):
+            continue
+        if _unhealable_only(_failed_keys(job, packet)):
+            out.append({"job": job, "packet": packet,
+                        "stage": job.get("workflowStage")})
+    return out
+
+
 def heal_candidates(jobs, packets):
     """Blocked, unsent packets the healer must visit, ready stage.
 
-    A packet counts when its checklist failed and its job is at a
-    ready stage. Needs-handoff work is discarded, not healed.
-    Submitted, applied and discarded work is history and is never
-    rewritten.
+    A packet counts when its checklist failed on a healable item
+    and its job is at a ready stage. Blocks that are only knockout
+    review, duplicate, or eligibility wait instead: they are not
+    heal work and are never requeued pass after pass. Needs-handoff
+    work is discarded, not healed. Submitted, applied and discarded
+    work is history and is never rewritten.
     """
     job_by_id = {j.get("id"): j for j in jobs or []}
     out = []
     for packet in packets or []:
-        if packet.get("status") == "superseded":
+        if packet.get("status") in INACTIVE_PACKET_STATUSES:
             continue
         if packet.get("checklistPassed") is not False and \
                 packet.get("checklist_passed") is not False:
@@ -136,6 +172,8 @@ def heal_candidates(jobs, packets):
             continue
         if job.get("status") in ("applied", "discarded") \
                 or is_discarded(job):
+            continue
+        if _unhealable_only(_failed_keys(job, packet)):
             continue
         out.append({"job": job, "packet": packet,
                     "stage": job.get("workflowStage")})
@@ -153,11 +191,15 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
     now_dt = _parse_dt(now) or datetime.now(timezone.utc)
     jobs = list(jobs or [])
     packet_by_job = {}
+    jobs_with_packets = set()
     for packet in packets or []:
-        if packet.get("status") == "superseded":
+        owner = packet.get("jobId", packet.get("job_id"))
+        jobs_with_packets.add(owner)
+        if packet.get("status") in INACTIVE_PACKET_STATUSES:
             continue
-        packet_by_job.setdefault(
-            packet.get("jobId", packet.get("job_id")), packet)
+        # Latest active packet wins; a superseded or discarded
+        # packet never makes its job ready.
+        packet_by_job[owner] = packet
 
     # Rolling-hour starts per host, for the caps bucket and its ETA.
     hour_ago = now_dt - timedelta(hours=1)
@@ -181,7 +223,9 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
     ready = [j for j in jobs
              if j.get("workflowStage") == "packet_approved"
              and j.get("status") == "approved"
-             and not is_discarded(j)]
+             and not is_discarded(j)
+             and not (j.get("id") in jobs_with_packets
+                      and j.get("id") not in packet_by_job)]
     buckets = {name: [] for name in (
         "submittable_now", "caps_deferred", "knockout_awaiting_review",
         "writing_or_eligibility", "duplicate_blocked",
@@ -228,6 +272,7 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
 
     blocked = heal_candidates(jobs, packets)
     blocked_ready = [b for b in blocked if b["stage"] in READY_STAGES]
+    waiting = waiting_candidates(jobs, packets)
     # Still parked at needs-handoff: discard candidates, counted
     # once here and nowhere in the active queues.
     handoff_candidates = [
@@ -295,10 +340,15 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
             "total": len(blocked),
             "ready_stage": len(blocked_ready),
             "needs_handoff_stage": 0,
-            "covers": "ready stage only; needs-handoff discards",
-            "why": "Heal visits blocked unsent packets at the ready "
-                   "stage. Needs-handoff roles are discarded, not "
-                   "healed or parked.",
+            "waiting_unhealable": len(waiting),
+            "waiting_job_ids": [w["job"].get("id") for w in waiting],
+            "covers": "ready stage healable blocks only; "
+                      "needs-handoff discards",
+            "why": "Heal visits healable blocked packets at the "
+                   "ready stage. Knockout review, duplicate and "
+                   "eligibility blocks wait on the user or the "
+                   "facts and are never requeued. Needs-handoff "
+                   "roles are discarded, not healed or parked.",
         },
         "handoff_discard": {
             "total": len(handoff_candidates),

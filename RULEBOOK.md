@@ -65,7 +65,14 @@ The home country and region come from the user's profile, never from
 a shipped default.
 
 - Country-restricted roles are excluded before tailoring, reason on the card.
-- Unclear stays visible for the user's call. Never guess eligibility.
+- Unclear means the posting shows no restriction evidence. It stays
+  visible, never guessed into a restriction, and passes automatic
+  applications unless the user explicitly excludes it in Settings
+  (excluded_eligibility). The 16-item checklist still gates sending.
+- Absence of wording is not a knockout question. Notes such as "No
+  sponsorship wording shown" never hard-stop a packet. Only real
+  explicit wording gates; ambiguous means real restriction wording
+  whose country is unclear.
 - Roles in the user's timezone band rank higher inside their ring.
 - The user can overrule any tag.
 
