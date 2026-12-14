@@ -1998,9 +1998,16 @@ def tool_cadence_status(ctx, args):
     tz_name = str(args.get("timezone") or ctx.db.get_setting(
         "timezone", "") or ctx.profile().get("timezone")
         or "Africa/Lagos")
+    cadence_settings = {}
+    try:
+        stored = ctx.db.get_setting("cadence_settings", {}) or {}
+        if isinstance(stored, dict):
+            cadence_settings = stored
+    except Exception:
+        cadence_settings = {}
     return _honesty().cadence_status(
         scan_runs=runs, events=events, timezone_name=tz_name,
-        paused=paused)
+        paused=paused, settings=cadence_settings)
 
 
 def tool_grow_gaps(ctx, args):

@@ -16,6 +16,7 @@ Standard library only. No network, no secrets, no guessing.
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, time, timedelta, timezone
 
 try:
@@ -168,8 +169,13 @@ _FIX_HINTS = {
 }
 
 
-def signal_strip(job, threshold=None):
-    """Fit / Gate / Fresh strip with a plain text fallback."""
+def signal_strip(job, threshold=None, now=None):
+    """Fit / Gate / Fresh strip with a plain text fallback.
+
+    fresh_days counts from the posting date only. A discovery or
+    alert date never makes a posting fresh (P0 zip regression,
+    rejected on adoption).
+    """
     fit = job.get("fit_score")
     try:
         fit = float(fit) if fit is not None else None
@@ -188,6 +194,21 @@ def signal_strip(job, threshold=None):
     else:
         fresh = "unknown"
     gate = gate_verdict(job)
+    posted_dt = _parse(posted)
+    now_dt = _parse(now) or datetime.now(timezone.utc)
+    fresh_days = (max(0, (now_dt - posted_dt).days)
+                  if posted_dt else None)
+    eligibility = str(job.get("eligibility") or "")
+    if (gate in ("filtered", "discarded")
+            or job.get("blacklist_match")
+            or job.get("blacklist_keyword")
+            or eligibility == "country_restricted"
+            or (fresh_days is not None and fresh_days > 30)):
+        gate_signal = "blocked"
+    elif eligibility in ("", "unclear"):
+        gate_signal = "warn"
+    else:
+        gate_signal = "pass"
     fit_text = f"Fit {fit:g}" if fit is not None else "Fit unknown"
     fresh_text = {
         "ring1_under_24h": "Fresh under 24h",
@@ -200,13 +221,122 @@ def signal_strip(job, threshold=None):
         "fit": fit,
         "fit_threshold": threshold,
         "gate": gate,
+        "gate_signal": gate_signal,
         "fresh": fresh,
+        "fresh_days": fresh_days,
         "posted_at": str(posted) if posted else None,
         "text": f"{fit_text} | Gate {gate} | {fresh_text}",
     }
 
 
-def gate_explain(job, gate_events=None, threshold=None):
+# Per-rule detail adopted from the P0 package: every fired rule
+# carries a label, whether it blocks, what it means and one fix.
+# Detail is explanation only; the recorded verdict stays in charge.
+_GATE_RULES = {
+    "missing_url": ("Missing apply link", True,
+                    "No apply link is stored for this role.",
+                    "Open the source page and save the real apply link."),
+    "blacklist_keyword": ("Blacklist match", True,
+                          "A blacklist term matched this posting.",
+                          "Leave it filtered; edit the blacklist only "
+                          "if the term is a false positive."),
+    "country_restricted": ("Country restricted", True,
+                           "The posting names a country you cannot "
+                           "work from.",
+                           "Nothing to do unless the posting adds a "
+                           "sponsorship or relocation route."),
+    "stale_posting": ("Stale posting", True,
+                      "First published more than 30 days ago.",
+                      "Check the employer board for a fresh repost."),
+    "discarded_handoff": ("Discarded", True,
+                          "Discarded with its reason kept.",
+                          "It never resubmits; a fresh posting can "
+                          "enter as a new role."),
+    "below_fit_bar": ("Below your fit bar", False,
+                      "Fit is under the bar; kept for review, not "
+                      "auto-queued.",
+                      "Approve it yourself if the parts the score "
+                      "misses matter to you."),
+    "manual_browse_ring": ("Manual browse ring", False,
+                           "Posted 8 to 30 days ago, or the posting "
+                           "date is unknown, so it waits for you.",
+                           "Promote from manual browse to review it."),
+    "posting_date_unknown": ("Posting date unknown", False,
+                             "No real posting date is stored.",
+                             "Open the original posting to check its "
+                             "date."),
+    "thin_description": ("Thin description", False,
+                         "Fewer than 120 words, so evidence is "
+                         "limited.",
+                         "Open the original posting before deciding."),
+    "unclear_eligibility": ("Eligibility unclear", False,
+                            "No restriction phrase and no positive "
+                            "eligibility signal found.",
+                            "Check the posting for a work "
+                            "authorisation line before applying."),
+    "no_pay_stated": ("Pay not stated", False,
+                      "The posting does not state pay.",
+                      "Ask for the range in screening if it is a "
+                      "blocker."),
+    "whitelist_match": ("Whitelist match", False,
+                        "A whitelist term matched this posting.",
+                        "Review it; whitelisting never approves."),
+    "at_or_above_fit_bar": ("At or above fit bar", False,
+                            "Fit meets the bar.",
+                            "Approve, skip, or let the preset decide."),
+    "shown_for_review": ("Shown for review", False,
+                         "No blocking rule fired.",
+                         "Approve, skip, or let the preset decide."),
+    "filtered": ("Filtered", True,
+                 "Filtered by the quality gate.",
+                 "Check the evidence; the user override can move "
+                 "it to review and never approves."),
+}
+
+
+def _gate_rules(job, codes, threshold=None, now=None):
+    """Rule-by-rule detail for gate_explain. Explanation only."""
+    fired = []
+
+    def fire(code, evidence):
+        label, blocking, meaning, fix = _GATE_RULES[code]
+        fired.append({"code": code, "label": label,
+                      "blocking": blocking,
+                      "evidence": str(evidence or "")[:240],
+                      "meaning": meaning, "fix": fix})
+
+    url = _first(job, "apply_url", "url", "job_url", "link")
+    if not url:
+        fire("missing_url", "no apply_url, url or link field")
+    posted = _parse(_first(job, "posted_at", "date_posted",
+                            "posting_date", "first_published_at"))
+    now_dt = _parse(now) or datetime.now(timezone.utc)
+    if posted and (now_dt - posted).days > 30:
+        fire("stale_posting",
+             f"first published {(now_dt - posted).days} days ago")
+    text = " ".join(str(job.get(k) or "") for k in
+                    ("description", "summary", "body"))
+    words = len(re.findall(r"[A-Za-z0-9']+", text))
+    if 0 < words < 120:
+        fire("thin_description", f"{words} words of posting text")
+    eligibility = str(job.get("eligibility") or "")
+    if eligibility in ("", "unclear"):
+        fire("unclear_eligibility",
+             "no restriction phrase and no positive signal")
+    if not _first(job, "salary_text", "salary_min",
+                  "salary_answer", "salary"):
+        fire("no_pay_stated", "no salary field or salary text")
+    seen = {r["code"] for r in fired}
+    for code in codes:
+        mapped = {"eligibility_unclear_no_restriction_evidence":
+                  "unclear_eligibility"}.get(code, code)
+        if mapped in _GATE_RULES and mapped not in seen:
+            fire(mapped, code)
+            seen.add(mapped)
+    return fired
+
+
+def gate_explain(job, gate_events=None, threshold=None, now=None):
     """Why this role is shown, filtered, parked or discarded."""
     verdict = gate_verdict(job)
     codes = gate_reason_codes(job, threshold=threshold)
@@ -230,6 +360,24 @@ def gate_explain(job, gate_events=None, threshold=None):
     if job.get("blocked_reason"):
         evidence.append(f"blocked: {job['blocked_reason']}")
     events = [dict(e) for e in (gate_events or [])]
+    rules = _gate_rules(job, codes, threshold=threshold, now=now)
+    blocking = [r for r in rules if r["blocking"]]
+    warnings = [r for r in rules if not r["blocking"]]
+    shown = verdict == "shown"
+    if shown:
+        human = ("Shown. " + (
+            f"{len(warnings)} warning"
+            f"{'s' if len(warnings) != 1 else ''} worth reading; "
+            "no blocking rule fired." if warnings else
+            "No block fired; the role is on the board."))
+        next_step = _FIX_HINTS["shown"]
+    else:
+        first = (blocking or warnings or [None])[0]
+        human = (f"{verdict.capitalize()}. " + (
+            f"{first['label']}: {first['evidence']}."
+            if first else "Read the stored reason."))
+        next_step = (first["fix"] if first
+                     else _FIX_HINTS.get(verdict, _FIX_HINTS["shown"]))
     return {
         "job_id": job.get("id"),
         "title": _first(job, "title", "role", default=""),
@@ -239,11 +387,18 @@ def gate_explain(job, gate_events=None, threshold=None):
         "ring": job.get("ring"),
         "eligibility": job.get("eligibility") or "unclear",
         "verdict": verdict,
+        "shown": shown,
+        "human": human,
+        "next_step": next_step,
+        "stored_reason": fit_reason or None,
+        "rules": rules,
+        "blocking": blocking,
+        "warnings": warnings,
         "rule_codes": codes,
         "reasons": evidence,
         "evidence": evidence,
         "fix_hint": _FIX_HINTS.get(verdict, _FIX_HINTS["shown"]),
-        "signal": signal_strip(job, threshold=threshold),
+        "signal": signal_strip(job, threshold=threshold, now=now),
         "recorded": bool(events),
         "gate_events": events,
         "record_only": True,
@@ -335,7 +490,9 @@ def source_diagnostics(scan_runs, known_sources=None, now=None):
             rows.append({
                 "source": source, "label": "never_run",
                 "last_attempt_at": None, "last_success_at": None,
-                "attempts": 0, "failures": 0, "found_count": None,
+                "attempts": 0, "failures": 0, "successes": 0,
+                "consecutive_failures": 0, "degraded": False,
+                "found_count": None,
                 "error_class": "never_run",
                 "repair_hint": REPAIR_HINTS["never_run"],
                 "summary": "No run recorded yet."})
@@ -364,8 +521,18 @@ def source_diagnostics(scan_runs, known_sources=None, now=None):
         else:
             label = "fresh"
             error_class = None
+        consecutive = 0
+        for run in reversed(runs):
+            if str(run.get("status") or "").lower() in (
+                    "failed", "error"):
+                consecutive += 1
+            else:
+                break
         rows.append({
             "source": source, "label": label,
+            "successes": len(successes),
+            "consecutive_failures": consecutive,
+            "degraded": consecutive >= 3,
             "last_attempt_at": (last_at.isoformat()
                                 if last_at else None),
             "last_success_at": (last_success_at.isoformat()
@@ -423,13 +590,40 @@ def _last_slot(now_local, times):
     return max(candidates)
 
 
+def _hhmm_list(raw, fallback):
+    times = []
+    for token in _as_list(raw) or list(fallback):
+        match = re.match(r"^(\d{1,2}):(\d{2})$", str(token).strip())
+        if match:
+            hour, minute = int(match.group(1)), int(match.group(2))
+            if 0 <= hour <= 23 and 0 <= minute <= 59:
+                times.append(f"{hour:02d}:{minute:02d}")
+    return tuple(sorted(set(times))) or tuple(fallback)
+
+
 def cadence_status(now=None, scan_runs=None, events=None,
-                   timezone_name="Africa/Lagos", paused=None):
-    """Hunt, pipeline, digest and self-improve slots, honestly."""
+                   timezone_name="Africa/Lagos", paused=None,
+                   settings=None):
+    """Hunt, pipeline, digest and self-improve slots, honestly.
+
+    Settings may override slot times and carry a global
+    cadence_paused_until; defaults stay the shipped schedule.
+    """
+    settings = settings or {}
+    if settings.get("timezone"):
+        timezone_name = str(settings["timezone"])
     zone = _zone(timezone_name)
     now_utc = _parse(now) or datetime.now(timezone.utc)
     now_local = now_utc.astimezone(zone)
-    paused = paused or {}
+    paused = dict(paused or {})
+    paused_until = _parse(settings.get("cadence_paused_until"))
+    global_paused = bool(paused_until and paused_until > now_utc)
+    hunt_times = _hhmm_list(settings.get("hunt_times"), HUNT_TIMES)
+    digest_times = _hhmm_list(
+        settings.get("digest_times") or settings.get("digest_time"),
+        DIGEST_TIMES)
+    self_times = _hhmm_list(settings.get("self_improve_time"),
+                            (SELF_IMPROVE_TIME,))
     runs = list(scan_runs or [])
     evts = list(events or [])
 
@@ -456,13 +650,14 @@ def cadence_status(now=None, scan_runs=None, events=None,
         last_at, outcome = latest(matcher)
         return {
             "name": name, "schedule": schedule_text,
+            "times": list(times),
             "timezone": timezone_name,
             "last_at": last_at.isoformat() if last_at else None,
             "last_scheduled_at": _last_slot(
                 now_local, times).isoformat(),
             "next_at": _next_slot(now_local, times).isoformat(),
             "outcome": outcome or "no run recorded",
-            "paused": bool(paused.get(name)),
+            "paused": bool(paused.get(name)) or global_paused,
         }
 
     pipeline_next = now_local + timedelta(
@@ -474,25 +669,26 @@ def cadence_status(now=None, scan_runs=None, events=None,
         lambda text: "pipeline" in text or "drive" in text
         or "automation_cycle" in text)
     slots = [
-        slot("hunt", HUNT_TIMES,
+        slot("hunt", hunt_times,
              lambda text: "discovery" in text or "hunt" in text
              or "ats" in text,
-             "06:00, 09:00, 12:00, 15:00, 18:00"),
+             ", ".join(hunt_times)),
         {"name": "pipeline",
          "schedule": f"every {PIPELINE_EVERY_MINUTES} minutes",
+         "times": [],
          "timezone": timezone_name,
          "last_at": (pipeline_last.isoformat()
                      if pipeline_last else None),
          "last_scheduled_at": None,
          "next_at": pipeline_next.isoformat(),
          "outcome": pipeline_outcome or "no run recorded",
-         "paused": bool(paused.get("pipeline"))},
-        slot("digest", DIGEST_TIMES,
+         "paused": bool(paused.get("pipeline")) or global_paused},
+        slot("digest", digest_times,
              lambda text: "digest" in text or "heartbeat" in text
              or "email" in text,
              "07:30 digest, heartbeat 09:00, 12:00, 15:00, "
              "18:00, 21:00"),
-        slot("self_improve", (SELF_IMPROVE_TIME,),
+        slot("self_improve", self_times,
              lambda text: "self_improve" in text
              or "self-improve" in text,
              "daily about 07:13"),
@@ -501,7 +697,18 @@ def cadence_status(now=None, scan_runs=None, events=None,
         f"{s['name']} next {s['next_at'][11:16]} "
         f"{timezone_name}" + (" paused" if s["paused"] else "")
         for s in slots)
+    next_slot = min(slots, key=lambda s: s["next_at"])
     return {"slots": slots, "line": line,
+            "paused": global_paused,
+            "paused_until": (paused_until.isoformat()
+                             if paused_until else None),
+            "summary": {
+                "next_slot": next_slot["name"],
+                "next_due_at": next_slot["next_at"],
+                "without_history": [
+                    s["name"] for s in slots
+                    if s["outcome"] == "no run recorded"],
+            },
             "timezone": timezone_name,
             "now": now_local.isoformat(),
             "note": ("Cadence reads recorded runs only. A slot with "
