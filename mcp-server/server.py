@@ -238,6 +238,13 @@ ACTION_NAME_MAP = {
     "profileingest": "profile_ingest",
     "onboardingrun": "onboarding_run",
     "sourcecalibration": "source_calibration",
+    "dashboardkpis": "dashboard_kpis",
+    "activitystream": "activity_stream",
+    "claimsgraph": "claims_graph",
+    "providerroutingstatus": "provider_routing_status",
+    "deltadigest": "delta_digest",
+    "followupqueue": "followup_queue",
+    "transitionlog": "transition_log",
 }
 
 
@@ -5323,6 +5330,132 @@ def tool_source_calibration(ctx, args):
             "note": "Bounded at 5 points, zero until 5 scored "
                     "outcomes. Reorders close calls only; never "
                     "overrides approval or the fit bar."}
+# -- instrument tools (Phase 4) -----------------------------------------
+# Read-only views over the same rows the board shows. Rules-only,
+# zero spend, secrets never rendered. delta_digest only writes when
+# record_snapshot is explicitly true, and what it writes is the
+# numeric snapshot the next delta compares against.
+
+def _instrument():
+    root = str(Path(__file__).resolve().parents[1])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from jaw_platform import instrument
+    return instrument
+
+
+def _instrument_rows(ctx):
+    store = _store(ctx)
+    def rows(name, default, **kw):
+        fn = getattr(store, name, None)
+        if not callable(fn):
+            return default
+        try:
+            return fn(**kw)
+        except Exception:
+            return default
+    return store, {
+        "jobs": rows("list_jobs", []),
+        "packets": rows("list_packets", []),
+        "evidence": rows("list_submission_evidence", []),
+        "notifications": rows("list_notifications", []),
+        "dispatch": rows("list_dispatch", []),
+        "events": rows("list_events", [], limit=200),
+        "scan_runs": rows("list_scan_runs", [], limit=200),
+        "transitions": rows("list_transitions", [], limit=200),
+        "claims": rows("list_claims", [], limit=100000),
+        "edges": rows("list_claim_edges", []),
+        "sources": rows("list_profile_sources", []),
+    }
+
+
+def tool_dashboard_kpis(ctx, args):
+    inst = _instrument()
+    _, data = _instrument_rows(ctx)
+    return inst.compute_kpis(
+        data["jobs"], packets=data["packets"],
+        evidence=data["evidence"],
+        notifications=data["notifications"],
+        dispatch=data["dispatch"])
+
+
+def tool_activity_stream(ctx, args):
+    inst = _instrument()
+    _, data = _instrument_rows(ctx)
+    return inst.activity_stream(
+        events=data["events"], scan_runs=data["scan_runs"],
+        transitions=data["transitions"],
+        notifications=data["notifications"],
+        limit=int(args.get("limit") or 50))
+
+
+def tool_claims_graph(ctx, args):
+    inst = _instrument()
+    _, data = _instrument_rows(ctx)
+    return inst.claims_graph(
+        data["claims"], data["edges"], data["sources"],
+        cap=int(args.get("cap") or 60))
+
+
+def tool_provider_routing_status(ctx, args):
+    inst = _instrument()
+    store = _store(ctx)
+    config = {}
+    try:
+        config = store.get_setting("provider_routing", {}) or {}
+    except Exception:
+        config = {}
+    return inst.provider_routing_view(
+        config=config if isinstance(config, dict) else {},
+        configured={"ollama": bool(os.environ.get("OLLAMA_HOST"))})
+
+
+def tool_delta_digest(ctx, args):
+    inst = _instrument()
+    store, data = _instrument_rows(ctx)
+    kpis = inst.compute_kpis(
+        data["jobs"], packets=data["packets"],
+        evidence=data["evidence"],
+        notifications=data["notifications"],
+        dispatch=data["dispatch"])
+    snapshot = inst.kpi_snapshot(kpis)
+    previous = None
+    try:
+        previous = store.get_cursor("delta_digest_snapshot")
+    except Exception:
+        previous = None
+    result = inst.delta_digest(
+        snapshot, previous if isinstance(previous, dict) else None)
+    result["snapshot"] = snapshot
+    if args.get("record_snapshot"):
+        store.set_cursor("delta_digest_snapshot", snapshot)
+        ctx.log("delta_digest_snapshot",
+                "Delta digest snapshot recorded")
+        result["recorded"] = True
+    else:
+        result["recorded"] = False
+    return result
+
+
+def tool_followup_queue(ctx, args):
+    inst = _instrument()
+    _, data = _instrument_rows(ctx)
+    return inst.followup_queue(data["jobs"])
+
+
+def tool_transition_log(ctx, args):
+    store = _store(ctx)
+    list_transitions = getattr(store, "list_transitions", None)
+    if not callable(list_transitions):
+        return {"transitions": [],
+                "note": "transition log unavailable"}
+    rows = list_transitions(
+        entity=args.get("entity") or None,
+        entity_id=args.get("entity_id"),
+        job_id=args.get("job_id"),
+        limit=int(args.get("limit") or 100))
+    return {"transitions": rows, "count": len(rows),
+            "immutable": True}
 
 
 TOOLS = [
@@ -5872,6 +6005,47 @@ TOOLS = [
      _schema({"outcomes": {"type": "array",
                            "items": {"type": "object"}}}),
      tool_source_calibration),
+    ("dashboard_kpis", "Phase 4 key numbers with reconciliation: "
+     "status, ring and source splits that sum to the total, "
+     "applied, responses, response rate, packets, evidence, "
+     "alerts and follow-ups due. Read-only, rules only.",
+     _schema(), tool_dashboard_kpis),
+    ("activity_stream", "One merged activity stream, newest "
+     "first, attributed per source and per agent: events, scan "
+     "runs, immutable transitions and submission alerts. "
+     "Read-only.",
+     _schema({"limit": {"type": "integer"}}),
+     tool_activity_stream),
+    ("claims_graph", "Proof ledger graph view data: claim nodes "
+     "with degree and reviewed state, edges, orphan count and an "
+     "honest node cap. Read-only.",
+     _schema({"cap": {"type": "integer"}}), tool_claims_graph),
+    ("provider_routing_status", "Per-step provider routing "
+     "against the allowlist (rules, local ollama). Rules-only by "
+     "default, paid providers fall back to rules with the reason, "
+     "and secrets are never rendered. Read-only.",
+     _schema(), tool_provider_routing_status),
+    ("delta_digest", "What changed since the previous KPI "
+     "snapshot, in plain lines. First run is a baseline. "
+     "record_snapshot=true stores the numeric snapshot the next "
+     "delta compares against; otherwise read-only.",
+     _schema({"record_snapshot": {"type": "boolean"}}),
+     tool_delta_digest),
+    ("followup_queue", "Follow-ups due, upcoming in 14 days, and "
+     "applied roles missing a follow-up date with a suggested "
+     "date (applied plus seven days). Read-only; nothing is "
+     "written.",
+     _schema(), tool_followup_queue),
+    ("transition_log", "The immutable status transition log for "
+     "jobs, packets and dispatch tasks. Filter by entity, "
+     "entity_id or job_id. Read-only; rows can never be edited "
+     "or deleted.",
+     _schema({"entity": {"type": "string",
+                         "enum": ["job", "packet", "dispatch"]},
+              "entity_id": {"type": "integer"},
+              "job_id": {"type": "integer"},
+              "limit": {"type": "integer"}}),
+     tool_transition_log),
     ("self_improve_report", "Daily self-improvement metrics: "
      "discovery yield, ring mix, filter decisions, submission "
      "blockers, checklist blocks, caps, discards, response signals, "
