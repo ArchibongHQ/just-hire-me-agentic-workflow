@@ -45,6 +45,13 @@ the MCP server; if that package is missing they return
 | `extractleadintel` | Structured facts from one posting: pay, work mode, deadline, requirements, sponsorship wording. Missing facts stay null. | role id, or a job dict |
 | `getpendingapprovals` | Roles awaiting the user's approval and packets awaiting materials review, with counts. | optional limit |
 | `gettrackersummary` | Funnel counts by stage, ring, and source; response rate; fit summary. | none |
+| `dashboardkpis` | Phase 4 key numbers with reconciliation: status, ring and source splits sum to the total; applied, responses, response rate, packets, evidence, alerts, follow-ups due. Read-only, rules only. | none |
+| `activitystream` | Merged activity, newest first, per source and per agent: events, scan runs, immutable transitions, submission alerts. Read-only. | optional limit |
+| `claimsgraph` | Proof ledger graph data: nodes with degree and reviewed state, edges, orphans, honest node cap. Read-only. | optional cap |
+| `providerroutingstatus` | Per-step provider routing against the allowlist (rules, local ollama). Rules-only default, paid providers fall back to rules with the reason, secrets never rendered. Read-only. | none |
+| `deltadigest` | What changed since the previous KPI snapshot. First run is a baseline. record_snapshot=true stores the numeric snapshot; otherwise read-only. | optional record_snapshot |
+| `followupqueue` | Follow-ups due, upcoming, and applied roles missing a date with a suggested date. Read-only. | none |
+| `transitionlog` | Immutable job, packet and dispatch status transitions. Read-only; rows can never be edited or deleted. | optional entity, entity_id, job_id, limit |
 | `atsfetch` | Parse one employer's public ATS board (Greenhouse, Lever, Ashby, SmartRecruiters, Workable, Recruitee, Personio, Breezy) from a supplied payload. No network call unless the server runs with `JAW_ATS_ALLOW_NETWORK=1`; otherwise returns `status: "unavailable"` with the endpoint it would use. Saves nothing. | provider, board token, optional payload |
 
 ## Provider read actions
@@ -161,8 +168,8 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 85 tools, the 72 workflow actions, the
-6 extra read actions, and the 7 provider read actions above. See
+stdio and Streamable HTTP: 92 tools, the 72 workflow actions, the
+13 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 
 - One tool per action above, same purpose. Tool names are the
@@ -211,7 +218,7 @@ PACKAGING-PLAN.md.
   Record-only: gate codes never change a decision.
 - Read tools (`getworkflowstate`, `listjobs`,
   `getautomaticaapplications`, `evaluateautomaticaapplication`,
-  the six extra read
+  the thirteen extra read
   tools, and the seven provider read tools) never approve, send, or
   mutate state. Provider tools may call a provider tier to fill a
   gap inside the budget caps, so poll them per hunt, not in a loop;
