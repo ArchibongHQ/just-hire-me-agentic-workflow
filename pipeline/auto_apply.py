@@ -43,12 +43,13 @@ ELIGIBILITY_TAGS = (
     "relocation_sponsorship", "country_restricted", "unclear",
 )
 # Eligibility tags an automatic application may use by default.
-# country_restricted and unclear are never defaults; a user who
-# wants them must name them, and country_restricted still hard-fails
-# the checklist, so naming it changes nothing at send time.
+# unclear is a default: it means the posting shows no restriction
+# evidence, not that a restriction exists. country_restricted is
+# never a default and still hard-fails the checklist, so naming it
+# changes nothing at send time.
 DEFAULT_ELIGIBILITY = (
     "home_country", "region", "nigeria", "emea_africa", "worldwide",
-    "relocation_sponsorship",
+    "relocation_sponsorship", "unclear",
 )
 DEFAULT_RINGS = ("ring1", "ring2")
 DEFAULT_FIT_THRESHOLD = 80.0
@@ -77,6 +78,7 @@ class AutomaticApplications:
     fit_threshold: float = DEFAULT_FIT_THRESHOLD
     rings: tuple = DEFAULT_RINGS
     allowed_eligibility: tuple = DEFAULT_ELIGIBILITY
+    excluded_eligibility: tuple = ()
     require_whitelist_match: bool = False
     whitelist: tuple = ()
     blacklist: tuple = ()
@@ -108,6 +110,14 @@ class AutomaticApplications:
                if t not in ELIGIBILITY_TAGS]
         if bad:
             raise ValueError(f"unknown eligibility tags: {bad}")
+        self.excluded_eligibility = tuple(
+            t.lower().replace("-", "_").replace(" ", "_")
+            for t in _str_list(self.excluded_eligibility,
+                               "excluded_eligibility"))
+        bad = [t for t in self.excluded_eligibility
+               if t not in ELIGIBILITY_TAGS]
+        if bad:
+            raise ValueError(f"unknown excluded eligibility tags: {bad}")
         self.require_whitelist_match = self.require_whitelist_match is True
         self.whitelist = tuple(_str_list(self.whitelist, "whitelist"))
         self.blacklist = tuple(_str_list(self.blacklist, "blacklist"))
@@ -163,6 +173,7 @@ class AutomaticApplications:
             "fit_threshold": self.fit_threshold,
             "rings": list(self.rings),
             "allowed_eligibility": list(self.allowed_eligibility),
+            "excluded_eligibility": list(self.excluded_eligibility),
             "require_whitelist_match": self.require_whitelist_match,
             "whitelist": list(self.whitelist),
             "blacklist": list(self.blacklist),
@@ -311,11 +322,26 @@ def evaluate_automatic_application(settings, job, *, checklist=None,
 
     eligibility = str(_first(job, "eligibility", "eligibility_tag")
                       or "").lower().replace("-", "_").replace(" ", "_")
-    check("eligibility", list(preset.allowed_eligibility),
-          eligibility or None,
-          bool(eligibility) and eligibility in preset.allowed_eligibility
-          and eligibility != "country_restricted",
+    # unclear passes the auto gate by logic, not only by listing:
+    # existing presets saved without unclear keep working, because
+    # unclear is no evidence of a restriction. The user can still
+    # exclude it explicitly through excluded_eligibility.
+    # country_restricted never passes. The 16-item checklist still
+    # gates every send, unclear included.
+    eligibility_ok = (
+        bool(eligibility)
+        and eligibility != "country_restricted"
+        and eligibility not in preset.excluded_eligibility
+        and (eligibility in preset.allowed_eligibility
+             or eligibility == "unclear"))
+    check("eligibility",
+          {"allowed": list(preset.allowed_eligibility),
+           "excluded": list(preset.excluded_eligibility),
+           "unclear_passes_unless_excluded": True},
+          eligibility or None, eligibility_ok,
           "eligibility_missing" if not eligibility else
+          f"eligibility_excluded:{eligibility}"
+          if eligibility in preset.excluded_eligibility else
           f"eligibility_not_in_preset:{eligibility}")
 
     black_hit = _first(job, "blacklist_match", "blacklist_keyword") \

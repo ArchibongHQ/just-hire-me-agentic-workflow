@@ -377,6 +377,14 @@ def stage(job):
     return status
 
 
+def is_discarded(job):
+    """Discarded by status, stage, or timestamp. Any one counts."""
+    job = job or {}
+    return (job.get("status") == "discarded"
+            or stage(job) == "discarded"
+            or bool(job.get("discarded_at") or job.get("discardedAt")))
+
+
 def _master_file_module():
     """Master CV file module by path, or None when unavailable."""
     import importlib.util
@@ -722,6 +730,9 @@ class App:
         packets = self.store.list_packets()
         by_job = {}
         for packet in packets:
+            if packet.get("status") in ("superseded", "discarded",
+                                        "rejected"):
+                continue
             by_job.setdefault(packet["job_id"], []).append(packet)
         buckets = {"awaiting_tailoring": [], "ready": [],
                    "checklist_blocked": [], "blocked": [],
@@ -732,7 +743,7 @@ class App:
             latest = job_packets[-1] if job_packets else None
             checklist = self.store.latest_checklist(latest["id"]) \
                 if latest else None
-            if st == "discarded" or job.get("status") == "discarded":
+            if is_discarded(job):
                 buckets["discarded"].append(job)
             elif st == "applied":
                 buckets["applied"].append(job)
@@ -1355,7 +1366,13 @@ master file held packets always use it)</label>
         jobs = self.store.list_jobs()
         packets = {}
         for packet in self.store.list_packets():
-            packets[packet["job_id"]] = packet
+            if packet.get("status") in ("superseded", "discarded",
+                                        "rejected", "submitted"):
+                continue
+            current = packets.get(packet["job_id"])
+            if current is None or str(packet.get("id")) >= str(
+                    current.get("id")):
+                packets[packet["job_id"]] = packet
         dispatch = []
         report = {"dispatched": 0, "running": 0, "queued": 0,
                   "wait_reasons": {}}
@@ -1406,12 +1423,16 @@ master file held packets always use it)</label>
         submittable = 0
         caps_eta = []
         for job in jobs:
-            if job.get("status") in ("applied", "discarded"):
+            if job.get("status") == "applied" or is_discarded(job):
                 continue
             packet = packets.get(job["id"])
             if stage(job) != "ready_to_submit" and not (
                     packet and packet.get("status") == "approved"):
                 continue
+            if packet and hasattr(self.store, "latest_checklist"):
+                checklist = self.store.latest_checklist(packet["id"])
+                if checklist and not checklist["all_passed"]:
+                    continue  # blocked or waiting, not submittable
             url = job.get("apply_url") or job.get("job_url") or ""
             site = (urlparse(str(url)).hostname or "unknown").lower()
             site = site.removeprefix("www.")
@@ -1525,7 +1546,13 @@ master file held packets always use it)</label>
     def tracker_rows(self):
         packets = {}
         for packet in self.store.list_packets():
-            packets[packet["job_id"]] = packet  # latest wins, id order
+            if packet.get("status") in ("superseded", "discarded",
+                                        "rejected", "submitted"):
+                continue
+            current = packets.get(packet["job_id"])
+            if current is None or str(packet.get("id")) >= str(
+                    current.get("id")):
+                packets[packet["job_id"]] = packet  # latest wins, id order
         referrals = {}
         for ref in self.store.list_referrals():
             if ref.get("job_id") is not None:
@@ -1737,12 +1764,22 @@ master file held packets always use it)</label>
             f'{" checked" if r in (preset.get("rings") or ["ring1", "ring2"]) else ""}>'
             f' {r}</label> '
             for r in ("ring1", "ring2", "ring3", "unknown"))
+        excluded_elig = preset.get("excluded_eligibility") or []
+
+        def elig_checked(tag):
+            if tag == "unclear":
+                # Unclear passes unless explicitly excluded, so
+                # the box shows that truth for older presets too.
+                return tag not in excluded_elig
+            return tag in (preset.get("allowed_eligibility") or [])
+
         elig_boxes = "".join(
             f'<label><input type="checkbox" name="allowed_eligibility" '
             f'value="{tag}"'
-            f'{" checked" if tag in (preset.get("allowed_eligibility") or []) else ""}>'
+            f'{" checked" if elig_checked(tag) else ""}>'
             f' {esc(ELIGIBILITY_LABELS.get(tag, tag))}</label> '
-            for tag in ("home_country", "region", "worldwide",
+            for tag in ("home_country", "region", "nigeria",
+                        "emea_africa", "worldwide",
                         "relocation_sponsorship", "unclear"))
         alerts = {}
         getter = getattr(store, "get_notification_settings", None)
@@ -1819,6 +1856,11 @@ approval (required to turn ON)</label>
  inputmode="decimal">
 <label>Rings allowed</label><div>{ring_boxes}</div>
 <label>Eligibility allowed</label><div>{elig_boxes}</div>
+<div class="meta">Eligibility unclear means the posting shows no
+restriction evidence. It passes automatic applications unless you
+untick it here, which records an explicit exclusion. Country
+restricted roles never pass, and the 16-item checklist still gates
+every send.</div>
 <label><input type="checkbox" name="require_whitelist_match" value="1"
 {"checked" if preset.get('require_whitelist_match') else ""}>
 Require a whitelist match (keyword lists above; blacklist always
@@ -2012,6 +2054,9 @@ you would accept.</div>
             "fit_threshold": number("fit_threshold") or 80,
             "rings": form.get("rings", []),
             "allowed_eligibility": form.get("allowed_eligibility", []),
+            "excluded_eligibility": (
+                [] if "unclear" in form.get("allowed_eligibility", [])
+                else ["unclear"]),
             "require_whitelist_match":
                 form.get("require_whitelist_match", [""])[0] == "1",
             "whitelist": current.get("whitelist") or [],

@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.6.7](https://img.shields.io/badge/status-v0.6.7-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.6.8](https://img.shields.io/badge/status-v0.6.8-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -844,16 +844,31 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.6.7 (834 unit tests): writing gate 6, windows compat 8,
+Test counts at v0.6.8 (852 unit tests): writing gate 6, windows compat 8,
 autostart 10, catch-up 11, backup 5, secret lock-down 5, transport 6, source health 4, CI workflow 2, prune 3, cost log 3, state 40,
-MCP server 64, UI 25, email 23, runner 18, scoring 85, writing 81,
-discovery 61, pipeline 142, jaw_platform 21, providers 159,
+MCP server 68, UI 25, email 23, runner 18, scoring 85, writing 81,
+discovery 61, pipeline 156, jaw_platform 21, providers 159,
 self_improve 9, plus the export
 round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
 plainly with that message instead of faking a send. Provider tests
 use fixture transports only, no live network, no keys, no spend.
+
+## Pipeline stall fix (v0.6.8)
+
+Four stalls fixed, safety gates unchanged. Absence notes such as
+"No sponsorship wording shown" are not knockout questions and never
+hard-stop a packet; only real explicit wording gates, and ambiguous
+means real restriction wording with no country named. Automatic
+applications now pass eligibility unclear by default, because unclear
+means no restriction evidence; unticking it in Settings records an
+explicit exclusion, country-restricted still never passes, the fit
+threshold is unchanged, and the same company and title auto-approves
+once. Unhealable blocks (knockout review, duplicate, eligibility)
+are marked waiting and never requeued; dispatch records and agents
+start only for submittable roles. Ready counts exclude discarded
+and superseded packets.
 
 ## FAQ
 

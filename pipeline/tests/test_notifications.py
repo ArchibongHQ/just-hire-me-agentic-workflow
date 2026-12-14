@@ -15,7 +15,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -253,16 +253,19 @@ class TestOutbox(NotificationCase):
         job_id = self.make_job()
         result = self.submit(job_id)
         note = result["notification"]
-        # Enqueued whenever the test runs; drive the clock by hand.
-        late = datetime(2026, 12, 12, 22, 30,
-                        tzinfo=timezone.utc)  # 23:30 Lagos
+        # Enqueued whenever the test runs; drive the clock by hand
+        # from the real enqueue date, never a fixed calendar date.
+        now = datetime.now(timezone.utc)
+        late = now.replace(hour=22, minute=30, second=0,
+                           microsecond=0)
+        if late <= now:
+            late += timedelta(days=1)  # 23:30 Lagos
         self.assertEqual(
             self.store.list_pending_notifications(now=late), [])
         held = self.store.list_pending_notifications(
             now=late, include_deferred=True)
         self.assertEqual([n["id"] for n in held], [note["id"]])
-        morning = datetime(2026, 12, 13, 7, 30,
-                           tzinfo=timezone.utc)  # 08:30 Lagos
+        morning = late + timedelta(hours=9)  # 08:30 Lagos
         due = self.store.list_pending_notifications(now=morning)
         self.assertEqual([n["id"] for n in due], [note["id"]])
         self.assertEqual(

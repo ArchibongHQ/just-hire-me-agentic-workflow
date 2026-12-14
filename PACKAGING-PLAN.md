@@ -333,6 +333,22 @@ profile, lists, benchmark, hunt times, and approval mode.
   user-only. New: self_improve_report, self_improve_run,
   self_improve_calibrate, self_improve_audit.
 
+## Pipeline stall fix (v0.6.8)
+
+- Knockout extraction and checklist item 13 share one classifier:
+  absence statements are dropped and never gate; explicit no-sponsor
+  or right-to-work wording still hard-fails until answered; ambiguous
+  is real restriction wording with no country named.
+- Automatic applications pass unclear eligibility by logic, so presets
+  saved without unclear keep working. excluded_eligibility is the
+  explicit opt-out. Fit thresholds do not move. Same company and
+  title auto-approves once per board.
+- Self-heal and dispatch mark unhealable blocks waiting (state schema
+  v9 adds the waiting dispatch status). Dispatch records are created
+  only for submittable roles; passing roles still get their agent.
+- Ready counts use the latest active packet per job and exclude
+  discarded owners and superseded packets on every surface.
+
 ## GitHub release steps
 
 Repo: just-hire-me-agentic-workflow, public, MIT (owner approved

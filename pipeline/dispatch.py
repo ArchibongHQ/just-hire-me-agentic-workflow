@@ -104,7 +104,7 @@ def plan_dispatch(records, site_starts=None, *, now=None,
     seen = set()
     duplicates = []
     assignments = []
-    dispatched = queued = 0
+    dispatched = queued = waiting = 0
     wait_reasons = {}
     for record in records or []:
         job_id = record.get("job_id", record.get("id"))
@@ -112,6 +112,17 @@ def plan_dispatch(records, site_starts=None, *, now=None,
             duplicates.append(job_id)
             continue
         seen.add(job_id)
+        if record.get("status") == "waiting":
+            # Unhealable block: marked waiting, never dispatched,
+            # never requeued, no agent started for it.
+            waiting += 1
+            assignments.append({
+                "job_id": job_id, "site": site_of(record),
+                "status": "waiting",
+                "wait_reason": record.get("wait_reason")
+                or "waiting: unhealable block",
+                "eta_at": None})
+            continue
         if record.get("status") not in (None, "queued", "dispatched"):
             assignments.append({
                 "job_id": job_id, "site": site_of(record),
@@ -159,6 +170,7 @@ def plan_dispatch(records, site_starts=None, *, now=None,
             "dispatched": dispatched,
             "running": int(running or 0),
             "queued": queued,
+            "waiting": waiting,
             "duplicates_refused": duplicates,
             "wait_reasons": wait_reasons,
             "concurrency": cap,

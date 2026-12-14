@@ -92,7 +92,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.6.7"
+SERVER_VERSION = "0.6.8"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -407,8 +407,13 @@ def translate_job_for_store(job: dict) -> dict:
     if status in LOGICAL_TO_STORE:
         store_status, stage = LOGICAL_TO_STORE[status]
         data["status"] = store_status
-        data.setdefault("workflow_stage", stage)
-        if status not in ("pending",):
+        # A store-level status round trip must not demote a finer
+        # stage: updating tracker fields on a ready role used to
+        # reset it to approved and out of the submit queue.
+        finer = {"approved": ("ready_to_submit", "submitting",
+                              "blocked", "failed"),
+                 "pending": ("awaiting_approval", "manual_browse")}
+        if data.get("workflow_stage") not in finer.get(status, ()):
             data["workflow_stage"] = stage
     if data.get("ring") is not None:
         data["ring"] = normalise_ring(data["ring"])
@@ -1494,14 +1499,11 @@ def run_checklist(ctx, job: dict, packet: dict):
             # Fail closed: a store error must not read as zero questions.
             knockouts.append(
                 f"knockout answers unverified (store error: {exc})")
-    unanswered = [q for q in knockouts
-                  if str(q) not in knockout_answers
-                  and not (isinstance(q, dict)
-                           and str(q.get("question", "")) in knockout_answers)]
-    add(13, not unanswered,
-        "no knockout questions recorded" if not knockouts else
-        (f"{len(knockouts)} checked, answers recorded" if not unanswered
-         else f"unanswered knockout questions: {unanswered[:3]}"))
+    # Absence of wording is not a question and never hard-stops.
+    # Only real explicit wording gates, ambiguous only when real
+    # restriction wording names no country.
+    verdict = checks.knockout_verdict(knockouts, knockout_answers)
+    add(13, verdict["passed"], verdict["detail"])
 
     salary = {}
     if isinstance(job.get("salary_answer"), (int, float)):
@@ -1834,6 +1836,35 @@ def approve_job(ctx, job):
 
 # -- read tools ------------------------------------------------------------
 
+def _packets_ready(jobs, packets):
+    """Ready packets, honestly counted.
+
+    Latest active packet per job only, status ready or approved,
+    owner not discarded. Discarded approved packets and superseded
+    packets never count as ready.
+    """
+    job_by_id = {str(j.get("id")): j for j in jobs or []}
+    latest = {}
+    for packet in packets or []:
+        if packet_status(packet) in ("superseded", "discarded",
+                                     "rejected", "submitted"):
+            continue
+        owner_id = str(first(packet, "job_id", "role_id"))
+        current = latest.get(owner_id)
+        if current is None or str(packet.get("id")) >= str(
+                current.get("id")):
+            latest[owner_id] = packet
+    out = []
+    for owner_id, packet in latest.items():
+        owner = job_by_id.get(owner_id, {})
+        if not owner or is_discarded(owner):
+            continue
+        if packet_status(packet) in ("ready", "approved"):
+            out.append({"packet_id": packet.get("id"),
+                        "job_id": first(packet, "job_id", "role_id")})
+    return sorted(out, key=lambda row: str(row["job_id"]))
+
+
 def tool_get_workflow_state(ctx, args):
     jobs = ctx.db.list_jobs()
     packets = ctx.db.list_packets()
@@ -1857,7 +1888,9 @@ def tool_get_workflow_state(ctx, args):
                   if isinstance(i, dict) and not i.get("passed", True)]
         owner = next((j for j in jobs if str(j.get("id")) == str(
             first(packet, "job_id", "role_id"))), {})
-        if failed and not is_discarded(owner):
+        if failed and not is_discarded(owner) and packet_status(
+                packet) not in ("superseded", "discarded",
+                                "rejected"):
             checklist_blocks.append(
                 {"packet_id": packet.get("id"),
                  "job_id": first(packet, "job_id", "role_id"),
@@ -1879,13 +1912,7 @@ def tool_get_workflow_state(ctx, args):
                                if job_status(j) == "approved" and not any(
                                    str(first(p, "job_id", "role_id"))
                                    == str(j.get("id")) for p in packets)],
-        "packets_ready": [{"packet_id": p.get("id"),
-                           "job_id": first(p, "job_id", "role_id")}
-                          for p in packets if packet_status(p) == "ready"
-                          and not is_discarded(
-                              next((j for j in jobs if str(j.get("id"))
-                                    == str(first(p, "job_id", "role_id"))),
-                                   {}))],
+        "packets_ready": _packets_ready(jobs, packets),
         "ready_to_submit": [brief(j) for j in ordered
                             if job_status(j) == "ready_to_submit"],
         "blocked": [brief(j) for j in ordered
@@ -2902,18 +2929,21 @@ def attempt_submission(ctx, job):
 
 
 def tool_submit_all_ready(ctx, args):
-    """One agent per application, dispatched under the caps.
+    """One agent per submittable application, dispatched under caps.
 
-    Every ready role gets its own dispatch record first. The planner
-    dispatches up to the CPU and load concurrency cap and the
-    per-site cap of 5 starts per hour. The rest stay queued with a
-    wait reason and ETA. As dispatched agents finish, queued records
-    are planned again, so the cap governs simultaneity and site
-    starts, never total work. No batch is claimed.
+    The checklist runs before any dispatch record exists. Passing
+    roles, and roles blocked only by the site cap, get a dispatch
+    record and an agent under the CPU and load concurrency cap and
+    the per-site cap of 5 starts per hour. Unhealable blocks (user
+    knockout review, duplicate, eligibility) are marked waiting:
+    no new dispatch record, no agent, never requeued pass after
+    pass. Healable blocks go to self-heal with their plan, also
+    without an agent. No batch is claimed.
     """
     watchdog = tool_check_stuck_submissions(ctx, {})
     ready = [j for j in ctx.db.list_jobs()
-             if job_status(j) == "ready_to_submit"]
+             if job_status(j) == "ready_to_submit"
+             and not is_discarded(j)]
     if ctx.submit_mode() == "auto" or \
             ctx.automatic_applications().enabled:
         for job in ctx.db.list_jobs():
@@ -2923,11 +2953,39 @@ def tool_submit_all_ready(ctx, args):
                 ready.append(job)
     ready.sort(key=lambda j: (RING_ORDER.get(
         normalise_ring(j.get("ring")), 9), str(j.get("id"))))
+    checks = _pipeline_module("checklist_checks")
     records = []
     by_id = {}
+    waiting = []
+    blocked_healable = []
     for job in ready:
         packet = latest_packet_for(ctx, job.get("id"),
                                    ("approved", "ready"))
+        if not packet:
+            waiting.append({"job_id": job.get("id"),
+                            "reason": "waiting: no packet",
+                            "failed_items": []})
+            continue
+        items = run_checklist(ctx, job, packet)
+        ctx.db.save_checklist(packet.get("id"), items)
+        failed = [i for i in items if not i["passed"]]
+        failed_names = [i["name"] for i in failed]
+        caps_only = failed_names == ["rate_caps_respected"]
+        if failed and not caps_only:
+            plan = checks.self_heal_plan(items)
+            unhealable = all(entry["waiting"] for entry in plan)
+            reason = ("waiting: " if unhealable else
+                      "self-heal: ") + ", ".join(failed_names)
+            entry = {"job_id": job.get("id"), "reason": reason,
+                     "failed_items": failed_names,
+                     "self_heal_plan": plan}
+            (waiting if unhealable else blocked_healable).append(entry)
+            existing = _store(ctx).get_dispatch(job.get("id"))
+            if existing and existing["status"] not in (
+                    "completed", "discarded"):
+                _store(ctx).update_dispatch(
+                    job.get("id"), "waiting", wait_reason=reason)
+            continue
         task = ensure_dispatch(ctx, job, packet)
         if task["status"] in ("completed", "discarded"):
             continue
@@ -2980,6 +3038,8 @@ def tool_submit_all_ready(ctx, args):
                f"sends attempted {len(results)}, confirmed "
                f"{sum(1 for r in results if r['outcome'] == 'submitted')}, "
                f"blocked {sum(1 for r in results if 'blocked' in r['outcome'])}, "
+               f"waiting {len(waiting)}, "
+               f"self-heal {len(blocked_healable)}, "
                f"dispatched {report['dispatched']}, "
                f"running {report['running']}, "
                f"queued {report['queued']}")
@@ -2987,10 +3047,12 @@ def tool_submit_all_ready(ctx, args):
     ctx.log("submit_dispatch", summary)
     return {"results": results, "watchdog": watchdog,
             "summary": summary,
-            "dispatch": {k: report[k] for k in
+            "dispatch": {k: report.get(k, 0) for k in
                          ("total", "counts", "dispatched", "running",
-                          "queued", "wait_reasons")},
+                          "queued", "waiting", "wait_reasons")},
             "queued": queued_assignments,
+            "waiting": waiting,
+            "blocked_healable": blocked_healable,
             "pending_notifications": _pending_notifications_block(ctx)}
 
 
@@ -3272,6 +3334,17 @@ def auto_approve_pass(ctx):
                         "approval guard unchanged."}
     module = _pipeline_module("auto_apply")
     approved, evaluated = [], 0
+    skipped_duplicates = []
+    # Same company and title auto-approves once. A twin already
+    # approved, ready, submitting or applied blocks the copy, and
+    # so does a twin approved earlier in this same pass.
+    seen_keys = set()
+    for other in ctx.db.list_jobs():
+        if job_status(other) in ("approved", "ready_to_submit",
+                                 "submitting", "applied") and \
+                not is_discarded(other):
+            seen_keys.add((job_company(other).casefold(),
+                           job_title(other).casefold()))
     today_count = _automatic_approvals_today(ctx)
     candidates = [j for j in ctx.db.list_jobs()
                   if job_status(j) in ("awaiting_approval",
@@ -3285,12 +3358,22 @@ def auto_approve_pass(ctx):
             ctx, job, submissions_today=today_count)
         if not decision.auto_approved:
             continue
+        key = (job_company(job).casefold(),
+               job_title(job).casefold())
+        if key in seen_keys and all(key):
+            skipped_duplicates.append({
+                "job_id": job.get("id"), "company": job_company(job),
+                "title": job_title(job),
+                "reason": "duplicate_company_title_auto_approve_once"})
+            continue
+        seen_keys.add(key)
         audit = module.build_audit_record(decision, job, preset,
                                           at=iso_now())
         ctx.db.approve_job_automatic(job.get("id"), audit)
         approved.append(job.get("id"))
         today_count += 1
     return {"enabled": True, "auto_approved_job_ids": approved,
+            "skipped_duplicates": skipped_duplicates,
             "evaluated": evaluated,
             "auto_approved_today": today_count,
             "note": "Each auto-approval carries parameter-match "
@@ -3739,10 +3822,19 @@ def tool_update_tracker_row(ctx, args):
                 str(v), voice_sample=ctx.voice_sample() or None)["text"]
                        for k, v in (fields.get("knockout_answers")
                                     or {}).items()}
+            # Absence statements are not questions. They are
+            # dropped at extraction so they can never hard-stop a
+            # packet later; real explicit wording is kept.
+            checks = _pipeline_module("checklist_checks")
+            real_questions = [
+                q for q in as_list(fields.get("knockout_questions"))
+                if checks.classify_knockout_entry(q) != "absence"]
+            if key == "knockout_questions":
+                value = real_questions
             value = answers if key == "knockout_answers" else value
             applied[key] = value
             if callable(save_answer):
-                for question in as_list(fields.get("knockout_questions")):
+                for question in real_questions:
                     save_answer({"job_id": job.get("id"),
                                  "question": str(question),
                                  "answer": str(answers.get(str(question),
@@ -4204,11 +4296,13 @@ def tool_dispatch_report(ctx, args):
             "dispatched": report["dispatched"],
             "running": report["running"],
             "queued": report["queued"],
+            "waiting": report.get("waiting", 0),
             "wait_reasons": report["wait_reasons"],
             "records": report["records"],
-            "note": "One dispatch record and agent per approved "
-                    "application. Dispatched, running and queued "
-                    "are reported apart."}
+            "note": "One dispatch record and agent per submittable "
+                    "application. Dispatched, running, queued and "
+                    "waiting are reported apart. Waiting means an "
+                    "unhealable block; it is never requeued."}
 
 
 def tool_set_voice_sample(ctx, args):
