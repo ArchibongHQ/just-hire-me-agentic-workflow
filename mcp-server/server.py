@@ -92,7 +92,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.6.8"
+SERVER_VERSION = "0.7.0"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -215,6 +215,9 @@ ACTION_NAME_MAP = {
     "marknotificationsent": "mark_notification_sent",
     "getnotificationsettings": "get_notification_settings",
     "updatenotificationsettings": "update_notification_settings",
+    "gateexplain": "gate_explain",
+    "sourcediagnostics": "source_diagnostics",
+    "cadencestatus": "cadence_status",
 }
 
 
@@ -1789,6 +1792,8 @@ def save_jobs_batch(ctx, raw_jobs, source_kind):
                                "reason": "duplicate_company_title_or_message"})
             continue
         job_id = ctx.db.save_job(job)
+        _record_gate_event(ctx, {**job, "id": job_id},
+                           source=source_kind)
         saved.append({"id": job_id, "title": job_title(job),
                       "company": job_company(job), "ring": job.get("ring"),
                       "status": job.get("status"),
@@ -1865,6 +1870,82 @@ def _packets_ready(jobs, packets):
     return sorted(out, key=lambda row: str(row["job_id"]))
 
 
+def _honesty():
+    return _pipeline_module("honesty")
+
+
+def _record_gate_event(ctx, job, source="classify"):
+    """Record-only gate codes. Failure never breaks the save."""
+    try:
+        honesty = _honesty()
+        explained = honesty.gate_explain(
+            job, threshold=ctx.fit_threshold())
+        record = getattr(ctx.db.store, "record_gate_event", None)
+        if callable(record):
+            record(job.get("id"), explained["verdict"],
+                   explained["rule_codes"], explained["evidence"],
+                   source=source)
+    except Exception:
+        pass
+
+
+def tool_gate_explain(ctx, args):
+    job = ctx.db.get_job(args.get("job_id"))
+    if not job:
+        raise ToolError(f"job {args.get('job_id')} not found")
+    events = []
+    list_events = getattr(ctx.db.store, "list_gate_events", None)
+    if callable(list_events):
+        try:
+            events = list_events(job_id=job.get("id"))
+        except Exception:
+            events = []
+    return _honesty().gate_explain(
+        job, gate_events=events, threshold=ctx.fit_threshold())
+
+
+def tool_source_diagnostics(ctx, args):
+    store = _store(ctx)
+    runs = []
+    list_runs = getattr(store, "list_scan_runs", None)
+    if callable(list_runs):
+        try:
+            runs = list_runs(limit=1000)
+        except Exception:
+            runs = []
+    known = ["discovery", "email_scan", "ats_sweep", "greenhouse",
+             "lever", "ashby", "workable", "smartrecruiters",
+             "recruitee", "personio", "breezy", "rss", "hn_hiring",
+             "jsearch", "adzuna", "remotive", "jobicy"]
+    return _honesty().source_diagnostics(runs, known_sources=known)
+
+
+def tool_cadence_status(ctx, args):
+    store = _store(ctx)
+    runs, events = [], []
+    if callable(getattr(store, "list_scan_runs", None)):
+        try:
+            runs = store.list_scan_runs(limit=1000)
+        except Exception:
+            runs = []
+    try:
+        events = ctx.db.list_events(limit=500)
+    except Exception:
+        events = []
+    settings = {}
+    try:
+        settings = ctx.db.get_setting("cadence_paused", {}) or {}
+    except Exception:
+        settings = {}
+    paused = settings if isinstance(settings, dict) else {}
+    tz_name = str(args.get("timezone") or ctx.db.get_setting(
+        "timezone", "") or ctx.profile().get("timezone")
+        or "Africa/Lagos")
+    return _honesty().cadence_status(
+        scan_runs=runs, events=events, timezone_name=tz_name,
+        paused=paused)
+
+
 def tool_get_workflow_state(ctx, args):
     jobs = ctx.db.list_jobs()
     packets = ctx.db.list_packets()
@@ -1905,6 +1986,7 @@ def tool_get_workflow_state(ctx, args):
     return {
         "counts_by_status": dict(by_status),
         "counts_by_ring": dict(by_ring),
+        "honest_counts": _honesty().honest_counts(jobs),
         "total_jobs": len(jobs),
         "awaiting_approval": [brief(j) for j in ordered
                               if job_status(j) == "awaiting_approval"],
@@ -1944,6 +2026,10 @@ def tool_list_jobs(ctx, args):
     rows = []
     for job in jobs:
         row = public_job(job)
+        row["signal"] = _honesty().signal_strip(
+            job, threshold=ctx.fit_threshold())
+        row["gate"] = _honesty().gate_explain(
+            job, threshold=ctx.fit_threshold())
         row["packets"] = by_job.get(str(job.get("id")), [])
         rows.append(row)
     return {"jobs": rows, "count": len(rows),
@@ -2771,13 +2857,32 @@ def _notification_summary(note):
 
 
 def _pending_notifications_block(ctx):
-    """Due alerts plus the drain instruction, for submission results."""
+    """Alert outbox honestly: due, deferred, failed, sent apart."""
+    empty = {"pending_due": 0, "pending_deferred": 0,
+             "pending_total": 0, "failed": 0, "sent": 0,
+             "suppressed": 0, "notifications": [],
+             "instruction": "No submission alerts are waiting."}
     try:
-        pending = _store(ctx).list_pending_notifications()
+        store = _store(ctx)
+        pending = store.list_pending_notifications()
+        deferred = store.list_pending_notifications(
+            include_deferred=True)
+        report = {}
+        if callable(getattr(store, "notification_report", None)):
+            report = store.notification_report() or {}
     except Exception:
-        return {"pending_due": 0, "notifications": []}
+        return empty
+    counts = report.get("counts") or report
+    deferred_only = max(0, len(deferred) - len(pending))
     return {
         "pending_due": len(pending),
+        "pending_deferred": int(counts.get(
+            "pending_deferred", deferred_only) or 0),
+        "pending_total": int(counts.get(
+            "pending_total", len(deferred)) or 0),
+        "failed": int(counts.get("failed", 0) or 0),
+        "sent": int(counts.get("sent", 0) or 0),
+        "suppressed": int(counts.get("suppressed", 0) or 0),
         "notifications": [_notification_summary(n) for n in pending],
         "instruction": (
             "Send each pending alert to the user now, one message "
@@ -4830,6 +4935,22 @@ TOOLS = [
               "do_not_contact": {"type": "array",
                                  "items": {"type": "string"}}}),
      tool_draft_exec_outreach),
+    ("gate_explain", "Why one role is shown, filtered, parked or "
+     "discarded: verdict, stable rule codes, evidence, fix hint, "
+     "signal strip and recorded gate events. Record-only; changes "
+     "no decision. Read-only.",
+     _schema(_JOB_ID, ["job_id"]), tool_gate_explain),
+    ("source_diagnostics", "Per-source diagnostics from the health "
+     "log: last attempt, last success, attempts, failures, error "
+     "class and one repair hint. Never-run sources say so. "
+     "Fetches nothing, spends nothing. Read-only.",
+     _schema(), tool_source_diagnostics),
+    ("cadence_status", "Hunt, pipeline, digest and self-improve "
+     "slots: schedule, last recorded run, next slot, outcome and "
+     "pause state, in the user timezone. No run recorded says so. "
+     "Read-only.",
+     _schema({"timezone": {"type": "string"}}),
+     tool_cadence_status),
     ("self_improve_report", "Daily self-improvement metrics: "
      "discovery yield, ring mix, filter decisions, submission "
      "blockers, checklist blocks, caps, discards, response signals, "

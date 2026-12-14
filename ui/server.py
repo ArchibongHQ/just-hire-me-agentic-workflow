@@ -385,6 +385,23 @@ def is_discarded(job):
             or bool(job.get("discarded_at") or job.get("discardedAt")))
 
 
+def _honesty_module():
+    """Phase 0 honesty helpers by path, or None when unavailable."""
+    import importlib.util
+    path = (Path(__file__).resolve().parent.parent / "pipeline"
+            / "honesty.py")
+    if not path.exists():
+        return None
+    if "jaw_honesty" in sys.modules:
+        return sys.modules["jaw_honesty"]
+    spec = importlib.util.spec_from_file_location(
+        "jaw_honesty", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["jaw_honesty"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def _master_file_module():
     """Master CV file module by path, or None when unavailable."""
     import importlib.util
@@ -597,6 +614,22 @@ class App:
         if query.get("err"):
             notice = (f'<div class="notice err" role="alert">'
                       f'{esc(query["err"][0])}</div>')
+        honesty_line = ""
+        try:
+            honesty = _honesty_module()
+            if honesty is not None:
+                counts = honesty.honest_counts(self.store.list_jobs())
+                cadence = honesty.cadence_status(
+                    scan_runs=self.store.list_scan_runs(limit=500),
+                    events=self.store.list_events(limit=200))
+                alerts = self.store.notification_report()
+                due = alerts.get("pending_due", 0)
+                honesty_line = (
+                    f'<div class="meta">{esc(counts["line"])}<br>'
+                    f'Cadence: {esc(cadence["line"])}<br>'
+                    f'Submission alerts due: {esc(due)}</div>')
+        except Exception:
+            honesty_line = ""
         favicon = ("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/"
                    "2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' "
                    "height='32' rx='7' fill='%23166534'/%3E%3Ctext x='16' "
@@ -680,9 +713,34 @@ class App:
                     "Move to approval queue", "ghost")
         reason = (f'<div class="meta">{esc(job["fit_reason"])}</div>'
                   if job.get("fit_reason") else "")
-        return (f'<div class="card"><h3>{esc(job.get("title"))}</h3>'
+        signal_html = ""
+        gate_html = ""
+        try:
+            honesty = _honesty_module()
+            if honesty is not None:
+                signal = honesty.signal_strip(job)
+                explained = honesty.gate_explain(job)
+                signal_html = (
+                    f'<div class="meta" aria-label="Signal strip">'
+                    f'{esc(signal["text"])}</div>')
+                evidence = "".join(
+                    f'<li>{esc(item)}</li>'
+                    for item in explained["evidence"][:6])
+                gate_html = (
+                    f'<details><summary>Gate: '
+                    f'{esc(explained["verdict"])}</summary>'
+                    f'<div class="meta">Rules: '
+                    f'{esc(", ".join(explained["rule_codes"]))}'
+                    f'</div><ul>{evidence}</ul>'
+                    f'<div class="meta">{esc(explained["fix_hint"])}'
+                    f'</div></details>')
+        except Exception:
+            signal_html = gate_html = ""
+        return (f'<div class="card" id="job-{esc(job.get("id"))}">'
+                f'<h3>{esc(job.get("title"))}</h3>'
                 f'<div class="meta">{esc(meta)}{apply_link}</div>'
-                f'<div>{"".join(chips)}</div>{reason}{buttons}</div>')
+                f'{signal_html}<div>{"".join(chips)}</div>'
+                f'{reason}{gate_html}{buttons}</div>')
 
     def review(self, handler):
         jobs = [j for j in self.store.list_jobs()
@@ -1202,6 +1260,19 @@ master file held packets always use it)</label>
             from discovery.health import source_health_rows
             rows = source_health_rows(
                 self.store.list_scan_runs(limit=500))
+            honesty = _honesty_module()
+            diagnostics = {}
+            if honesty is not None:
+                diagnostics = {
+                    row["source"]: row for row in honesty
+                    .source_diagnostics(
+                        self.store.list_scan_runs(limit=500),
+                        known_sources=["discovery", "email_scan",
+                                       "ats_sweep", "greenhouse",
+                                       "lever", "ashby", "personio",
+                                       "adzuna", "jsearch",
+                                       "remotive", "jobicy"])
+                    ["sources"]}
         except Exception:
             rows = []
         if not rows:
@@ -1220,6 +1291,18 @@ master file held packets always use it)</label>
                 esc(row["found_count"] if row["found_count"] is not None
                     else "not recorded"),
                 esc(row["summary"])])
+        diag_rows = []
+        for source in sorted(diagnostics):
+            row = diagnostics[source]
+            diag_rows.append([
+                esc(source), esc(row["label"]),
+                esc((row["last_attempt_at"] or "never")[:16]
+                    .replace("T", " ")),
+                esc((row["last_success_at"] or "never")[:16]
+                    .replace("T", " ")),
+                esc(row["failures"]),
+                esc(row["error_class"] or "none"),
+                esc(row["repair_hint"])])
         return ('<div class="card"><h3>Source health</h3>'
                 '<div class="meta">Last run per source. Fresh means '
                 'within 26 hours. Stale or failed sources are named, '
@@ -1227,6 +1310,11 @@ master file held packets always use it)</label>
                 + self._stack_table(
                     ["Source", "Health", "Last run (UTC)", "Found",
                      "Note"], table_rows)
+                + '<h3>Source diagnostics</h3>'
+                + self._stack_table(
+                    ["Source", "Label", "Last attempt",
+                     "Last success", "Failures", "Error class",
+                     "Repair hint"], diag_rows)
                 + "</div>")
 
     def providers(self, handler):

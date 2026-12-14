@@ -1,8 +1,8 @@
 -- Final schema snapshot. The canonical definition lives in
 -- jaw_state/store.py as versioned migrations; this file is for reading.
 -- Regenerate after a migration change; do not edit by hand.
--- Schema version 8 (fit reasons, eligibility evidence,
--- self-improvement outcomes log).
+-- Schema version 10 (fit reasons, eligibility evidence,
+-- self-improvement outcomes, waiting dispatch, gate events).
 
 CREATE TRIGGER submission_evidence_no_delete
 BEFORE DELETE ON submission_evidence
@@ -285,3 +285,13 @@ CREATE TABLE submission_evidence (
     content_hash TEXT NOT NULL,
     recorded_at TEXT NOT NULL
 , cv_file_sha256 TEXT, cv_file_size_bytes INTEGER, cv_file_page_count INTEGER, cv_file_format TEXT, cv_filename TEXT, cv_master_sha256 TEXT, cv_design_proof TEXT);
+
+CREATE TABLE gate_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    verdict TEXT NOT NULL,
+    rule_codes TEXT NOT NULL DEFAULT '[]',
+    evidence TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT 'classify',
+    created_at TEXT NOT NULL
+);

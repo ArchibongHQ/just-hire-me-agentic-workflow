@@ -14,7 +14,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.6.8](https://img.shields.io/badge/status-v0.6.8-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.7.0](https://img.shields.io/badge/status-v0.7.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Maintainer: Peter Archibong (ArchibongHQ)
@@ -523,7 +523,7 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 66 MCP tools (stdio + Streamable HTTP), 50 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 69 MCP tools (stdio + Streamable HTTP), 53 workflow actions, 6 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
@@ -844,18 +844,35 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.6.8 (852 unit tests): writing gate 6, windows compat 8,
+Test counts at v0.7.0 (862 unit tests): writing gate 6, windows compat 8,
 autostart 10, catch-up 11, backup 5, secret lock-down 5, transport 6, source health 4, CI workflow 2, prune 3, cost log 3, state 40,
-MCP server 68, UI 25, email 23, runner 18, scoring 85, writing 81,
+MCP server 78, UI 25, email 23, runner 18, scoring 85, writing 81,
 discovery 61, pipeline 156, jaw_platform 21, providers 159,
 self_improve 9, plus the export
-round-trip checks and the conformance harness (21 passed, 1 skipped). Runner tests need
+round-trip checks and the conformance harness (24 passed, 1 skipped). Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
 plainly with that message instead of faking a send. Provider tests
 use fixture transports only, no live network, no keys, no spend.
 
-## Pipeline stall fix (v0.6.8)
+## Phase 0 honesty (v0.7.0, includes v0.6.8)
+
+Proof before prose. Gate reason codes are recorded at save time in
+a gate_events table, record-only: no decision, threshold or
+approval changes. gate_explain shows verdict, rule codes, evidence
+and one fix hint per role. source_diagnostics names last attempt,
+last success, failures, error class and one repair hint per
+source; never-run sources say so. cadence_status names hunt,
+pipeline, digest and self-improve slots with last and next times.
+list_jobs carries a Fit, Gate, Fresh signal strip; Fresh unknown
+stays unknown. Workflow counts reconcile exactly with discarded
+apart from approved, and the alert block names due, deferred,
+failed, sent and suppressed apart. The board header, job cards and
+Providers tab show the same honesty surface. v0.6.8 pipeline stall
+fixes ship inside this release; there is no separate v0.6.8
+release.
+
+## Pipeline stall fix (v0.6.8, shipped in v0.7.0)
 
 Four stalls fixed, safety gates unchanged. Absence notes such as
 "No sponsorship wording shown" are not knockout questions and never

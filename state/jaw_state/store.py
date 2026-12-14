@@ -631,9 +631,26 @@ ALTER TABLE dispatch_tasks_v9 RENAME TO dispatch_tasks;
 CREATE INDEX IF NOT EXISTS idx_dispatch_status_site
     ON dispatch_tasks(status, site);
 """
+# Gate reason codes (migration v10, v0.7.0 Phase 0 honesty).
+# Record-only: why a role was shown, filtered, parked or discarded,
+# with evidence. Recording never changes a decision.
+_SCHEMA_V10 = """
+CREATE TABLE IF NOT EXISTS gate_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id INTEGER NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    verdict TEXT NOT NULL,
+    rule_codes TEXT NOT NULL DEFAULT '[]',
+    evidence TEXT NOT NULL DEFAULT '[]',
+    source TEXT NOT NULL DEFAULT 'classify',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_gate_events_job
+    ON gate_events(job_id, id);
+"""
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
-              (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9)]
+              (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9),
+              (10, _SCHEMA_V10)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -2148,6 +2165,38 @@ class Store:
             events.append(event)
         return events
 
+    # -- gate events (Phase 0 honesty, record-only) -------------------
+    def record_gate_event(self, job_id, verdict, rule_codes,
+                          evidence=None, source="classify") -> int:
+        with self._lock:
+            cur = self._conn.execute(
+                "INSERT INTO gate_events(job_id, verdict, rule_codes, "
+                "evidence, source, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                (int(job_id), str(verdict),
+                 json.dumps(list(rule_codes or [])),
+                 json.dumps(list(evidence or [])),
+                 str(source or "classify"), _now()))
+            self._conn.commit()
+            return int(cur.lastrowid)
+
+    def list_gate_events(self, job_id=None, limit=100) -> list[dict]:
+        if job_id is None:
+            rows = self._conn.execute(
+                "SELECT * FROM gate_events ORDER BY id DESC LIMIT ?",
+                (int(limit),)).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT * FROM gate_events WHERE job_id = ? "
+                "ORDER BY id DESC LIMIT ?",
+                (int(job_id), int(limit))).fetchall()
+        out = []
+        for row in rows:
+            entry = dict(row)
+            entry["rule_codes"] = _json_value(entry["rule_codes"], [])
+            entry["evidence"] = _json_value(entry["evidence"], [])
+            out.append(entry)
+        return list(reversed(out))
+
     # -- self-improvement outcomes ------------------------------------
     def record_self_improve_outcome(self, kind: str, detail: dict,
                                     reversible: bool = False) -> int:
@@ -3103,6 +3152,7 @@ class Store:
             "evidence_manifest": self.evidence_manifest(),
             "notification_outbox": self.list_notifications(),
             "dispatch_tasks": self.list_dispatch(),
+            "gate_events": self.list_gate_events(limit=1_000_000),
             "master_files": [
                 {**{k: v for k, v in meta.items() if k != "data"},
                  "content_base64": base64.b64encode(
@@ -3149,6 +3199,7 @@ class Store:
             if replace:
                 for table in ("checklist_results", "screening_answers", "packets",
                               "referrals", "events", "scan_runs",
+                              "gate_events",
                               "dispatch_tasks", "salary_benchmark",
                               "cursors", "settings"):
                     self._conn.execute(f"DELETE FROM {table}")
@@ -3260,6 +3311,20 @@ class Store:
                                event.get("message", ""), job_id=job_id,
                                metadata=event.get("metadata") or {})
             counts["events"] = len(bundle.get("events") or [])
+
+            restored = 0
+            for entry in bundle.get("gate_events") or []:
+                job_id = job_id_map.get(entry.get("job_id"),
+                                        entry.get("job_id"))
+                if job_id is None or self.get_job(job_id) is None:
+                    continue
+                self.record_gate_event(
+                    job_id, entry.get("verdict") or "shown",
+                    entry.get("rule_codes") or [],
+                    entry.get("evidence") or [],
+                    source=entry.get("source") or "import")
+                restored += 1
+            counts["gate_events"] = restored
 
             for run in bundle.get("scan_runs") or []:
                 payload = {k: v for k, v in run.items()

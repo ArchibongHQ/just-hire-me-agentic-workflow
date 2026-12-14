@@ -369,6 +369,29 @@ def main():
         else:
             report("FAIL", "listjobs board check", "listjobs missing")
 
+        # Phase 0 honesty read tools.
+        honesty_id = find_job_id(board, "Associate Product Manager")
+        if have("gateexplain") and honesty_id is not None:
+            is_err, payload = tool_payload(client.call(
+                "gateexplain", {"job_id": honesty_id}))
+            text = flatten(payload)
+            report("PASS" if not is_err and "verdict" in text
+                   and "rule_codes" in text else "FAIL",
+                   "gate_explain verdict and rule codes",
+                   str(payload)[:160])
+        else:
+            report("FAIL", "gate_explain", "tool or role missing")
+        for tool, needle in (("sourcediagnostics", "never_run"),
+                             ("cadencestatus", "hunt")):
+            if have(tool):
+                is_err, payload = tool_payload(client.call(tool))
+                report("PASS" if not is_err
+                       and needle in flatten(payload) else "FAIL",
+                       f"{tool} honest output",
+                       str(payload)[:160])
+            else:
+                report("FAIL", tool, "tool missing")
+
         apm_id = find_job_id(board, "Associate Product Manager")
         gambling_id = find_job_id(board, "Gambling")
         restricted_id = find_job_id(board, "Globex Example")
