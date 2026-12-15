@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.13.2](https://img.shields.io/badge/status-v0.13.2-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.13.2](https://img.shields.io/badge/status-v0.13.3-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -1067,6 +1067,17 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+Throughput reverse (v0.13.3): submissions clear faster than hunts
+add. Dispatch is priority ordered, Ring 1 first then fit, the
+16-item checklist runs at packet approval so no packet sits queued
+unchecked, every completed agent slot refills at once up to 10
+parallel application agents, and tailoring runs 30 roles with 10
+workers every 5 minutes. Hunt reports read live status, so an
+auto-approved role is never called awaiting approval. Capacity
+planning sizes workers with headroom over arrival rate plus backlog
+drain. No daily cap; per-site pace of 5 starts per hour, checklist,
+duplicate guard and CAPTCHA stop still apply.
 
 No daily application cap (v0.13.2): the daily limit is removed
 everywhere. The automatic-applications preset, the consent ladder,

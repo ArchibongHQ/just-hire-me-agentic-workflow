@@ -16,12 +16,12 @@ BANNED = ["delve", "passionate about", "utilize", "synergy"]
 
 class ThroughputTests(unittest.TestCase):
     def test_defaults(self):
-        self.assertEqual(tp.BATCH_SIZE, 15)
-        self.assertEqual(tp.MAX_WORKERS, 5)
-        self.assertEqual(tp.CADENCE_MINUTES, 10)
-        self.assertIn("*/10", tp.SCHEDULER_DEFAULTS["tailoring"]["cron"])
+        self.assertEqual(tp.BATCH_SIZE, 30)  # raised 15 Dec 2026, throughput reverse
+        self.assertEqual(tp.MAX_WORKERS, 10)
+        self.assertEqual(tp.CADENCE_MINUTES, 5)  # halved 15 Dec 2026
+        self.assertIn("*/5", tp.SCHEDULER_DEFAULTS["tailoring"]["cron"])
         self.assertEqual(
-            tp.SCHEDULER_DEFAULTS["submission"]["offset_minutes"], 5)
+            tp.SCHEDULER_DEFAULTS["submission"]["offset_minutes"], 2)
 
     def test_batch_at_least_15_and_parallel(self):
         items = [{"id": i} for i in range(20)]
@@ -35,9 +35,9 @@ class ThroughputTests(unittest.TestCase):
         start = time.monotonic()
         out = tp.run_pass(items, work, claims=tp.ClaimRegistry())
         elapsed = time.monotonic() - start
-        self.assertEqual(len(out["processed"]), 15)
-        self.assertEqual(len(out["queued"]), 5)
-        self.assertLess(elapsed, 0.6)  # 15 x 0.05s serial would be 0.75s
+        self.assertEqual(len(out["processed"]), 20)  # batch 30 since 15 Dec 2026
+        self.assertEqual(len(out["queued"]), 0)
+        self.assertLess(elapsed, 0.6)
         self.assertEqual(len(seen), len(set(seen)))
 
     def test_claim_stops_double_processing(self):
