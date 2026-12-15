@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.12.2](https://img.shields.io/badge/status-v0.12.2-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.13.0](https://img.shields.io/badge/status-v0.13.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -92,8 +92,11 @@ the first hunt until you confirm.
   proof: "Removed from master: nothing."
 - **Uploads your master file, design intact.** Share your CV as PDF
   and Word (DOCX) and both twins are stored as uploaded. Each
-  packet uploads the exact file built from your master, named
-  First-Last-Role-Resume. PDF uploads by default: supported
+  packet uploads the exact file built from your master, named by copying
+  your master filename exactly (same stem, PDF extension). Resume
+  and cover letter submissions are PDF only. Word uploads only when
+  the application page specifically requests Word or DOCX, or states
+  Word is allowed and PDF is refused. PDF uploads by default: supported
   keywords are edited into the words inside your DOCX, styles and
   layout untouched (styles.xml byte-identical, headings verbatim),
   and the tailored DOCX converts to PDF for the upload. The DOCX
@@ -549,7 +552,7 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 93 MCP tools (stdio + Streamable HTTP), 72 workflow actions, 14 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 97 MCP tools (stdio + Streamable HTTP), 76 workflow actions, 14 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
@@ -1056,6 +1059,17 @@ cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
 
+Master cover letter and form guide (v0.13.0): Settings now holds a
+master cover letter beside the master resume, plus an editable
+Application Form Filling Guide. Tailoring changes employer, role and
+ATS slots only; tone, writing style and design format are preserved.
+Every dispatch carries the current guide and its version, and agents
+log the version in evidence, so edits take effect immediately on
+outgoing applications. Submission filenames copy the master stem
+exactly and checklist item 3 hard-fails a renamed file. The ATS
+guidebook lives at docs/playbooks/ats-guidebook.md with editable
+agnostic templates in docs/templates/.
+
 ## Pipeline stall fix (v0.6.8, shipped in v0.7.0)
 
 Four stalls fixed, safety gates unchanged. Absence notes such as
@@ -1141,7 +1155,7 @@ snapshot exports public fields only (title, company, location,
 posting date, apply link), excludes closed, discarded, applied
 and skipped roles, and says "not recorded" for the checked date
 until a recheck exists. Privacy in one page: [docs/PRIVACY.md](docs/PRIVACY.md).
-Tool count is 93.
+Tool count is 97.
 
 
 ## Contributing
@@ -1180,3 +1194,5 @@ requests against `main`.
 
 MIT. See [LICENSE](LICENSE). Use it, fork it, change it. Keep the
 copyright notice.
+
+Header block: a small sender header is added once to the master cover template. Company and date auto-fill per application, no per-application approval. Design otherwise stays as the master.

@@ -559,10 +559,26 @@ def _normalise_accepted(accepted_formats):
     return accepted
 
 
+def master_copied_filename(master, fmt, candidate_name="",
+                           role_title=""):
+    """Submission filename copied from the master stem, exact.
+
+    PDF by default and Word only on a stated Word request, but the
+    stem never changes: master ``Peter-Archibong-PM-Resume-2026.docx``
+    uploads as ``Peter-Archibong-PM-Resume-2026.pdf``. Only a packet
+    with no master at all falls back to a generated clean name.
+    """
+    filename = str((master or {}).get("filename") or "").strip()
+    stem = filename.rsplit(".", 1)[0].strip() if "." in filename else filename
+    if stem:
+        return stem + "." + str(fmt or "pdf").lower()
+    return clean_resume_filename(candidate_name, role_title, fmt)
+
+
 def build_packet_file(masters, keywords=(), candidate_name="",
                       role_title="", accepted_formats=None,
                       allow_text_fallback=False, tailored_text="",
-                      converter=None):
+                      converter=None, word_requested=False):
     """Pick and build the exact CV file a packet uploads.
 
     ``masters`` maps format to {data, sha256, size_bytes, page_count,
@@ -580,8 +596,9 @@ def build_packet_file(masters, keywords=(), candidate_name="",
                keywords_in_file, keywords_for_cover):
         return {
             "data": data,
-            "filename": clean_resume_filename(
-                candidate_name, role_title, fmt) if fmt else "",
+            "filename": master_copied_filename(
+                master, fmt, candidate_name, role_title)
+            if fmt else "",
             "format": fmt,
             "source": source,
             "sha256": sha256_bytes(data) if data else None,
@@ -617,8 +634,10 @@ def build_packet_file(masters, keywords=(), candidate_name="",
             "master_docx_page_count": docx.get("page_count"),
             "master_pdf_page_count": (pdf or {}).get("page_count"),
         }
-        if accepted == ["docx"]:
-            # The form asks for Word/DOCX only: the one DOCX case.
+        if accepted == ["docx"] or word_requested:
+            # PDF only by default. Word uploads only when the page
+            # specifically requests Word/DOCX or states it is allowed
+            # and PDF is refused (word_requested, recorded by agent).
             proof = dict(tailored["proof"], **lineage)
             return result(
                 tailored["data"], "docx", "docx_master_tailored",

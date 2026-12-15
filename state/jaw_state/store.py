@@ -1412,6 +1412,37 @@ class Store:
                 "words": len(text.split()),
                 "note": "Voice matching only. No detector promise."}
 
+    def get_master_cover_letter(self) -> dict:
+        data = self.get_setting("master_cover_letter", {}) or {}
+        return data if isinstance(data, dict) else {"text": str(data)}
+
+    def set_master_cover_letter(self, text: str,
+                                filename: str = "") -> dict:
+        text = str(text or "").strip()
+        data = {"text": text,
+                "filename": str(filename or
+                                "Master-Cover-Letter.docx"),
+                "words": len(text.split()),
+                "sha256": hashlib.sha256(
+                    text.encode()).hexdigest() if text else ""}
+        self.set_setting("master_cover_letter", data)
+        return {**data, "saved": bool(text),
+                "note": "Tailoring preserves tone, style and design; "
+                        "slots only, nothing invented."}
+
+    def get_form_filling_guide(self) -> str:
+        return str(self.get_setting(
+            "application_form_filling_guide", "") or "")
+
+    def set_form_filling_guide(self, text: str) -> dict:
+        text = str(text or "").strip()
+        self.set_setting("application_form_filling_guide", text)
+        return {"saved": bool(text), "words": len(text.split()),
+                "version": hashlib.sha256(
+                    text.encode()).hexdigest()[:12] if text else "",
+                "note": "Effective on the next dispatch; agents log "
+                        "the guide version in evidence."}
+
     def get_submit_mode(self) -> str:
         return self.get_setting("submit_mode", "packet_review")
 

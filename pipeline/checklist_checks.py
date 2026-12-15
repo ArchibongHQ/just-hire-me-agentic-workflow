@@ -863,6 +863,17 @@ def master_cv_file_check(masters=None, packet_file=None,
                         "cause, so the degraded conversion was "
                         "rejected and the exact PDF master "
                         "uploads instead")
+    if master is not None and fmt in ("pdf", "docx"):
+        master_name = str(master.get("filename") or "")
+        stem = master_name.rsplit(".", 1)[0] if "." in master_name \
+            else master_name
+        expected = stem + "." + fmt if stem else ""
+        if expected and packet_file.get("filename") != expected:
+            failures.append(
+                "submission filename must copy the master filename: "
+                f"expected {expected}, packet carries "
+                f"{packet_file.get('filename') or 'none'}; rebuild "
+                "the packet file from the master")
     if not packet_file.get("sha256"):
         failures.append("packet CV file hash not recorded")
     detail = "; ".join(failures + warnings) or (
