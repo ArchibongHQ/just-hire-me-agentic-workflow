@@ -96,7 +96,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.13.1"
+SERVER_VERSION = "0.13.2"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -3439,7 +3439,8 @@ def tool_send_heartbeat(ctx, args):
 # agent can read the preset and evaluate a role against it, and can
 # never turn it on. When ON, drive_workflow auto-approves fitting
 # roles with parameter-match proof in the audit log, then the normal
-# tailor and send passes run under the same caps and checklist.
+# tailor and send passes run under the per-site hourly pace and
+# checklist. There is no daily application cap or ceiling.
 
 def _automatic_approvals_today(ctx) -> int:
     today = now_utc().date().isoformat()
@@ -3486,13 +3487,12 @@ def _is_duplicate(ctx, job) -> bool:
 
 
 def evaluate_preset(ctx, job, submissions_today=None):
+    # submissions_today is accepted for older callers and ignored:
+    # there is no daily application cap or ceiling.
     module = _pipeline_module("auto_apply")
     preset = ctx.automatic_applications()
-    if submissions_today is None:
-        submissions_today = _automatic_approvals_today(ctx)
     return module.evaluate_automatic_application(
         preset, job,
-        submissions_today=submissions_today,
         host_starts_last_hour=_host_starts_last_hour(ctx, job),
         duplicate=_is_duplicate(ctx, job))
 
@@ -3537,10 +3537,11 @@ def tool_set_automatic_applications(ctx, args):
                else "OFF by the user")
             + f": fit >= {preset.fit_threshold:g}, rings "
             + ", ".join(preset.rings)
-            + f", daily limit {preset.daily_limit}",
+            + ", no daily application cap",
             metadata={"automatic_applications": stored})
     return {"automatic_applications": stored,
-            "note": "Preset saved. Caps, the 16-item checklist, "
+            "note": "Preset saved. No daily application cap; the "
+                    "per-site hourly pace, the 16-item checklist, "
                     "LinkedIn hunt-only, no duplicates and the "
                     "CAPTCHA stop still apply to every send."}
 
@@ -3605,8 +3606,7 @@ def auto_approve_pass(ctx):
         normalise_ring(j.get("ring")), 9), str(j.get("id"))))
     for job in candidates:
         evaluated += 1
-        decision = evaluate_preset(
-            ctx, job, submissions_today=today_count)
+        decision = evaluate_preset(ctx, job)
         if not decision.auto_approved:
             continue
         key = (job_company(job).casefold(),
@@ -3628,8 +3628,9 @@ def auto_approve_pass(ctx):
             "evaluated": evaluated,
             "auto_approved_today": today_count,
             "note": "Each auto-approval carries parameter-match "
-                    "proof in the audit log. Tailoring and sending "
-                    "still run caps and the 16-item checklist."}
+                    "proof in the audit log. No daily application "
+                    "cap; tailoring and sending still run the "
+                    "per-site hourly pace and the 16-item checklist."}
 
 
 # -- per-application dispatch drivers -------------------------------------
@@ -6185,8 +6186,9 @@ TOOLS = [
      "(fit_threshold, rings, allowed_eligibility, "
      "require_whitelist_match, whitelist, blacklist, "
      "salary_floor_amount/currency/period, allowed_countries, "
-     "blocked_countries, daily_limit). Default OFF. Nobody enables "
-     "it for the user; caps, checklist, LinkedIn hunt-only, no "
+     "blocked_countries). No daily application cap or ceiling "
+     "exists. Default OFF. Nobody enables it for the user; the "
+     "per-site hourly pace, checklist, LinkedIn hunt-only, no "
      "duplicates and the CAPTCHA stop still apply when ON.",
      _schema({**_USER, "settings": {"type": "object"}},
              ["user_token", "user_initiated"]),

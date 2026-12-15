@@ -1473,7 +1473,6 @@ class Store:
         "salary_floor_period": "",
         "allowed_countries": [],
         "blocked_countries": [],
-        "daily_limit": 20,
         "enabled_at": None,
         "enabled_by": None,
     }
@@ -1483,6 +1482,8 @@ class Store:
         merged = dict(self.AUTOMATIC_APPLICATIONS_DEFAULT)
         if isinstance(stored, dict):
             merged.update(stored)
+        # No daily application cap: a legacy stored key is dropped.
+        merged.pop("daily_limit", None)
         merged["enabled"] = merged.get("enabled") is True
         return merged
 
@@ -1492,6 +1493,7 @@ class Store:
                              "must be an object")
         merged = dict(self.AUTOMATIC_APPLICATIONS_DEFAULT)
         merged.update(settings)
+        merged.pop("daily_limit", None)
         merged["enabled"] = merged.get("enabled") is True
         self.set_setting("automatic_applications", merged)
         return merged

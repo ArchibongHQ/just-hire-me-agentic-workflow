@@ -26,20 +26,20 @@ def opted_in(level="L3", **kwargs):
 
 
 class ConsentTests(unittest.TestCase):
-    def test_defaults_disabled_l1_min80_limit5(self):
+    def test_defaults_disabled_l1_min80_no_daily_cap(self):
         consent = AutoApplyConsent()
         self.assertFalse(consent.enabled)
         self.assertEqual(consent.level, AutonomyLevel.L1)
         self.assertEqual(consent.min_fit, 80)
-        self.assertEqual(consent.daily_limit, 5)
+        self.assertFalse(hasattr(consent, "daily_limit"))
         self.assertIsNone(consent.confirmation_timestamp)
 
-    def test_daily_limit_range_1_to_20(self):
-        for bad in (0, 21, -1):
-            with self.assertRaises(ValueError):
-                AutoApplyConsent(daily_limit=bad)
-        AutoApplyConsent(daily_limit=1)
-        AutoApplyConsent(daily_limit=20)
+    def test_no_daily_limit_parameter(self):
+        # Removed 15 Dec 2026: no daily application cap or ceiling.
+        with self.assertRaises(TypeError):
+            AutoApplyConsent(daily_limit=5)
+        legacy = AutoApplyConsent.from_dict({"daily_limit": 5})
+        self.assertNotIn("daily_limit", legacy.to_dict())
 
     def test_opt_in_requires_explicit_flag_token_timestamp(self):
         base = dict(level="L2", token=TOKEN,
@@ -92,14 +92,12 @@ class ConsentTests(unittest.TestCase):
         self.assertTrue(allowed.allowed)
         self.assertEqual(allowed.approval_basis, "user_approved_role")
 
-    def test_never_silent_token_fit_limit_expiry_linkedin(self):
+    def test_never_silent_token_fit_expiry_linkedin(self):
         consent = opted_in()
         cases = [
             (dict(presented_token=None), CANDIDATE, "user_token"),
             (dict(presented_token=TOKEN), {**CANDIDATE, "fit_score": 79},
              "fit_below_minimum"),
-            (dict(presented_token=TOKEN, submissions_today=5),
-             CANDIDATE, "daily_limit_reached"),
             (dict(presented_token=TOKEN),
              {**CANDIDATE, "apply_url": "https://www.linkedin.com/jobs/1"},
              "linkedin_hunt_only"),

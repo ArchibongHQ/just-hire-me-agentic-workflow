@@ -36,13 +36,13 @@ helpers a runner may call before navigating, clicking, or finishing.
 | Level | Meaning | Gate |
 |---|---|---|
 | L1 (default) | Approve-each: user approves every role and packet | Auto-apply disabled |
-| L2 | Auto-submit roles the user already approved individually | Explicit opt-in + user token + confirmation timestamp, min fit (default 80), daily limit (default 5, range 1-20), checklist |
+| L2 | Auto-submit roles the user already approved individually | Explicit opt-in + user token + confirmation timestamp, min fit (default 80), checklist. No daily application cap or ceiling |
 | L3 | Auto-apply to roles at/above min fit within the opt-in scope | Same as L2; the recorded opt-in is the approval, never inferred |
 
 ```python
 from pipeline import AutoApplyConsent, evaluate_auto_apply, CHECKLIST_ITEMS
 
-consent = AutoApplyConsent()  # disabled, L1, min fit 80, limit 5/day
+consent = AutoApplyConsent()  # disabled, L1, min fit 80, no daily cap
 
 # Only when the user explicitly opts in (token shown once, hash stored):
 consent = AutoApplyConsent.opt_in(
@@ -72,7 +72,7 @@ Revoking is always allowed and needs no token:
 | `email_apply.py` | Email application draft builder: body is the full cover letter from the writing builder, subject "Application: <Role> - <Name>" unless the job description dictates one; SMTP send only with user approval + timestamp + token, and refuses a body that fails the cover-letter structure gate (mockable factory) |
 | `tiers.py` | Clean/conditional/handoff tier table by ATS host (Workable is clean, like Greenhouse, Lever and Ashby), blocker upgrade to handoff, handoff record packet (dict + markdown) |
 | `handoff_discard.py` | Needs-handoff roles discarded, not parked: discard with reason, digest lines, sitting totals that never count discarded, never-resubmit guard |
-| `auto_apply.py` | Automatic-applications toggle and preset (DEFAULT OFF): fit, rings, eligibility, whitelist/blacklist, salary floor, country rules, caps, checklist, LinkedIn hunt-only, no duplicates, CAPTCHA stop; parameter match proof and audit record per auto-approval |
+| `auto_apply.py` | Automatic-applications toggle and preset (DEFAULT OFF): fit, rings, eligibility, whitelist/blacklist, salary floor, country rules, per-site hourly pace (no daily cap), checklist, LinkedIn hunt-only, no duplicates, CAPTCHA stop; parameter match proof and audit record per auto-approval |
 | `queue_triage.py` | Mutually exclusive queue counts: submittable now headlines, caps-deferred with 5-per-hour-per-site ETA and cap-free time, knockout awaiting review, writing/eligibility, duplicate, LinkedIn hunt; heal queue covers the ready stage; needs-handoff counted once as discard candidates, discarded excluded everywhere; applied today kept apart from attempts started today; in flight and oldest age per queue |
 | `receipts.py` | Screenshot receipt helper + spec: image plus JSON sidecar, failure recorded, never raised |
 | `guards.py` | Actuator guards: dangerous-click regex, SSRF guard, monotonic deadline, DOM-ready check |
@@ -92,8 +92,9 @@ Revoking is always allowed and needs no token:
    is the kept record, not a manual queue.
 2. Take the per-user lock (`locking.user_serialization_lock` and/or
    `FileUserLock`) so one user never submits twice at once.
-3. Evaluate consent (`consent.evaluate_auto_apply`) with today's
-   count from the audit trail. Denied means stop and name the reasons.
+3. Evaluate consent (`consent.evaluate_auto_apply`). There is no
+   daily application cap, so no daily count gates the send. Denied
+   means stop and name the reasons.
 4. Guard the actuator (`guards.assert_safe_url`, `Deadline`,
    `assert_dom_ready`, `assert_safe_click` per click).
 5. Preflight the form snapshot (`preflight.preflight_form`). Any

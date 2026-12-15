@@ -20,7 +20,7 @@ Only the user's own tap or message may invoke them.
 | `promotefrommanualbrowse` | Move one manual-browse role (ring 3, unknown, stale) into the approval queue. Does not approve it. | role id |
 | `updatepacket` | User edits a packet still at "ready". Editing an approved packet returns it to "ready" for re-approval. | packet id, edited resume and/or cover letter |
 | `setallowtextfallback` | User consent for a labelled text fallback when no master CV file is held. DEFAULT OFF. Nobody enables it for the user. With a master file held it changes nothing: packets upload the file built from the master. | allowed boolean |
-| `setautomaticaapplications` | Turn the automatic-applications toggle on or off and edit its preset parameters (fit threshold, rings, eligibility, whitelist/blacklist, salary floor, country rules, daily limit). DEFAULT OFF. Nobody enables it for the user. ON, fitting roles auto-tailor and apply; caps, the 16-item checklist, LinkedIn hunt-only, no duplicates and the CAPTCHA stop still apply, and every auto-approval is audit-logged with parameter match proof. | settings object |
+| `setautomaticaapplications` | Turn the automatic-applications toggle on or off and edit its preset parameters (fit threshold, rings, eligibility, whitelist/blacklist, salary floor, country rules). There is no daily application cap or ceiling. DEFAULT OFF. Nobody enables it for the user. ON, fitting roles auto-tailor and apply; the per-site hourly pace (5 starts per hour per site), the 16-item checklist, LinkedIn hunt-only, no duplicates and the CAPTCHA stop still apply, and every auto-approval is audit-logged with parameter match proof. | settings object |
 
 ## Read actions
 
