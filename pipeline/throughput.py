@@ -20,24 +20,24 @@ from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-BATCH_SIZE = 15
-MAX_WORKERS = 5
-CADENCE_MINUTES = 10
+BATCH_SIZE = 30
+MAX_WORKERS = 10
+CADENCE_MINUTES = 5
 PASS_TIMEOUT_SECONDS = 480
 
 SCHEDULER_DEFAULTS = {
     "tailoring": {
-        "cron": "*/10 8-20 * * *",
+        "cron": "*/5 8-20 * * *",
         "batch_size": BATCH_SIZE,
         "max_workers": MAX_WORKERS,
         "cadence_minutes": CADENCE_MINUTES,
     },
     "submission": {
-        "cron": "5,15,25,35,45,55 8-20 * * *",
+        "cron": "2,7,12,17,22,27,32,37,42,47,52,57 8-20 * * *",
         "batch_size": BATCH_SIZE,
         "max_workers": MAX_WORKERS,
         "cadence_minutes": CADENCE_MINUTES,
-        "offset_minutes": 5,
+        "offset_minutes": 2,
     },
 }
 
@@ -242,3 +242,27 @@ def queue_metrics(queued_items, completed_at=(), *, now=None,
         "eta_at": ((now_dt + timedelta(hours=eta_hours)).isoformat()
                    if eta_hours is not None else None),
     }
+
+
+def capacity_plan(*, arrivals_per_hour, service_minutes, backlog=0,
+                  drain_hours=24, headroom=1.5):
+    """Workers needed so clearing beats arrivals and drains backlog.
+
+    Peter, 15 Dec 2026: hunts added faster than submissions cleared;
+    reverse it. Workers are sized with headroom over arrival rate
+    plus backlog spread over ``drain_hours``. Per-site pace and the
+    checklist still gate every application; this sizes parallelism,
+    it never waives a guard and there is no daily cap.
+    """
+    import math
+    per_worker = 60.0 / max(1.0, float(service_minutes))
+    needed_rate = float(arrivals_per_hour) * headroom + (
+        float(backlog) / max(1.0, float(drain_hours)))
+    workers = max(1, math.ceil(needed_rate / per_worker))
+    clear = workers * per_worker
+    return {"workers": workers, "clear_per_hour": clear,
+            "arrivals_per_hour": float(arrivals_per_hour),
+            "backlog": int(backlog),
+            "eta_hours": (float(backlog) / max(0.01, clear - float(arrivals_per_hour)))
+            if clear > arrivals_per_hour else None,
+            "reversed": clear > float(arrivals_per_hour)}

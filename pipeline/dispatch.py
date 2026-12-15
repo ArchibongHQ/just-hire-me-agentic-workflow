@@ -36,7 +36,7 @@ except ImportError:  # pipeline package imported as top-level modules
     from form_guide import form_guide_instruction
 
 SITE_CAP_PER_HOUR = 5
-MAX_RUNNING_CEILING = 5
+MAX_RUNNING_CEILING = 10
 
 
 def _parse_dt(value):
@@ -87,6 +87,49 @@ def concurrency_cap(max_running=None, cpu_count=None, load1=None):
             "ceiling": MAX_RUNNING_CEILING}
 
 
+
+RING_ORDER = {"ring1": 0, "ring2": 1, "ring3": 2, "unknown": 3}
+
+def _priority_key(record):
+    ring = str(record.get("freshness_ring") or record.get("ring") or "unknown").lower()
+    fit = record.get("fit_score", record.get("fit", 0)) or 0
+    queued = _parse_dt(record.get("queued_at") or record.get("created_at"))
+    return (RING_ORDER.get(ring, 3), -float(fit),
+            queued.timestamp() if queued else float("inf"))
+
+def status_label(record):
+    """Live status wording. Auto-approved is never awaiting approval."""
+    status = str(record.get("status") or "").lower()
+    if record.get("auto_approved") or status in ("approved", "packet_approved", "ready", "ready_to_submit"):
+        return "auto-approved" if record.get("auto_approved") else "approved"
+    if status in ("pending", "discovered", "review"):
+        return "awaiting approval"
+    return status or "unknown"
+
+def checklist_at_approval(packet, run_checklist):
+    """Run the 16-item checklist the moment a packet is approved.
+
+    Supabase sat queued with checklist not yet run (15 Dec 2026).
+    Approval now carries the checklist result, so dispatch only ever
+    sees passed packets or an explicit block with exact items.
+    """
+    result = run_checklist(packet) or {}
+    passed = bool(result.get("passed"))
+    return {**packet,
+            "checklist_status": "passed" if passed else "blocked",
+            "checklist_items": result.get("items", []),
+            "dispatch_ready": passed}
+
+def refill_dispatch(records, *, running=0, completed=0, **plan_kwargs):
+    """Refill every free agent slot the moment work completes.
+
+    ``running`` is agents running before ``completed`` finished.
+    The planner then fills cap minus still-running, in priority
+    order, so slots never sit idle while queued work exists.
+    """
+    still = max(0, int(running or 0) - int(completed or 0))
+    return plan_dispatch(records, running=still, **plan_kwargs)
+
 def plan_dispatch(records, site_starts=None, *, now=None,
                   max_running=None, cpu_count=None, load1=None,
                   running=0):
@@ -113,7 +156,7 @@ def plan_dispatch(records, site_starts=None, *, now=None,
     assignments = []
     dispatched = queued = waiting = 0
     wait_reasons = {}
-    for record in records or []:
+    for record in sorted(records or [], key=_priority_key):
         job_id = record.get("job_id", record.get("id"))
         if job_id in seen:
             duplicates.append(job_id)
@@ -136,6 +179,23 @@ def plan_dispatch(records, site_starts=None, *, now=None,
                 "status": record.get("status"),
                 "wait_reason": record.get("wait_reason") or "",
                 "eta_at": record.get("eta_at")})
+            continue
+        if record.get("checklist_status") in ("not_run", "pending", None) and "checklist_status" in record:
+            assignments.append({
+                "job_id": job_id, "site": site_of(record),
+                "status": "checklist_pending",
+                "wait_reason": "checklist runs at approval before dispatch",
+                "eta_at": None})
+            queued += 1
+            wait_reasons["checklist_pending"] = wait_reasons.get("checklist_pending", 0) + 1
+            continue
+        if record.get("checklist_status") == "blocked":
+            waiting += 1
+            assignments.append({
+                "job_id": job_id, "site": site_of(record),
+                "status": "waiting",
+                "wait_reason": record.get("wait_reason") or "checklist blocked",
+                "eta_at": None})
             continue
         site = site_of(record)
         recent = starts.setdefault(site, [])
