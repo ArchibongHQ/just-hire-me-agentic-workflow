@@ -11,54 +11,47 @@ import copy
 PRESETS = {
     "focused_search": {
         "description": "Few roles, high bar. Quality over volume.",
-        "targeting": {"min_fit": 70, "daily_cap": 5,
-                      "rings": ["ring1", "ring2"]},
+        "targeting": {"min_fit": 70, "rings": ["ring1", "ring2"]},
         "digest_per_day": 1, "automation_level": "approve_each",
     },
     "fresh_and_fast": {
         "description": "Freshness first: apply early while postings are "
                        "new, still approve-each.",
-        "targeting": {"min_fit": 55, "daily_cap": 15,
-                      "rings": ["ring1", "ring2"]},
+        "targeting": {"min_fit": 55, "rings": ["ring1", "ring2"]},
         "digest_per_day": 3, "automation_level": "approve_each",
     },
     "remote_first": {
         "description": "Remote roles only, worldwide eligibility "
                        "preferred; user sets locations and comp floor.",
-        "targeting": {"min_fit": 60, "daily_cap": 10,
-                      "work_modes": ["remote"],
+        "targeting": {"min_fit": 60, "work_modes": ["remote"],
                       "rings": ["ring1", "ring2"]},
         "digest_per_day": 2, "automation_level": "approve_each",
     },
     "relocation_sponsorship": {
         "description": "Roles offering relocation and visa sponsorship; "
                        "evidence checklist playbook applies.",
-        "targeting": {"min_fit": 60, "daily_cap": 8,
-                      "eligibility": ["relocation_sponsorship"],
+        "targeting": {"min_fit": 60, "eligibility": ["relocation_sponsorship"],
                       "rings": ["ring1", "ring2"]},
         "digest_per_day": 2, "automation_level": "approve_each",
     },
     "paid_internship": {
         "description": "Paid internships and early-career roles. Unpaid "
                        "postings are screened out by the quality gate.",
-        "targeting": {"min_fit": 50, "daily_cap": 10,
-                      "require_pay_stated": True,
+        "targeting": {"min_fit": 50, "require_pay_stated": True,
                       "rings": ["ring1", "ring2"]},
         "digest_per_day": 2, "automation_level": "approve_each",
     },
     "career_switch": {
         "description": "Adjacent-role switch: stretch band allowed, "
                        "proof-fit evidence carries the packet.",
-        "targeting": {"min_fit": 45, "daily_cap": 8,
-                      "allow_stretch": True,
+        "targeting": {"min_fit": 45, "allow_stretch": True,
                       "rings": ["ring1", "ring2"]},
         "digest_per_day": 1, "automation_level": "approve_each",
     },
     "manual_browse_review": {
         "description": "Slow lane: older postings reviewed one at a "
                        "time, never bulk-approved.",
-        "targeting": {"min_fit": 65, "daily_cap": 3,
-                      "rings": ["ring3"]},
+        "targeting": {"min_fit": 65, "rings": ["ring3"]},
         "digest_per_day": 1, "automation_level": "approve_each",
     },
 }
@@ -88,6 +81,8 @@ def apply_preset(profile, name):
     merged = dict(preset)
     targeting = dict(preset.get("targeting") or {})
     targeting.update(profile.get("targeting") or {})
+    # No daily application cap: a legacy key never carries through.
+    targeting.pop("daily_cap", None)
     merged["targeting"] = targeting
     for key, value in profile.items():
         if key != "targeting":

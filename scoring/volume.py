@@ -1,13 +1,14 @@
-"""Volume cap by fit, and outcome tracking.
+"""Selection by fit, and outcome tracking.
 
-Applying to everything dilutes quality and burns the user's review
-time. Selection takes the best-fitting roles first under a daily
-cap, with optional per-band caps (for example, few stretch roles)
-and a per-company cap. Everything not selected is returned as
-deferred with a reason, capped roles wait, they do not vanish.
+There is no daily application cap or ceiling: selection takes every
+role at or above the minimum fit, best-fitting first. Optional
+per-band caps (for example, few stretch roles) and a per-company cap
+remain user-set targeting choices. Everything not selected is
+returned as deferred with a reason; deferred roles wait, they do
+not vanish. A legacy ``daily_cap`` config key is ignored.
 
 Outcome tracking summarises what happened by fit band and channel,
-so caps and weights can be tuned from evidence.
+so targeting and weights can be tuned from evidence.
 """
 
 from __future__ import annotations
@@ -15,19 +16,16 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Optional
 
-DEFAULT_DAILY_CAP = 20
-
-
 def select_by_fit(scored: list, config: Optional[dict] = None) -> dict:
     """Pick today's roles from scored entries.
 
     Each entry needs ``fit_score`` (or ``fit``/``score``) and may
     carry ``band``, ``company`` and ``age_days``. Config:
-    ``daily_cap``, ``min_fit``, ``band_caps`` ({band: max}),
-    ``per_company_cap``. Ordering: fit desc, then fresher first.
+    ``min_fit``, ``band_caps`` ({band: max}), ``per_company_cap``.
+    No daily cap exists; a legacy ``daily_cap`` key is ignored.
+    Ordering: fit desc, then fresher first.
     """
     config = config or {}
-    daily_cap = int(config.get("daily_cap", DEFAULT_DAILY_CAP))
     min_fit = float(config.get("min_fit", 0))
     band_caps = dict(config.get("band_caps") or {})
     per_company = config.get("per_company_cap")
@@ -56,8 +54,6 @@ def select_by_fit(scored: list, config: Optional[dict] = None) -> dict:
         company = str(entry.get("company") or "").strip().lower()
         if fit < min_fit:
             reason = f"fit {fit:g} below minimum {min_fit:g}"
-        elif len(selected) >= daily_cap:
-            reason = f"daily cap {daily_cap} reached"
         elif band in band_caps and band_counts[band] >= int(band_caps[band]):
             reason = f"band cap for {band} reached"
         elif per_company and company and \
@@ -70,8 +66,7 @@ def select_by_fit(scored: list, config: Optional[dict] = None) -> dict:
                 company_counts[company] += 1
             continue
         deferred.append({"entry": entry, "reason": reason})
-    return {"selected": selected, "deferred": deferred,
-            "daily_cap": daily_cap}
+    return {"selected": selected, "deferred": deferred}
 
 
 def outcome_summary(records: list) -> dict:

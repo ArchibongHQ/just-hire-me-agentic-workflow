@@ -95,6 +95,9 @@ class AutomaticApplicationsToolTest(AddendumCase):
                          "rings": ["ring1", "ring2"],
                          "daily_limit": 5}, **USER})
         self.assertTrue(saved["automatic_applications"]["enabled"])
+        # Legacy daily_limit input is dropped, never enforced.
+        self.assertNotIn("daily_limit",
+                         saved["automatic_applications"])
         self.assertEqual(
             saved["automatic_applications"]["enabled_by"], "user")
         evaluation = self.ok("evaluate_automatic_application",

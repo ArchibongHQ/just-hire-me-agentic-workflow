@@ -2307,9 +2307,8 @@ blocks)</label>
 <label>Blocked countries (comma separated)</label>
 <input name="blocked_countries"
  value="{esc(', '.join(preset.get('blocked_countries') or []))}">
-<label>Daily limit for automatic applications</label>
-<input name="daily_limit" value="{esc(preset.get('daily_limit', 20))}"
- inputmode="numeric">
+<div class="meta">There is no daily application cap or ceiling.
+The per-site pace of 5 starts per hour still applies.</div>
 <br><button>Save automatic applications</button></form></div>
 
 <div class="card"><h3>Submission alerts</h3>
@@ -2517,7 +2516,6 @@ you would accept.</div>
                 form.get("salary_floor_period", [""])[0].strip(),
             "allowed_countries": split("allowed_countries"),
             "blocked_countries": split("blocked_countries"),
-            "daily_limit": number("daily_limit", int) or 20,
             "enabled_at": current.get("enabled_at"),
             "enabled_by": current.get("enabled_by"),
         }

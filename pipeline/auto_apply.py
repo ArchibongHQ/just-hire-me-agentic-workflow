@@ -12,8 +12,9 @@ turns it on, and turning it off is always allowed.
   approval. The preset is the approval, recorded when the user
   turned the toggle on. It is never inferred from behaviour.
 
-What the toggle never waives, ON or OFF: submission caps (per site
-per hour and the preset daily limit), the 16-item pre-submission
+What the toggle never waives, ON or OFF: the per-site hourly pace
+(5 starts per hour per site; there is no daily application cap or
+ceiling), the 16-item pre-submission
 checklist, LinkedIn hunt-only, no duplicates, the CAPTCHA stop (a
 handoff outcome, which discards the role), country-restricted
 eligibility, and the discarded-role guard.
@@ -53,8 +54,6 @@ DEFAULT_ELIGIBILITY = (
 )
 DEFAULT_RINGS = ("ring1", "ring2")
 DEFAULT_FIT_THRESHOLD = 80.0
-DEFAULT_DAILY_LIMIT = 20
-MAX_DAILY_LIMIT = 100
 HOST_CAP_PER_HOUR = 5
 
 
@@ -87,7 +86,6 @@ class AutomaticApplications:
     salary_floor_period: str = ""
     allowed_countries: tuple = ()
     blocked_countries: tuple = ()
-    daily_limit: int = DEFAULT_DAILY_LIMIT
     enabled_at: str | None = None
     enabled_by: str | None = None
 
@@ -141,15 +139,14 @@ class AutomaticApplications:
             c for c in _str_list(self.allowed_countries, "allowed_countries"))
         self.blocked_countries = tuple(
             c for c in _str_list(self.blocked_countries, "blocked_countries"))
-        self.daily_limit = int(self.daily_limit)
-        if not 1 <= self.daily_limit <= MAX_DAILY_LIMIT:
-            raise ValueError(
-                f"daily_limit must be between 1 and {MAX_DAILY_LIMIT}")
 
     @classmethod
     def from_dict(cls, data) -> "AutomaticApplications":
         """Build from stored settings. Missing data means OFF."""
         data = dict(data or {})
+        # Legacy key: there is no daily application cap. A stored
+        # daily_limit from an older version is dropped, never enforced.
+        data.pop("daily_limit", None)
         aliases = {
             "fit_min": "fit_threshold", "min_fit": "fit_threshold",
             "eligibility": "allowed_eligibility",
@@ -182,7 +179,6 @@ class AutomaticApplications:
             "salary_floor_period": self.salary_floor_period,
             "allowed_countries": list(self.allowed_countries),
             "blocked_countries": list(self.blocked_countries),
-            "daily_limit": self.daily_limit,
             "enabled_at": self.enabled_at,
             "enabled_by": self.enabled_by,
         }
@@ -284,6 +280,8 @@ def evaluate_automatic_application(settings, job, *, checklist=None,
     that evaluate before tailoring omit it and the send path still
     runs the full checklist. Every parameter checked lands in
     ``parameter_match`` as proof, pass or fail.
+    ``submissions_today`` is accepted for older callers and ignored:
+    there is no daily application cap or ceiling.
     """
     preset = (settings if isinstance(settings, AutomaticApplications)
               else AutomaticApplications.from_dict(settings))
@@ -411,10 +409,6 @@ def evaluate_automatic_application(settings, job, *, checklist=None,
           "duplicate_application")
     check("captcha", "no CAPTCHA", bool(captcha_present),
           not captcha_present, "captcha_stop_handoff_discard")
-    check("daily_limit", f"< {preset.daily_limit} today",
-          int(submissions_today),
-          int(submissions_today) < preset.daily_limit,
-          "daily_limit_reached")
     check("host_cap", f"< {HOST_CAP_PER_HOUR} starts/hour/site",
           int(host_starts_last_hour),
           int(host_starts_last_hour) < HOST_CAP_PER_HOUR,

@@ -94,8 +94,9 @@ a shipped default.
   never inferred from behaviour. Every auto-approval is
   audit-logged with its parameter match proof: each parameter,
   what the preset required, what the role showed, and that it
-  passed. What the toggle never waives: submission caps (5 starts
-  per hour per site, plus the preset daily limit), the 16-item
+  passed. There is no daily application cap or ceiling. What the
+  toggle never waives: the per-site hourly pace (5 starts per hour
+  per site), the 16-item
   checklist, LinkedIn hunt-only, no duplicates, country-restricted
   eligibility, and the CAPTCHA stop.
 - Needs-handoff roles are discarded, not parked. A handoff outcome
@@ -508,13 +509,15 @@ and the U+2014 and U+2013 counts end at zero.
   this consent: DEFAULT OFF, preset parameters editable in
   Settings (fit threshold, rings, eligibility, whitelist and
   blacklist, salary floor with currency and period, allowed and
-  blocked countries, daily limit). Only the user's own action
+  blocked countries). There is no daily application cap or
+  ceiling, and no preset field for one. Only the user's own action
   turns it on. An import of the user's own bundle carries the
   preset but never the ON state.
 - Auto-submit of roles the user already approved (L2), or
   auto-apply inside an agreed scope (L3), exists only with the
-  user's explicit opt-in: user token, consent timestamp, minimum
-  fit, and a daily limit, all recorded. The recorded opt-in is the
+  user's explicit opt-in: user token, consent timestamp and
+  minimum fit, all recorded. No daily cap is part of the consent.
+  The recorded opt-in is the
   approval; it is never inferred from behaviour.
 - The 16-item checklist is default-deny at every level: a missing,
   partial, or failed checklist blocks the send. LinkedIn apply URLs

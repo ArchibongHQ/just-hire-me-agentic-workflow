@@ -166,7 +166,6 @@ def targeting_automation_panel(profile=None, settings=None):
             "min_fit": merged.get("min_fit")
             or merged.get("fit_threshold"),
             "comp_floor": merged.get("comp_floor"),
-            "daily_cap": merged.get("daily_cap"),
         },
         "automation": {
             "level_requested": level,

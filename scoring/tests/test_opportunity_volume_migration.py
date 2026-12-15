@@ -88,18 +88,20 @@ class VolumeTests(unittest.TestCase):
         {"fit_score": 30, "band": "weak", "company": "D", "age_days": 1},
     ]
 
-    def test_cap_min_fit_and_deferred_reasons(self):
+    def test_no_daily_cap_min_fit_and_deferred_reasons(self):
+        # Legacy daily_cap is ignored: no daily application ceiling.
         result = select_by_fit(self.ENTRIES,
                                {"daily_cap": 2, "min_fit": 45})
         self.assertEqual([e["fit_score"] for e in result["selected"]],
-                         [90, 85])
+                         [90, 85, 70, 50])
         reasons = " ".join(d["reason"] for d in result["deferred"])
-        self.assertIn("daily cap", reasons)
+        self.assertNotIn("daily cap", reasons)
         self.assertIn("below minimum", reasons)
+        self.assertNotIn("daily_cap", result)
 
     def test_band_and_company_caps(self):
         result = select_by_fit(self.ENTRIES,
-                               {"daily_cap": 10, "per_company_cap": 1,
+                               {"per_company_cap": 1,
                                 "band_caps": {"stretch": 0}})
         self.assertEqual([e["company"] for e in result["selected"]],
                          ["A", "B", "D"])

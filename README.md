@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.13.0](https://img.shields.io/badge/status-v0.13.1-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.13.2](https://img.shields.io/badge/status-v0.13.2-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -233,8 +233,9 @@ the first hunt until you confirm.
   blacklist, salary floor, country rules; all editable) are
   auto-tailored and applied without per-role approval, and every
   auto-approval is audit-logged with its parameter match proof.
-  Caps, the 16-item checklist, LinkedIn hunt-only, no duplicates
-  and the CAPTCHA stop still apply. OFF, you approve every role
+  There is no daily application cap or ceiling. The per-site pace
+  of 5 starts per hour, the 16-item checklist, LinkedIn hunt-only,
+  no duplicates and the CAPTCHA stop still apply. OFF, you approve every role
   yourself, exactly as before. Nobody enables it for you.
 - **Matches your resume against aggregator lanes** (`providers/`):
   one interface per capability (jobs, salary, people, posts), many
@@ -838,7 +839,9 @@ These do not bend per agent. Full text in RULEBOOK.md.
    digest, out of every active queue, never resubmitted.
 6. **No duplicate applications.** Dedupe by canonical URL and by
    company plus title; applied roles never list as new.
-7. **Rate caps hold.** At most 5 applications per hour per site.
+7. **No daily application cap.** There is no daily ceiling on
+   applications. The per-site pace holds: at most 5 applications
+   per hour per site.
 8. **Knockout answers are never guessed.** The answer bank speaks
    word for word; anything ambiguous stops for the user.
 9. **Secrets stay out of chat, code, and git.** Environment or vault
@@ -1064,6 +1067,14 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+No daily application cap (v0.13.2): the daily limit is removed
+everywhere. The automatic-applications preset, the consent ladder,
+volume selection and campaign presets carry no daily cap or ceiling,
+Settings has no daily-limit field, and a legacy stored daily_limit
+or daily_cap key is dropped and ignored, never enforced. The
+per-site pace of 5 starts per hour per site, the 16-item checklist,
+the duplicate guard and the CAPTCHA stop still apply.
 
 Master cover letter and form guide (v0.13.0): Settings now holds a
 master cover letter beside the master resume, plus an editable

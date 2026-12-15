@@ -25,9 +25,6 @@ from enum import Enum
 from urllib.parse import urlparse
 
 DEFAULT_MIN_FIT = 80
-DEFAULT_DAILY_LIMIT = 5
-MIN_DAILY_LIMIT = 1
-MAX_DAILY_LIMIT = 20
 
 # The 16 pre-submission checklist items (short names; see the rulebook
 # for the full wording). Default-deny means every one must be present
@@ -66,11 +63,12 @@ class AutonomyLevel(str, Enum):
             "L1": "Approve-each: the user approves every role and packet. "
                   "Automation never submits on its own.",
             "L2": "Auto-submit: automation may submit only roles the user "
-                  "already approved individually, within the daily limit.",
+                  "already approved individually. There is no daily "
+                  "application cap.",
             "L3": "Auto-apply: automation may apply to roles at or above "
-                  "the minimum fit, within the daily limit, under the "
-                  "user's recorded opt-in. The opt-in is the approval; "
-                  "it is never inferred.",
+                  "the minimum fit, under the user's recorded opt-in. "
+                  "There is no daily application cap. The opt-in is "
+                  "the approval; it is never inferred.",
         }[self.value]
 
 
@@ -116,7 +114,6 @@ class AutoApplyConsent:
     enabled: bool = False
     level: AutonomyLevel = AutonomyLevel.L1
     min_fit: float = DEFAULT_MIN_FIT
-    daily_limit: int = DEFAULT_DAILY_LIMIT
     confirmation_timestamp: str | None = None
     token_hash: str | None = None
     expires_at: str | None = None
@@ -126,17 +123,12 @@ class AutoApplyConsent:
         self.level = AutonomyLevel(self.level)
         if not 0 <= float(self.min_fit) <= 100:
             raise ValueError("min_fit must be between 0 and 100")
-        if not MIN_DAILY_LIMIT <= int(self.daily_limit) <= MAX_DAILY_LIMIT:
-            raise ValueError(
-                f"daily_limit must be between {MIN_DAILY_LIMIT} and "
-                f"{MAX_DAILY_LIMIT}")
-        self.daily_limit = int(self.daily_limit)
         self.min_fit = float(self.min_fit)
 
     @classmethod
     def opt_in(cls, *, level, token, confirmation_timestamp,
                explicit_user_opt_in=False, min_fit=DEFAULT_MIN_FIT,
-               daily_limit=DEFAULT_DAILY_LIMIT, expires_at=None,
+               expires_at=None,
                scope_note=""):
         """Record an explicit user opt-in to L2 or L3.
 
@@ -158,7 +150,6 @@ class AutoApplyConsent:
             raise ValueError("confirmation timestamp is in the future")
         return cls(
             enabled=True, level=level, min_fit=min_fit,
-            daily_limit=daily_limit,
             confirmation_timestamp=confirmed.isoformat(),
             token_hash=hash_token(str(token)),
             expires_at=_parse_dt(expires_at).isoformat() if expires_at else None,
@@ -168,8 +159,7 @@ class AutoApplyConsent:
     def revoke(self) -> "AutoApplyConsent":
         """Return a disabled L1 consent. Revocation needs no token:
         turning automation off is always allowed."""
-        return AutoApplyConsent(min_fit=self.min_fit,
-                                daily_limit=self.daily_limit)
+        return AutoApplyConsent(min_fit=self.min_fit)
 
     def to_dict(self) -> dict:
         return {
@@ -177,7 +167,6 @@ class AutoApplyConsent:
             "level": self.level.value,
             "level_description": self.level.description,
             "min_fit": self.min_fit,
-            "daily_limit": self.daily_limit,
             "confirmation_timestamp": self.confirmation_timestamp,
             "token_hash": self.token_hash,
             "expires_at": self.expires_at,
@@ -188,6 +177,9 @@ class AutoApplyConsent:
     def from_dict(cls, data: dict) -> "AutoApplyConsent":
         data = dict(data or {})
         data.pop("level_description", None)
+        # Legacy key: no daily application cap exists. Dropped, never
+        # enforced, so an older stored consent still loads.
+        data.pop("daily_limit", None)
         return cls(**data)
 
 
@@ -255,6 +247,8 @@ def evaluate_auto_apply(consent: AutoApplyConsent, candidate: dict,
     decision is allowed only with zero reasons. An allowed decision
     names its approval basis (``user_approved_role`` for L2,
     ``user_opt_in`` for L3), never "automation".
+    ``submissions_today`` is accepted for older callers and ignored:
+    there is no daily application cap or ceiling.
     """
     now_dt = _parse_dt(now) or datetime.now(timezone.utc)
     candidate = candidate or {}
@@ -288,8 +282,6 @@ def evaluate_auto_apply(consent: AutoApplyConsent, candidate: dict,
         elif float(fit) < consent.min_fit:
             reasons.append(
                 f"fit_below_minimum:{float(fit):g}<{consent.min_fit:g}")
-        if int(submissions_today) >= consent.daily_limit:
-            reasons.append("daily_limit_reached")
         if level is AutonomyLevel.L2 and not candidate.get("user_approved"):
             reasons.append("l2_requires_user_approved_role")
 

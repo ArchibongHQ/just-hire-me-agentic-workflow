@@ -107,7 +107,8 @@ class AutomaticApplicationsTest(unittest.TestCase):
         self.assertTrue({"toggle", "fit_threshold", "rings",
                          "eligibility", "blacklist", "whitelist",
                          "linkedin_hunt_only", "no_duplicate",
-                         "captcha", "daily_limit", "host_cap"} <= params)
+                         "captcha", "host_cap"} <= params)
+        self.assertNotIn("daily_limit", params)
         self.assertTrue(all(p["passed"]
                             for p in decision.parameter_match))
         audit = build_audit_record(decision, JOB, preset())
@@ -158,7 +159,6 @@ class AutomaticApplicationsTest(unittest.TestCase):
             (JOB, {"duplicate": True}, "duplicate_application"),
             (JOB, {"captcha_present": True},
              "captcha_stop_handoff_discard"),
-            (JOB, {"submissions_today": 20}, "daily_limit_reached"),
             (JOB, {"host_starts_last_hour": 5}, "host_cap_reached"),
             (discard_for_handoff(JOB, "captcha"), {},
              "discarded_needs_handoff_never_resubmitted"),
