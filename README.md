@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.13.0](https://img.shields.io/badge/status-v0.13.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.13.0](https://img.shields.io/badge/status-v0.13.1-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -409,6 +409,12 @@ token, so automation without the token cannot approve anything.
 ![Settings tab: profile, keyword lists, salary benchmark](docs/screenshots/settings.png)
 
 ![Settings: automatic applications toggle off by default, voice sample](docs/screenshots/settings-auto-apply.png)
+
+![Settings: Master CV file, PDF and DOCX twins held](docs/screenshots/settings-master-cv.png)
+
+![Settings: Master cover letter beside the master resume, header block auto-filled](docs/screenshots/settings-master-cover.png)
+
+![Settings: editable Application Form Filling Guide for submission agents](docs/screenshots/settings-form-guide.png)
 
 Screenshots use fictional demo data (`ui/seed_demo.py`, enlarged by
 the capture tool with extra fictional rows so the pagers show),

@@ -416,6 +416,15 @@ def seed(store):
                 "writing": {"humanizer_plus_unslop": "ran",
                             "voice_sample_used": True},
                 "draft_only": draft_only})
+    store.set_master_cover_letter(
+        "Dear Hiring Manager,\n\nI lead triage for a 40-bed unit. "
+        "Clear handovers cut our missed-dose rate, and I train new "
+        "nurses on the same routine.\n\nSincerely,\nDemo Candidate",
+        filename="Demo-Candidate-Cover-Letter.docx")
+    import sys as _sys
+    _sys.path.insert(0, "pipeline")
+    from form_guide import DEFAULT_FORM_FILLING_GUIDE
+    store.set_form_filling_guide(DEFAULT_FORM_FILLING_GUIDE)
     store.set_voice_sample(
         "I write short sentences. I say what happened, then what it "
         "changed. Numbers first, adjectives last.\n\n"

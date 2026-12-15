@@ -51,6 +51,8 @@ PAGES = [
     ("settings", "/settings", 1440, 1200),
     ("settings-auto-apply", "/settings", 1440, 1200),
     ("settings-master-cv", "/settings", 1440, 1200),
+    ("settings-master-cover", "/settings", 1440, 1200),
+    ("settings-form-guide", "/settings", 1440, 1200),
     ("review-phone", "/review", 390, 844),
     ("tracker-phone", "/tracker", 390, 844),
     ("review-dark", "/review?theme=dark", 1440, 1000),
@@ -218,6 +220,18 @@ def main():
                             "document.querySelectorAll('h3')) { "
                             "if (h.textContent.includes("
                             "'Master CV file')) { "
+                            "h.scrollIntoView(); break; } } }")
+                        page.wait_for_timeout(200)
+                    if name in ("settings-master-cover",
+                                "settings-form-guide"):
+                        target = ("Master cover letter"
+                                  if name == "settings-master-cover"
+                                  else "Application Form Filling Guide")
+                        page.evaluate(
+                            "() => { for (const h of "
+                            "document.querySelectorAll('h3')) { "
+                            "if (h.textContent.includes("
+                            + repr(target) + ")) { "
                             "h.scrollIntoView(); break; } } }")
                         page.wait_for_timeout(200)
                     if name == "settings-auto-apply":
