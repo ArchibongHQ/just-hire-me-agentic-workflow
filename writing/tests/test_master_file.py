@@ -148,7 +148,7 @@ class PacketFileChoiceTest(unittest.TestCase):
         self.assertEqual(built["keywords_for_cover_letter"], ["sql"])
         self.assertEqual(
             built["filename"],
-            "Alex-Example-Product-Manager-Resume.pdf")
+            "cv.pdf")  # master stem copied (Peter rule 15 Dec 2026)
 
     def test_docx_only_vacancy_tailored_docx_named(self):
         # Word/DOCX only on the form is the one case that uploads DOCX.
@@ -163,7 +163,7 @@ class PacketFileChoiceTest(unittest.TestCase):
             self.assertEqual(built["source"], "docx_master_tailored")
             self.assertEqual(
                 built["filename"],
-                "Alex-Example-Product-Manager-Resume.docx")
+                "cv.docx")  # master stem copied
             self.assertIn("a/b testing",
                           mf.extract_docx_text(built["data"]))
 
@@ -189,7 +189,7 @@ class PacketFileChoiceTest(unittest.TestCase):
                 built["source"], "docx_master_tailored_converted")
             self.assertEqual(
                 built["filename"],
-                "Alex-Example-Product-Manager-Resume.pdf")
+                "cv.pdf")  # master stem copied (Peter rule 15 Dec 2026)
             self.assertEqual(built["data"], converted)
             self.assertEqual(built["flags"], [])
             self.assertIn("a/b testing",

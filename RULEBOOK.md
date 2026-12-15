@@ -178,8 +178,16 @@ a shipped default.
     only when the user consent setting allow_text_fallback is true
     (default false, user-only to change). With a master file held,
     consent changes nothing: a regenerated-from-text CV fails.
-- Packet CV files carry a clean name (First-Last-Role-Resume.pdf or
-  .docx), hash lineage to the master, and design proof. Agents and
+- Packet resume and cover letter files are PDF only, named by
+  copying the master filename stem exactly. Word uploads only when
+  the application page specifically requests Word or DOCX, or states
+  Word is allowed and PDF is refused. A renamed packet file
+  hard-fails checklist item 3. Hash lineage and design proof ride
+  with every packet file.
+- The master cover letter tailors employer, role and ATS slots only;
+  tone, writing style and design format are preserved, nothing
+  invented. The editable Application Form Filling Guide in Settings
+  rides every dispatch with its version; agents log the version. Agents and
   the runner upload that exact file and never re-render it.
   Submission evidence records file hash, size, pages, format,
   filename, master hash and the design proof.

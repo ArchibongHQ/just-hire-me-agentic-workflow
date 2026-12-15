@@ -96,7 +96,7 @@ class MasterCvToolTest(ToolCase):
                          "docx_master_tailored")
         self.assertEqual(
             packet_file["filename"],
-            "Alex-Example-Product-Manager-Resume.docx")
+            "Alex-Example-Resume.docx")  # master stem copied
         self.assertEqual(packet_file["master_sha256"],
                          hashlib.sha256(docx).hexdigest())
         self.assertTrue(

@@ -96,7 +96,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.12.2"
+SERVER_VERSION = "0.13.0"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -192,6 +192,10 @@ ACTION_NAME_MAP = {
     "downloadmasterfile": "download_master_file",
     "getpacketfile": "get_packet_file",
     "setallowtextfallback": "set_allow_text_fallback",
+    "setmastercoverletter": "set_master_cover_letter",
+    "getmastercoverletter": "get_master_cover_letter",
+    "setformfillingguide": "set_form_filling_guide",
+    "getformfillingguide": "get_form_filling_guide",
     "setapplicationdetails": "set_application_details",
     "updatetrackerrow": "update_tracker_row",
     "scorejobfit": "score_job_fit",
@@ -3245,6 +3249,8 @@ def tool_submit_all_ready(ctx, args):
     queued_assignments = []
     pending = list(records)
     while pending:
+        for _r in pending:
+            _r["form_filling_guide"] = _store(ctx).get_form_filling_guide()
         plan = dispatch_module.plan_dispatch(
             pending, site_starts(ctx))
         dispatched = [a for a in plan["assignments"]
@@ -4572,6 +4578,32 @@ def tool_set_voice_sample(ctx, args):
                     "Two to three paragraphs work best. The banned "
                     "dash rule still wins. No detector promise."}
 
+def tool_set_master_cover_letter(ctx, args):
+    return _store(ctx).set_master_cover_letter(
+        args.get("text") or args.get("cover_letter") or "",
+        args.get("filename") or "")
+
+
+def tool_get_master_cover_letter(ctx, args):
+    return _store(ctx).get_master_cover_letter()
+
+
+def tool_set_form_filling_guide(ctx, args):
+    return _store(ctx).set_form_filling_guide(
+        args.get("text") or args.get("guide") or "")
+
+
+def tool_get_form_filling_guide(ctx, args):
+    text = _store(ctx).get_form_filling_guide()
+    if not text:
+        module = _pipeline_module("form_guide")
+        text = module.DEFAULT_FORM_FILLING_GUIDE
+    import hashlib as _h
+    return {"text": text, "version": _h.sha256(
+        text.encode()).hexdigest()[:12],
+        "editable_in": "Settings"}
+
+
 def tool_list_pending_notifications(ctx, args):
     """Due submission alerts, oldest first. The drain step.
 
@@ -5669,6 +5701,23 @@ TOOLS = [
      "letters, answers, outreach and follow-ups. No detector promise.",
      _schema({"voice_sample": {"type": "string"}}, ["voice_sample"]),
      tool_set_voice_sample),
+    ("set_master_cover_letter", "Store the master cover letter "
+     "text and master filename. Tailoring preserves tone, style "
+     "and design; employer, role and ATS slots only.",
+     _schema({"text": {"type": "string"},
+              "filename": {"type": "string"}}, ["text"]),
+     tool_set_master_cover_letter),
+    ("get_master_cover_letter", "Read the stored master cover "
+     "letter, filename, words and hash. Read-only.",
+     _schema(), tool_get_master_cover_letter),
+    ("set_form_filling_guide", "Save the editable Application "
+     "Form Filling Guide from Settings. Effective on the next "
+     "dispatch; version logged in evidence.",
+     _schema({"text": {"type": "string"}}, ["text"]),
+     tool_set_form_filling_guide),
+    ("get_form_filling_guide", "Read the current Application Form "
+     "Filling Guide and version. Submission agents must follow it.",
+     _schema(), tool_get_form_filling_guide),
     ("list_pending_notifications", "Drain step for submission "
      "alerts: every successful submission queues one alert, unique "
      "on evidence id. Call this after every submission batch and "

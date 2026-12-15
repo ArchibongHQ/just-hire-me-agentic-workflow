@@ -2389,6 +2389,30 @@ dash rule still wins. No detector promise is made.</div>
 <textarea name="voice_sample" rows="6">{esc(store.get_setting('voice_sample', ''))}</textarea>
 <br><button>Save voice sample</button></form></div>
 
+<div class="card"><h3>Master cover letter</h3>
+<div class="meta">Stored like the master resume. Tailoring changes
+employer, role and ATS slots only. Tone, writing style and design
+format are preserved, nothing invented. Submissions are PDF only
+with this master filename; Word only when the page specifically
+requests or allows Word.</div>
+<form method="post" action="/settings/master-cover">
+<input type="hidden" name="csrf" value="{csrf}">
+<label>Master filename</label>
+<input name="master_cover_filename" value="{esc((store.get_master_cover_letter() or {}).get('filename','')) if hasattr(store,'get_master_cover_letter') else ''}">
+<label>Master cover letter</label>
+<textarea name="master_cover_letter" rows="12">{esc((store.get_master_cover_letter() or {}).get('text','')) if hasattr(store,'get_master_cover_letter') else ''}</textarea>
+<br><button>Save master cover letter</button></form></div>
+
+<div class="card"><h3>Application Form Filling Guide</h3>
+<div class="meta">Editable directives for agents driving application
+submissions. Every dispatch carries this guide and its version;
+agents log the version in evidence. Edits take effect on the next
+dispatch, immediately for outgoing applications.</div>
+<form method="post" action="/settings/form-guide">
+<input type="hidden" name="csrf" value="{csrf}">
+<textarea name="form_filling_guide" rows="14">{esc(store.get_form_filling_guide()) if hasattr(store,'get_form_filling_guide') else ''}</textarea>
+<br><button>Save form filling guide</button></form></div>
+
 <div class="card"><h3>Screening answer bank</h3>
 <div class="meta">One answer per line, as: question topic = your true
 answer. Agents use these word for word and never guess a knockout
@@ -2756,6 +2780,15 @@ you would accept.</div>
             profile["voice_sample"] = sample
             self.store.set_setting("profile", profile)
             return "/settings?ok=Voice+sample+saved."
+        if path == "/settings/master-cover":
+            self.store.set_master_cover_letter(
+                form.get("master_cover_letter", [""])[0],
+                form.get("master_cover_filename", [""])[0])
+            return "/settings?ok=Master+cover+letter+saved."
+        if path == "/settings/form-guide":
+            self.store.set_form_filling_guide(
+                form.get("form_filling_guide", [""])[0])
+            return "/settings?ok=Form+filling+guide+saved."
         if path == "/settings/answers":
             bank = {}
             for line in form.get("answer_bank", [""])[0].splitlines():
