@@ -1877,7 +1877,19 @@ class Store:
         return data
 
     def _guard_approval(self, job_id: Optional[int], status: Optional[str],
-                        decided_by: Optional[str]) -> None:
+                        decided_by: Optional[str],
+                        closed_at: Any = None) -> None:
+        if status == "approved" and closed_at:
+            self.add_event(
+                "approval_refused",
+                "Approval refused: the role is closed "
+                f"(closed_at {closed_at}). Closed roles cannot be "
+                "approved.",
+                job_id=job_id,
+            )
+            raise PermissionError(
+                "closed roles cannot be approved; reopen the role "
+                "first if the posting is live again")
         if status == "approved" and decided_by != "user":
             self.add_event(
                 "approval_refused",
@@ -1899,7 +1911,9 @@ class Store:
         Returns a SaveResult: the id as an int, with ``.merged`` set.
         """
         data = self._prepare_job(job)
-        self._guard_approval(job.get("id"), data.get("status"), data.get("decided_by"))
+        self._guard_approval(job.get("id"), data.get("status"),
+                             data.get("decided_by"),
+                             data.get("closed_at"))
         with self._lock:
             existing = None
             if job.get("id") is not None:
@@ -1952,6 +1966,12 @@ class Store:
                     actor=data.get("decided_by") or "system",
                     reason="role saved", job_id=cur.lastrowid)
                 return SaveResult(cur.lastrowid, merged=False)
+            if data.get("status") == "approved" \
+                    and existing["closed_at"] \
+                    and not data.get("closed_at"):
+                self._guard_approval(existing["id"], "approved",
+                                     data.get("decided_by"),
+                                     existing["closed_at"])
             # Merge: new non-empty values win, except a settled decision.
             updates = {}
             for column, value in data.items():
@@ -2028,6 +2048,8 @@ class Store:
         self._guard_approval(
             job_id, data.get("status"),
             data.get("decided_by", current.get("decided_by")),
+            data["closed_at"] if "closed_at" in data
+            else current.get("closed_at"),
         )
         if current.get("status") == "discarded" and (
                 data.get("status") not in (None, "discarded")
@@ -2145,7 +2167,8 @@ class Store:
             raise PermissionError(
                 "discarded needs-handoff roles never return to an "
                 "active queue and are never resubmitted")
-        self._guard_approval(job_id, status, decided_by)
+        self._guard_approval(job_id, status, decided_by,
+                             current.get("closed_at"))
         now = _now()
         with self._lock:
             self._conn.execute(
@@ -2227,6 +2250,8 @@ class Store:
             raise PermissionError(
                 "discarded needs-handoff roles are never approved "
                 "or resubmitted")
+        self._guard_approval(job_id, "approved", "user",
+                             current.get("closed_at"))
         if not self.get_automatic_applications().get("enabled"):
             self.add_event(
                 "approval_refused",

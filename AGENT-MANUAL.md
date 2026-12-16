@@ -287,6 +287,10 @@ no result", queue one retry with the already-approved packet.
 - A CAPTCHA appears: stop. Discard the role with the reason.
   Never solve, never route around, never resubmit.
 - A posting is closed: mark failed with the exact wording seen. Move on.
+  Before approval, run `detect_closed_roles` when network is enabled:
+  only positive evidence (404, 410, or closed wording) closes a role.
+  A timeout, 403 or login wall is unknown, never closure. Closed
+  roles cannot be approved; never work around that guard.
 - A country dropdown lacks the user's country: that is a signal the role
   is not open to them. Never pick another country to pass the form.
 - A screening question is ambiguous: stop and ask. Never guess an answer

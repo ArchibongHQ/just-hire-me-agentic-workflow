@@ -56,6 +56,7 @@ PAGES = [
     ("review-phone", "/review", 390, 844),
     ("tracker-phone", "/tracker", 390, 844),
     ("review-dark", "/review?theme=dark", 1440, 1000),
+    ("review-closed", "/review#sec-closed", 1440, 1000),
 ]
 
 # Tabs that must show pagination controls with the enlarged seed.
@@ -128,6 +129,21 @@ def enlarge_demo(db):
                                 "been received.",
         "attempt_chain": [{"attempt": 1, "outcome": "submitted"}],
         "source": "demo seed"})
+    closed_id = store.save_job({
+        "company": "Example Closed Care Group",
+        "title": "Charge Nurse (closed demo)",
+        "location": "Lagos, Nigeria", "work_mode": "On-site",
+        "industry": "Healthcare", "role_family": "Nursing",
+        "source": "Example ATS",
+        "job_url": "https://example.com/jobs/closed-nurse",
+        "apply_url": "https://example.com/jobs/closed-nurse/apply",
+        "fit_score": 88, "eligibility": "home_country",
+        "status": "pending", "workflow_stage": "awaiting_approval",
+        "ring": "ring1"})
+    store.update_job(int(closed_id),
+                     closed_at="2026-12-16T00:00:00Z",
+                     closed_evidence="positive evidence: the page "
+                                     "answered HTTP 404")
     store.set_setting("exec_cards", [
         {"name": f"Example Manager {i:02d}", "title": "Nurse Manager",
          "company": "Example Health Network",
