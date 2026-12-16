@@ -1201,7 +1201,7 @@ snapshot exports public fields only (title, company, location,
 posting date, apply link), excludes closed, discarded, applied
 and skipped roles, and says "not recorded" for the checked date
 until a recheck exists. Privacy in one page: [docs/PRIVACY.md](docs/PRIVACY.md).
-Tool count is 97.
+Tool count is 98.
 
 
 ## Contributing
