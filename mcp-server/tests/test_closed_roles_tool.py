@@ -3,9 +3,9 @@ import os
 import unittest
 from unittest import mock
 
-import server
 from test_addendum import AddendumCase
 from test_server import USER
+import server  # noqa: E402
 
 
 class DetectClosedRolesToolTest(AddendumCase):

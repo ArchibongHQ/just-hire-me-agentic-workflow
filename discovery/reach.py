@@ -13,8 +13,13 @@ sweep cadence and stops on rate-limit responses.
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import re
+import socket
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import Counter, defaultdict
 from urllib.parse import quote_plus, urlencode
 
@@ -218,6 +223,317 @@ def apply_sweep_presence(existing, seen_ids, *, now, sweep_id="",
                 row["closed_at"] = now
         updated.append(row)
     return updated
+
+
+# ------------------------------------------- positive-evidence closure
+# A role closes only on positive evidence: the ATS record behind it
+# answers 404, the apply page answers 404 or 410, or the page says in
+# so many words that it is closed or filled. A timeout, a 403, a login
+# wall or an unreadable page is unknown and writes nothing. Detection
+# sets closed_at plus evidence only; status and the user decision are
+# never rewritten. Every real request passes an SSRF guard, redirects
+# included. LinkedIn is hunt-only and is never fetched here.
+
+CLOSED_MARKERS = (
+    r"no longer accepting (?:applications|candidates)",
+    r"(?:this|the) (?:job|role|position|posting) (?:is |has been )?"
+    r"no longer (?:available|open|posted|accepting)",
+    r"(?:this )?(?:job|posting|position|role) (?:is |has been )?closed",
+    r"applications? (?:are |is )?(?:now )?closed",
+    r"position (?:has been )?filled",
+    r"we are no longer (?:hiring|accepting)",
+    r"(?:job|posting) (?:not found|expired|removed)",
+    r"this (?:position|role) has been removed",
+)
+LOGIN_MARKERS = (
+    r"you must (?:log|sign) in",
+    r"(?:log|sign) in to (?:view|see) this (?:job|role|posting)",
+    r"login required",
+    r"sign in required",
+)
+CLOSED_STATUSES = (404, 410)
+MAX_BODY = 400_000
+_CLOSED_UA = "just-hire-me closed-role check (local board, one pass)"
+
+
+def _ip_blocked(text):
+    try:
+        ip = ipaddress.ip_address(str(text))
+    except ValueError:
+        return False
+    return (ip.is_private or ip.is_loopback or ip.is_link_local
+            or ip.is_reserved or ip.is_multicast or ip.is_unspecified)
+
+
+def safe_url(url):
+    """Return the URL when it is a public http(s) page, else raise."""
+    parsed = urllib.parse.urlparse(str(url or ""))
+    if parsed.scheme not in ("http", "https"):
+        raise ValueError("only http and https URLs are accepted")
+    if not parsed.hostname:
+        raise ValueError("URL has no host")
+    if parsed.username or parsed.password:
+        raise ValueError("credentials in the URL are refused")
+    host = parsed.hostname.casefold()
+    if host == "localhost" or host.endswith(".local") \
+            or _ip_blocked(host):
+        raise ValueError("refused: private or local host")
+    try:
+        infos = socket.getaddrinfo(
+            host, parsed.port or (443 if parsed.scheme == "https" else 80))
+    except socket.gaierror as exc:
+        raise ValueError(f"refused: host does not resolve ({exc})")
+    for info in infos:
+        if _ip_blocked(info[4][0]):
+            raise ValueError("refused: URL resolves to a private address")
+    return url
+
+
+class _GuardedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        safe_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers,
+                                        newurl)
+
+
+_OPENER = urllib.request.build_opener(_GuardedRedirect)
+
+
+def http_fetch(url, timeout=8.0):
+    """Fetch one URL. Never raises for network trouble.
+
+    Returns status, text, final URL and error. The caller decides
+    whether the result is evidence of closure or just unknown.
+    """
+    try:
+        safe_url(url)
+    except ValueError as exc:
+        return {"status": None, "text": "", "url": url,
+                "error": str(exc)}
+    request = urllib.request.Request(
+        url, headers={"User-Agent": _CLOSED_UA,
+                      "Accept": "text/html,application/json"})
+    try:
+        with _OPENER.open(request, timeout=timeout) as resp:
+            raw = resp.read(MAX_BODY)
+            return {"status": getattr(resp, "status", 200),
+                    "text": raw.decode("utf-8", "ignore"),
+                    "url": resp.geturl(), "error": None}
+    except urllib.error.HTTPError as exc:
+        try:
+            body = exc.read(MAX_BODY).decode("utf-8", "ignore")
+        except Exception:
+            body = ""
+        return {"status": exc.code, "text": body, "url": url,
+                "error": None}
+    except Exception as exc:  # timeout, DNS, TLS, redirect refusal
+        return {"status": None, "text": "", "url": url,
+                "error": f"{type(exc).__name__}: {exc}"}
+
+
+_GREENHOUSE = re.compile(
+    r"^(?:boards|job-boards)\.greenhouse\.io/([^/]+)/jobs/(\d+)", re.I)
+_LEVER = re.compile(r"^jobs\.lever\.co/([^/]+)/([0-9a-f-]{16,})", re.I)
+_SMART = re.compile(r"^jobs\.smartrecruiters\.com/([^/]+)/(\d+)", re.I)
+
+
+def ats_api_url(url):
+    """Public ATS record for this role, when the host is known."""
+    parsed = urllib.parse.urlparse(str(url or ""))
+    if parsed.scheme not in ("http", "https"):
+        return None
+    target = f"{parsed.netloc}{parsed.path}"
+    match = _GREENHOUSE.match(target)
+    if match:
+        org, job_id = match.groups()
+        return (f"https://boards-api.greenhouse.io/v1/boards/{org}"
+                f"/jobs/{job_id}")
+    match = _LEVER.match(target)
+    if match:
+        org, posting = match.groups()
+        return f"https://api.lever.co/v0/postings/{org}/{posting}"
+    match = _SMART.match(target)
+    if match:
+        org, posting = match.groups()
+        return (f"https://api.smartrecruiters.com/v1/companies/{org}"
+                f"/postings/{posting}")
+    return None
+
+
+def _page_text(text):
+    plain = re.sub(r"<[^>]+>", " ", str(text or ""))
+    return re.sub(r"\s+", " ", plain).casefold()
+
+
+def closed_marker(text):
+    """The phrase that says the role is closed, or None."""
+    haystack = _page_text(text)
+    for pattern in CLOSED_MARKERS:
+        match = re.search(pattern, haystack)
+        if match:
+            return match.group(0)
+    return None
+
+
+def classify_closed_response(status, text):
+    """One response in words: closed, open, or unknown plus reason."""
+    if status in CLOSED_STATUSES:
+        return ("closed", f"the page answered HTTP {status}, so the "
+                          "posting is gone")
+    if status is None:
+        return ("unknown", "the page could not be reached")
+    if 200 <= int(status) < 300:
+        haystack = _page_text(text)
+        for pattern in LOGIN_MARKERS:
+            if re.search(pattern, haystack):
+                return ("unknown", "the page asks for a login; a wall "
+                                   "is not proof of closure")
+        marker = closed_marker(text)
+        if marker:
+            return ("closed", f'the page says "{marker}"')
+        return ("open", f"the page is live (HTTP {status})")
+    if status in (401, 403, 429):
+        return ("unknown", f"the page refused the check (HTTP "
+                           f"{status}); a wall is not proof of closure")
+    return ("unknown", f"the page answered HTTP {status}")
+
+
+def _role_url(job):
+    return str(job.get("apply_url") or job.get("job_url")
+               or job.get("canonical_url") or job.get("url") or "")
+
+
+def check_role_closed(job, fetcher=None):
+    """Check one role. Returns verdict, reason and the URL probed.
+
+    ``fetcher`` is injectable for tests: fetcher(url) returns a dict
+    with status, text and error. The default fetcher is SSRF guarded.
+    """
+    fetch = fetcher or http_fetch
+    url = _role_url(job)
+    base = {"job_id": job.get("id")}
+    if not url:
+        return {**base, "verdict": "unknown",
+                "reason": "no apply or job URL on the role", "url": ""}
+    parsed = urllib.parse.urlparse(url)
+    host = (parsed.hostname or "").casefold()
+    if "linkedin.com" in host:
+        return {**base, "verdict": "unknown",
+                "reason": "LinkedIn stays hunt-only; this check never "
+                          "crawls it", "url": url}
+    if parsed.scheme not in ("http", "https") or not host \
+            or parsed.username or parsed.password \
+            or host == "localhost" or host.endswith(".local") \
+            or _ip_blocked(host):
+        return {**base, "verdict": "unknown",
+                "reason": "refused: private or local host", "url": url}
+    probes = []
+    api = ats_api_url(url)
+    if api:
+        probes.append(("ats", api))
+    probes.append(("page", url))
+    reasons = []
+    for kind, probe in probes:
+        try:
+            result = fetch(probe) or {}
+        except Exception as exc:  # timeout and friends: unknown
+            reasons.append(f"{type(exc).__name__}: {exc}")
+            continue
+        if result.get("error"):
+            reasons.append(str(result["error"]))
+            continue
+        status = result.get("status")
+        verdict, reason = classify_closed_response(
+            status, result.get("text") or "")
+        if kind == "ats":
+            if verdict == "closed":
+                return {**base, "verdict": "closed",
+                        "reason": "the employer's ATS no longer lists "
+                                  f"this role (record answered HTTP "
+                                  f"{status})", "url": probe}
+            if verdict == "open":
+                return {**base, "verdict": "open",
+                        "reason": "the employer's ATS still lists "
+                                  "this role", "url": probe}
+            reasons.append(reason)
+            continue
+        if verdict in ("closed", "open"):
+            return {**base, "verdict": verdict, "reason": reason,
+                    "url": probe}
+        reasons.append(reason)
+    return {**base, "verdict": "unknown",
+            "reason": "; ".join(r for r in reasons if r) or "no result",
+            "url": url}
+
+
+def detect_closed_roles(jobs, fetcher=None, now=None, limit=20,
+                        dry_run=False, recheck_closed=False):
+    """Check active roles and report positive-evidence closures.
+
+    Pure: returns a report whose ``updates`` list carries the exact
+    closed_at and closed_evidence writes for the caller to persist.
+    Status is never in an update. Unknown writes nothing. A dry run
+    reports findings with no updates. Evidence is additive and the
+    earliest closed_at stands.
+    """
+    try:
+        limit = max(1, min(50, int(limit)))
+    except (TypeError, ValueError):
+        limit = 20
+    selected = []
+    for job in jobs or []:
+        if str(job.get("status")) not in ("pending", "approved"):
+            continue
+        if job.get("closed_at") and not recheck_closed:
+            continue
+        if not _role_url(job):
+            continue
+        selected.append(job)
+        if len(selected) >= limit:
+            break
+    report = {"status": "ok", "checked": 0, "written": 0,
+              "closed_count": 0, "closed": [], "reopened": [],
+              "unknown": [], "open": [], "updates": [],
+              "dry_run": bool(dry_run), "checked_at": now}
+    for job in selected:
+        result = check_role_closed(job, fetcher=fetcher)
+        report["checked"] += 1
+        label = {"job_id": job.get("id"), "company": job.get("company"),
+                 "title": job.get("title"), "url": result.get("url"),
+                 "reason": result.get("reason")}
+        if result["verdict"] == "closed":
+            report["closed"].append(label)
+            report["closed_count"] += 1
+            if not dry_run:
+                evidence = [e for e in str(
+                    job.get("closed_evidence") or "").split("; ") if e]
+                note = (f"positive evidence {now}: {result['reason']} "
+                        f"({result.get('url')})")
+                if note not in evidence:
+                    evidence.append(note)
+                report["updates"].append({
+                    "id": job.get("id"),
+                    "closed_at": job.get("closed_at") or now,
+                    "closed_evidence": "; ".join(evidence[-4:])})
+        elif result["verdict"] == "open":
+            report["open"].append(label)
+            if job.get("closed_at"):
+                report["reopened"].append(label)
+                if not dry_run:
+                    report["updates"].append({
+                        "id": job.get("id"), "closed_at": None,
+                        "closed_evidence": None, "missed_sweeps": 0})
+        else:
+            report["unknown"].append(label)
+    report["written"] = len(report["updates"])
+    if not selected:
+        report["note"] = ("Nothing to check: no active role carries "
+                          "an apply URL.")
+    report["next_step"] = (
+        "Findings only; nothing was written." if dry_run else
+        "Closed roles leave the review queue and cannot be approved. "
+        "They keep their record, status and reason.")
+    return report
 
 
 # -------------------------------------------------------- source calibration

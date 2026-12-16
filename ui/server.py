@@ -970,6 +970,9 @@ class App:
     # -- Review -------------------------------------------------------
     def job_card(self, handler, job, actions=True):
         chips = []
+        if job.get("closed_at"):
+            chips.append('<span class="chip bad">Closed</span>')
+            actions = False
         if job.get("fit_score") is not None:
             chips.append(f'<span class="chip">Fit {esc(job["fit_score"])}</span>')
         elig = job.get("eligibility")
@@ -1012,6 +1015,11 @@ class App:
                     "Move to approval queue", "ghost")
         reason = (f'<div class="meta">{esc(job["fit_reason"])}</div>'
                   if job.get("fit_reason") else "")
+        if job.get("closed_at"):
+            reason += ('<div class="meta">Closed '
+                       f'{esc(job["closed_at"])}. '
+                       f'{esc(job.get("closed_evidence") or "")} '
+                       'Closed roles cannot be approved.</div>')
         signal_html = ""
         gate_html = ""
         try:
@@ -1087,8 +1095,7 @@ class App:
                 f'<div class="count"><b>{len(jobs)}</b>Waiting</div>'
                 f'<div class="count"><b>{len(queue)}</b>Auto-queue</div>'
                 f'<div class="count"><b>{manual}</b>Manual browse</div>'
-                f'<div class="count"><b>{len(closed)}</b>Closed '
-                '(missing from two sweeps)</div>'
+                f'<div class="count"><b>{len(closed)}</b>Closed</div>'
                 '</div>']
         if queue:
             body.append(
@@ -1116,6 +1123,18 @@ class App:
                         f'({len(group)})</h2>')
             body.append(pager)
             body += [self.job_card(handler, j) for j in page_group]
+            body.append(pager)
+        if closed:
+            page_group, pager = self.paginate(
+                handler, closed, "closed", "Closed roles")
+            body.append(f'<h2 id="sec-closed">Closed roles '
+                        f'({len(closed)})</h2>')
+            body.append('<p class="meta">Positive evidence or two '
+                        'missed sweeps. Status is unchanged and '
+                        'closed roles cannot be approved.</p>')
+            body.append(pager)
+            body += [self.job_card(handler, j, actions=False)
+                     for j in page_group]
             body.append(pager)
         return self.page(handler, "Review", "".join(body), "review")
 

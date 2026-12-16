@@ -239,6 +239,7 @@ ACTION_NAME_MAP = {
     "artifactlist": "artifact_list",
     "runreachsweep": "run_reach_sweep",
     "recordsweeppresence": "record_sweep_presence",
+    "detectclosedroles": "detect_closed_roles",
     "profileingest": "profile_ingest",
     "onboardingrun": "onboarding_run",
     "sourcecalibration": "source_calibration",
@@ -1360,15 +1361,17 @@ def run_checklist(ctx, job: dict, packet: dict):
                       "name": CHECKLIST_NAMES[idx - 1],
                       "passed": bool(passed), "detail": detail})
 
-    approved = (job_status(job) in ("approved", "ready_to_submit",
-                                    "submitting")
-                and not is_discarded(job)) or bool(
-        job.get("approved_by_user"))
+    approved = ((job_status(job) in ("approved", "ready_to_submit",
+                                     "submitting")
+                 and not is_discarded(job)) or bool(
+        job.get("approved_by_user"))) and not job.get("closed_at")
     basis = ("user preset (automatic applications)"
              if approved and job.get("decided_by") == "automation"
              else "user")
     add(1, approved, "role status: " + (job_status(job) or "unknown")
-        + f"; approval basis: {basis if approved else 'none'}")
+        + f"; approval basis: {basis if approved else 'none'}"
+        + (f"; role is closed since {job.get('closed_at')}"
+           if job.get("closed_at") else ""))
 
     pkt_ok = packet_status(packet) == "approved" or auto_mode or (
         automatic_on and job.get("decided_by") == "automation")
@@ -4338,7 +4341,7 @@ def tool_approve_all_roles(ctx, args):
     for job in ctx.db.list_jobs():
         if job_status(job) != "awaiting_approval":
             continue
-        if job.get("blacklist_keyword"):
+        if job.get("blacklist_keyword") or job.get("closed_at"):
             continue
         ring_ok = normalise_ring(job.get("ring")) in ("ring1", "ring2") or \
             bool(job.get("promoted_from_manual"))
@@ -4369,7 +4372,7 @@ def tool_approve_all_packets(ctx, args):
         packet["updated_at"] = iso_now()
         ctx.db.update_packet(packet)
         job = ctx.db.get_job(first(packet, "job_id", "role_id"))
-        if job and is_discarded(job):
+        if job and (is_discarded(job) or job.get("closed_at")):
             continue
         if job:
             set_status(ctx, job, "ready_to_submit")
@@ -4397,6 +4400,10 @@ def tool_set_job_status(ctx, args):
         raise ToolError("discarded needs-handoff roles never return "
                         "to an active queue and are never resubmitted.")
     if status == "approved":
+        if job.get("closed_at"):
+            raise ToolError(
+                "closed roles cannot be approved. Evidence: "
+                + str(job.get("closed_evidence") or job["closed_at"]))
         if job.get("blacklist_keyword"):
             raise ToolError("blacklisted roles never approve. Remove the "
                             "blacklist keyword first.")
@@ -4416,6 +4423,11 @@ def tool_decide_packet(ctx, args):
     decision = str(args.get("decision") or "").lower()
     job = ctx.db.get_job(first(packet, "job_id", "role_id"))
     if decision in ("approve", "approved"):
+        if job and job.get("closed_at"):
+            raise ToolError(
+                "closed roles cannot have packets approved. "
+                "Evidence: "
+                + str(job.get("closed_evidence") or job["closed_at"]))
         packet["status"] = "approved"
         packet["decided_by"] = "user"
         ctx.db.update_packet(packet)
@@ -5295,6 +5307,42 @@ def tool_record_sweep_presence(ctx, args):
                     "the board; include_closed=true shows them."}
 
 
+
+def tool_detect_closed_roles(ctx, args):
+    """Positive-evidence closed-role detection for active roles.
+
+    A role closes only when its ATS record or apply page answers
+    404 or 410, or the page says it is closed or filled. Timeouts,
+    403 walls and login pages are unknown and write nothing.
+    Status is never rewritten; closed roles cannot be approved.
+    Real fetches need JAW_ATS_ALLOW_NETWORK=1, the same gate as
+    the ATS and reach sweeps. LinkedIn is never fetched.
+    """
+    if os.environ.get("JAW_ATS_ALLOW_NETWORK") != "1":
+        return {"status": "network_off", "checked": 0, "written": 0,
+                "closed_count": 0, "closed": [], "reopened": [],
+                "unknown": [], "dry_run": bool(args.get("dry_run")),
+                "note": "Set JAW_ATS_ALLOW_NETWORK=1 to probe apply "
+                        "pages. Nothing was checked or written."}
+    _community, reach = _reach_modules()
+    jobs = ctx.db.list_jobs()
+    wanted = {str(i) for i in (args.get("job_ids") or [])}
+    if wanted:
+        jobs = [j for j in jobs if str(j.get("id")) in wanted]
+    report = reach.detect_closed_roles(
+        jobs, fetcher=reach.http_fetch, now=iso_now(),
+        limit=args.get("limit") or 20,
+        dry_run=bool(args.get("dry_run")),
+        recheck_closed=bool(args.get("recheck_closed")))
+    for update in report.pop("updates", []):
+        ctx.db.update_job(update)
+    ctx.log("detect_closed_roles",
+            f"checked {report['checked']}, closed "
+            f"{report['closed_count']}, unknown "
+            f"{len(report['unknown'])}, written {report['written']}")
+    return report
+
+
 def tool_profile_ingest(ctx, args):
     """Ingest GitHub profile, portfolio, or LinkedIn export zip.
 
@@ -6087,6 +6135,19 @@ TOOLS = [
               "source": {"type": "string"},
               "sweep_id": {"type": "string"}}),
      tool_record_sweep_presence),
+    ("detect_closed_roles", "Positive-evidence closed-role check: "
+     "an ATS record or apply page answering 404 or 410, or page "
+     "wording that says closed or filled, sets closed_at with "
+     "evidence. Timeouts, 403 walls and login pages are unknown "
+     "and write nothing. Status is never rewritten and closed "
+     "roles cannot be approved. Needs JAW_ATS_ALLOW_NETWORK=1; "
+     "LinkedIn is never fetched. dry_run writes nothing.",
+     _schema({"limit": {"type": "integer"},
+              "job_ids": {"type": "array",
+                          "items": {"type": "integer"}},
+              "dry_run": {"type": "boolean"},
+              "recheck_closed": {"type": "boolean"}}),
+     tool_detect_closed_roles),
     ("profile_ingest", "Ingest proof claims from a GitHub profile, "
      "a portfolio site (SSRF guarded, same-host crawl), or the "
      "LinkedIn export zip the user supplies. Claims start "
