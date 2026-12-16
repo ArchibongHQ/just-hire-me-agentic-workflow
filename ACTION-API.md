@@ -168,7 +168,7 @@ environment only and default to zero paid spend.
 
 For agents that speak MCP (Model Context Protocol), the shipped
 server in `mcp-server/` exposes this contract as MCP tools over
-stdio and Streamable HTTP: 97 tools, the 76 workflow actions, the
+stdio and Streamable HTTP: 98 tools, the 77 workflow actions, the
 14 extra read actions, and the 7 provider read actions above. See
 PACKAGING-PLAN.md.
 
@@ -246,7 +246,13 @@ PACKAGING-PLAN.md.
   OAuth client accepted with attribution; multi-city roles collapse
   to one row listing cities), `recordsweeppresence` (two missed
   sweeps mark closed_at with evidence, role leaves the board,
-  approval unchanged, seen again reopens), `profileingest` (GitHub
+  approval unchanged, seen again reopens), `detectclosedroles`
+  (positive evidence only: ATS record or apply page 404 or 410, or
+  closed or filled wording, sets closed_at with evidence; timeout,
+  403 and login walls are unknown and write nothing; status never
+  rewritten; closed roles cannot be approved; needs
+  JAW_ATS_ALLOW_NETWORK=1; LinkedIn never fetched; dry_run writes
+  nothing), `profileingest` (GitHub
   profile, SSRF-guarded same-host portfolio crawl, or the LinkedIn
   export zip the user supplies; claims start unreviewed; LinkedIn
   hunt-only, never scraped or applied on), `onboardingrun` (six

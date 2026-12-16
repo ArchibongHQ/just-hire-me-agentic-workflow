@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.13.2](https://img.shields.io/badge/status-v0.13.3-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.13.4](https://img.shields.io/badge/status-v0.13.4-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -390,6 +390,8 @@ token, so automation without the token cannot approve anything.
 
 ![Review tab in dark mode](docs/screenshots/review-dark.png)
 
+![Review tab closed roles: Closed chip with evidence, no approve button](docs/screenshots/review-closed.png)
+
 ![Pipeline tab: movement tiles, dispatched, running and queued agents](docs/screenshots/pipeline.png)
 
 ![Profile tab: proof ledger sources and claims, reviewed and not reviewed apart](docs/screenshots/profile.png)
@@ -559,7 +561,7 @@ The pieces, and who drives them:
 
 | Piece | What it does | Driven by |
 |---|---|---|
-| `mcp-server/` | The tool contract: 97 MCP tools (stdio + Streamable HTTP), 76 workflow actions, 14 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
+| `mcp-server/` | The tool contract: 98 MCP tools (stdio + Streamable HTTP), 77 workflow actions, 14 read-only extras, 7 read-only provider tools. User-only tools need your token plus `user_initiated=true`. | Your agent |
 | `providers/` | Aggregator lane: jobs/salary/people/posts interfaces, adapters (free feeds, Hirebase, Firecrawl/Alexandria, Hunter, Apollo, Apify, web, corpus), Top-10/best paying tables, percentile benchmark, exec finder, verified-email waterfall, post research, quote-tied drafts, capability probe, budget guard, pivot-on-spend waterfall. | Your agent |
 | `scoring/` | Quality gate, ghost risk, true-age freshness, explainable fit, pay screen, canonical opportunity model. | Your agent |
 | `writing/` | Style checker, humanizer, packet checks, rendering with parse test. | Your agent |
@@ -618,6 +620,8 @@ $env:JAW_USER_TOKEN = "choose-a-long-random-token"
 py -3 conformance\run_conformance.py --http-port 8765
 .\mcp-server\run.bat        # or: powershell -ExecutionPolicy Bypass -File .\mcp-server\run.ps1
 py -3 ui\server.py          # http://127.0.0.1:8766
+.\jaw-doctor.ps1            # health check, read-only apart from migrations
+.\run-jaw.ps1               # start the board (same state file)
 ```
 
 Autostart (optional, opt-in): the board can start at logon and
@@ -1067,6 +1071,20 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+Closed roles and Windows helpers (v0.13.4): `detect_closed_roles`
+checks active roles for positive evidence only. An ATS record or
+apply page answering 404 or 410, or page wording that says closed
+or filled, sets `closed_at` with evidence. Timeouts, 403 walls and
+login pages are unknown and write nothing. Status is never
+rewritten, closed roles cannot be approved through any path, the
+Review tab shows a Closed chip with the evidence, and the
+two-missed-sweeps rule still applies beside it. Real fetches need
+`JAW_ATS_ALLOW_NETWORK=1`; LinkedIn is never fetched. Windows gets
+`jaw-doctor.ps1` (health check, tool count read live) and
+`run-jaw.ps1` (starts the board) at the repo root. Tool count is
+98 (77 workflow actions, 14 read-only extras, 7 read-only
+provider tools).
 
 Throughput reverse (v0.13.3): submissions clear faster than hunts
 add. Dispatch is priority ordered, Ring 1 first then fit, the
