@@ -2871,10 +2871,20 @@ def _store(ctx):
     return ctx.db.store
 
 
+def _redact_submission(value):
+    """Server side code redaction for anything stored or logged.
+
+    Reasons, evidence payloads and dispatch attempts pass through
+    here, so a verification code an agent pasted into a report is
+    scrubbed before storage, whatever outcome it arrived with.
+    """
+    return _pipeline_module("email_code").redact_mapping(value)
+
+
 def build_evidence(ctx, job, packet=None, confirmation="",
                    supplied=None, attempt_chain=None):
     """Evidence from what is held. Missing stays missing, labelled."""
-    supplied = dict(supplied or {})
+    supplied = _redact_submission(dict(supplied or {}))
     if packet is None:
         packet = latest_packet_for(ctx, job.get("id"),
                                    ("approved", "ready", "submitted"))
@@ -3026,6 +3036,8 @@ def record_submission_result(ctx, job, outcome, confirmation="",
                              reason="", evidence=None, packet=None,
                              attempt_chain=None):
     outcome = str(outcome or "").lower()
+    reason = _redact_submission(str(reason or ""))
+    evidence = _redact_submission(evidence) if evidence else evidence
     if outcome in ("submitted", "applied", "confirmed", "success"):
         if not confirmation:
             raise ToolError("a submitted outcome needs the exact "
@@ -3159,10 +3171,11 @@ def attempt_submission(ctx, job):
                        "failed": "failed"}.get(outcome, "blocked")
     task = _store(ctx).update_dispatch(
         job.get("id"), dispatch_status,
-        wait_reason=reason or outcome,
+        wait_reason=_redact_submission(reason or outcome),
         result={"outcome": outcome, "confirmation": confirmation},
-        attempt={"at": iso_now(), "event": outcome,
-                 "confirmation": confirmation, "reason": reason})
+        attempt=_redact_submission(
+            {"at": iso_now(), "event": outcome,
+             "confirmation": confirmation, "reason": reason}))
     updated = record_submission_result(
         ctx, job, outcome, confirmation, reason, packet=packet,
         evidence=runner_evidence,

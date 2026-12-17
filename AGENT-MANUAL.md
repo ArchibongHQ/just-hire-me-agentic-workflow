@@ -134,15 +134,24 @@ ready to submit instead of discarding it.
 
 The bounds are exact:
 
-- Only the current challenge counts: same site, same account email,
-  code sent after the challenge started, inside 15 minutes. A stale
-  code, another sender, or another account never counts. Two fresh
-  candidates mean resend once and use only the newest, never guess.
+- Only the current challenge counts: same site sender (subdomains
+  count, lookalikes do not), same account email, code sent after
+  the challenge started and no more than 15 minutes old when typed.
+  A stale code, another sender, or another account never counts.
+  Several fresh candidates: the newest same-site message wins.
+- Keep the same browser tab alive and on the challenge page while
+  fetching the code and while any approval card waits. Never close,
+  reload or navigate that tab, and never resend while approval is
+  pending.
 - The code moves through the protected mailbox verification-code
   path straight into the form. Never log the code, never store it,
   never put it in evidence, screenshots or reports. Name the site
   and message id only.
-- Resend at most once. Stop at once on an account lock, a rate
+- Poll with backoff (5, 10, 20, 30, 60 seconds), resend at most
+  once, then poll again. The retry budget is capped in code
+  (`retry_decision`). Server storage redacts code-shaped text and
+  drops code-named fields before anything is stored or logged.
+  Stop at once on an account lock, a rate
   limit, a second rejection, or a CAPTCHA, with the exact wording
   recorded.
 - Password reset and account recovery codes are never fetched or
