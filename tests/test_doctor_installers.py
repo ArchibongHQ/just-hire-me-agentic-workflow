@@ -67,6 +67,7 @@ class InstallerTest(unittest.TestCase):
             self.assertIn("linux", sums)
             # Scan text members, not raw zip bytes: compressed binary
             # data can contain the byte sequence by chance.
+            import tarfile
             import zipfile
             for row in manifest["artifacts"]:
                 blob = Path(tmp) / row["file"]
@@ -79,6 +80,19 @@ class InstallerTest(unittest.TestCase):
                                 self.assertNotIn(
                                     "\u2014".encode(),
                                     zf.read(name), name)
+                elif tarfile.is_tarfile(blob):
+                    # Same rule as zip: scan text members, never raw
+                    # compressed bytes, where the sequence can occur
+                    # by chance and says nothing about prose.
+                    with tarfile.open(blob) as tf:
+                        for member in tf.getmembers():
+                            if member.isfile() and member.name.endswith(
+                                    (".py", ".md", ".txt", ".sh",
+                                     ".ps1", ".bat", ".json", ".toml")):
+                                self.assertNotIn(
+                                    "\u2014".encode(),
+                                    tf.extractfile(member).read(),
+                                    member.name)
                 else:
                     self.assertNotIn("\u2014".encode(),
                                      blob.read_bytes())
