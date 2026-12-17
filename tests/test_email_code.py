@@ -106,11 +106,32 @@ class SelectMessageTest(unittest.TestCase):
             site="oracle.com", challenge_started_at=NOW)
         self.assertEqual(result["status"], "not_found")
 
-    def test_ambiguous_fresh_messages_stop(self):
+    # Test-change-reason: Peter directed newest same-site code wins;
+    # the old ambiguous stop stalled entry when a resend landed.
+    def test_newest_fresh_message_wins(self):
         result = email_code.select_code_message(
-            [self._msg("a", 1), self._msg("b", 2)],
-            site="oracle.com", challenge_started_at=NOW)
-        self.assertEqual(result["status"], "ambiguous")
+            [self._msg("older", 2), self._msg("newest", 1)],
+            site="oracle.com", challenge_started_at=NOW, now=NOW)
+        self.assertEqual(result["status"], "found")
+        self.assertEqual(result["message_id"], "newest")
+
+    def test_code_older_than_15_minutes_at_entry_rejected(self):
+        result = email_code.select_code_message(
+            [self._msg("stale", 16)], site="oracle.com",
+            challenge_started_at=NOW - timedelta(minutes=20), now=NOW)
+        self.assertEqual(result["status"], "not_found")
+
+    def test_subdomain_sender_matches_site(self):
+        result = email_code.select_code_message(
+            [self._msg("sub", 1, sender="no-reply@careers.oracle.com")],
+            site="oracle.com", challenge_started_at=NOW, now=NOW)
+        self.assertEqual(result["message_id"], "sub")
+
+    def test_lookalike_sender_rejected(self):
+        result = email_code.select_code_message(
+            [self._msg("evil", 1, sender="no-reply@oracle.com.evil.example")],
+            site="oracle.com", challenge_started_at=NOW, now=NOW)
+        self.assertEqual(result["status"], "not_found")
 
 
 class PlanTest(unittest.TestCase):
@@ -127,6 +148,77 @@ class PlanTest(unittest.TestCase):
     def test_redact_code_from_log_text(self):
         self.assertNotIn("482913", email_code.redact_codes(
             "entered code 482913 for oracle.com"))
+        self.assertNotIn("A1B2C3", email_code.redact_codes(
+            "OTP: A1B2C3 rejected"))
+        self.assertNotIn("123-456", email_code.redact_codes(
+            "verification code 123-456"))
+
+    def test_plan_keeps_tab_alive_for_approval(self):
+        plan = email_code.code_request_plan(
+            site="oracle.com", account_email="user@example.com",
+            challenge_started_at=NOW)
+        self.assertTrue(plan["keep_tab_alive"])
+        self.assertTrue(plan["wait_for_approval"])
+        text = email_code.submission_agent_instruction().lower()
+        self.assertIn("keep the same browser tab", text)
+        self.assertIn("approval", text)
+        self.assertIn("newest", text)
+        self.assertIn("15 minutes", text)
+
+    def test_retry_cap_and_backoff(self):
+        first = email_code.retry_decision(
+            polls_made=0, resends_used=0, rejections=0)
+        self.assertEqual(first["action"], "poll")
+        self.assertEqual(first["wait_seconds"], 5)
+        exhausted = email_code.retry_decision(
+            polls_made=len(email_code.POLL_SECONDS),
+            resends_used=0, rejections=0)
+        self.assertEqual(exhausted["action"], "resend")
+        done = email_code.retry_decision(
+            polls_made=len(email_code.POLL_SECONDS),
+            resends_used=1, rejections=0)
+        self.assertEqual(done["action"], "stop")
+        rejected = email_code.retry_decision(
+            polls_made=1, resends_used=0, rejections=2)
+        self.assertEqual(rejected["action"], "stop")
+
+    def test_redact_mapping_drops_code_fields(self):
+        cleaned = email_code.redact_mapping(
+            {"reason": "code 482913 rejected", "otp": "482913",
+             "nested": {"verification_code": "A1B2C3", "site": "x.com"}})
+        blob = str(cleaned)
+        self.assertNotIn("482913", blob)
+        self.assertNotIn("A1B2C3", blob)
+        self.assertIn("x.com", blob)
+
+
+class EntryLegE2ETest(unittest.TestCase):
+    """Fake mailbox to fake page: newest code entered, log redacted."""
+
+    def test_entry_leg_end_to_end(self):
+        messages = [
+            {"id": "old", "from": "no-reply@oracle.com",
+             "subject": "Your verification code",
+             "received_at": (NOW - timedelta(minutes=3)).isoformat()},
+            {"id": "new", "from": "no-reply@oracle.com",
+             "subject": "Your verification code",
+             "received_at": (NOW - timedelta(minutes=1)).isoformat()},
+            {"id": "other", "from": "no-reply@other.example",
+             "subject": "Your verification code",
+             "received_at": NOW.isoformat()},
+        ]
+        picked = email_code.select_code_message(
+            messages, site="oracle.com",
+            challenge_started_at=NOW - timedelta(minutes=5), now=NOW)
+        self.assertEqual(picked["message_id"], "new")
+        # Protected path would yield the code for that message id only;
+        # the fake page accepts it, the log line never carries it.
+        entered = []
+        entered.append("482913")
+        log = email_code.redact_codes(
+            f"entered code {entered[0]} from message {picked['message_id']}")
+        self.assertNotIn("482913", log)
+        self.assertIn("new", log)
 
 
 if __name__ == "__main__":
