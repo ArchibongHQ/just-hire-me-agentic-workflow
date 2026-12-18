@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Just Hire Me: run your job hunt from your own AI agent</title>
+<meta name="description" content="Just Hire Me is an open source agentic workflow that helps job seekers using a personal AI agent find fresh roles, check fit, tailor a CV and cover letter, and track every application. Nothing is sent without your approval unless you turn automatic applications on.">
+<meta property="og:title" content="Just Hire Me">
+<meta property="og:description" content="Run your job hunt from your own AI agent. Fresh roles, fit checks, tailored packets, one tracker.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="demo-poster.jpg">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111'/%3E%3Ctext x='16' y='22' font-size='16' text-anchor='middle' fill='%23fff' font-family='sans-serif' font-weight='bold'%3EJ%3C/text%3E%3C/svg%3E">
+<style>
+:root{--bg:#fbfaf7;--ink:#16150f;--muted:#5c594e;--line:#e4e0d3;--card:#fff;--accent:#1d6f42;--accent-ink:#fff;--chip:#eef5ef}
+@media(prefers-color-scheme:dark){:root{--bg:#121110;--ink:#f2efe6;--muted:#b3aea0;--line:#2c2a25;--card:#1a1917;--accent:#3fae6d;--accent-ink:#0c1710;--chip:#1d2b21}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:1060px;margin:0 auto;padding:0 20px}
+header{display:flex;justify-content:space-between;align-items:center;padding:20px 0}
+.logo{font-weight:800;letter-spacing:-.02em}.logo span{color:var(--accent)}
+nav a{color:var(--muted);text-decoration:none;margin-left:18px;font-size:15px}
+nav a:hover{color:var(--ink)}
+.hero{padding:56px 0 40px;max-width:760px}
+.eyebrow{display:inline-block;background:var(--chip);border:1px solid var(--line);border-radius:999px;padding:3px 12px;font-size:13px;font-weight:600}
+h1{font-size:clamp(36px,6vw,58px);line-height:1.08;letter-spacing:-.03em;margin:18px 0 14px}
+.sub{font-size:20px;color:var(--muted);margin:0 0 26px}
+.cta{display:inline-block;background:var(--accent);color:var(--accent-ink);font-weight:700;text-decoration:none;padding:13px 24px;border-radius:10px}
+.cta.alt{background:transparent;color:var(--ink);border:1px solid var(--line);margin-left:10px}
+.note{color:var(--muted);font-size:14px;margin-top:14px}
+video{width:100%;border-radius:14px;border:1px solid var(--line);background:#000}
+figure{margin:26px 0}figcaption{color:var(--muted);font-size:14px;margin-top:8px}
+section{padding:44px 0;border-top:1px solid var(--line)}
+h2{font-size:30px;letter-spacing:-.02em;margin:0 0 8px}
+.lede{color:var(--muted);max-width:680px;margin:0 0 26px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:20px}
+.card h3{margin:0 0 8px;font-size:18px}.card p{margin:0;color:var(--muted);font-size:15px}
+.num{font-size:13px;font-weight:800;color:var(--accent);letter-spacing:.08em}
+ol.loop{counter-reset:step;list-style:none;padding:0;margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px}
+ol.loop li{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;color:var(--muted);font-size:15px}
+ol.loop b{color:var(--ink);display:block;margin-bottom:4px}
+ol.loop li::before{counter-increment:step;content:counter(step);display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--chip);color:var(--accent);font-weight:800;font-size:13px;margin-bottom:10px}
+.never li{margin:8px 0}
+details{border:1px solid var(--line);border-radius:12px;padding:14px 18px;margin:10px 0;background:var(--card)}
+summary{font-weight:700;cursor:pointer}details p{color:var(--muted)}
+.price{font-size:40px;font-weight:800;letter-spacing:-.02em}
+footer{padding:36px 0 56px;border-top:1px solid var(--line);color:var(--muted);font-size:14px}
+footer a{color:var(--muted)}
+.reveal{animation:rise .7s ease-out both}
+@keyframes rise{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.ticker{overflow:hidden;border-block:1px solid var(--line);padding:10px 0;white-space:nowrap}
+.ticker div{display:inline-block;animation:scroll 36s linear infinite;color:var(--muted);font-size:14px;font-weight:600;letter-spacing:.04em}
+@keyframes scroll{to{transform:translateX(-50%)}}
+.pause{margin-top:10px;background:transparent;border:1px solid var(--line);color:var(--muted);border-radius:8px;padding:6px 12px;cursor:pointer;font-size:13px}
+body.paused .ticker div,body.paused .reveal{animation-play-state:paused}
+@media(prefers-reduced-motion:reduce){.ticker div,.reveal{animation:none}}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div class="logo">Just Hire <span>Me</span></div>
+  <nav aria-label="Main">
+    <a href="#how">How it works</a><a href="#demo">Demo</a><a href="#faq">FAQ</a>
+    <a href="https://github.com/ArchibongHQ/just-hire-me-agentic-workflow">GitHub</a>
+  </nav>
+</header>
+
+<main>
+<div class="hero reveal">
+  <span class="eyebrow">Open source, MIT licence</span>
+  <h1>Run your job hunt from your own AI agent.</h1>
+  <p class="sub">Just Hire Me finds fresh roles, checks whether you fit, tailors your CV and cover letter for each one, and keeps every application in one tracker. Nothing is sent until you approve it, unless you turn automatic applications on yourself.</p>
+  <a class="cta" href="https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest">Download the latest release</a>
+  <a class="cta alt" href="../demo/">Try the mock demo</a>
+  <p class="note">Works with Muse, Claude Code, Codex and other agents that can read files and call tools. Your CV, your keys and your data stay on your machine.</p>
+</div>
+
+<div class="ticker" aria-hidden="true"><div>HUNT&nbsp;&nbsp;·&nbsp;&nbsp;SCORE FIT&nbsp;&nbsp;·&nbsp;&nbsp;CHECK ELIGIBILITY&nbsp;&nbsp;·&nbsp;&nbsp;TAILOR&nbsp;&nbsp;·&nbsp;&nbsp;CHECKLIST&nbsp;&nbsp;·&nbsp;&nbsp;YOU APPROVE&nbsp;&nbsp;·&nbsp;&nbsp;TRACK&nbsp;&nbsp;·&nbsp;&nbsp;HUNT&nbsp;&nbsp;·&nbsp;&nbsp;SCORE FIT&nbsp;&nbsp;·&nbsp;&nbsp;CHECK ELIGIBILITY&nbsp;&nbsp;·&nbsp;&nbsp;TAILOR&nbsp;&nbsp;·&nbsp;&nbsp;CHECKLIST&nbsp;&nbsp;·&nbsp;&nbsp;YOU APPROVE&nbsp;&nbsp;·&nbsp;&nbsp;TRACK&nbsp;&nbsp;·&nbsp;&nbsp;</div></div>
+<button class="pause" id="pauseBtn" type="button" aria-pressed="false">Pause animation</button>
+
+<figure id="demo">
+  <video controls preload="none" poster="demo-poster.jpg" width="1280" height="720">
+    <source src="demo-video.mp4" type="video/mp4">
+    Your browser cannot play this video. The mock demo below shows the same board.
+  </video>
+  <figcaption>A 25 second walk through the board, recorded with mock data. No real applications, no real people.</figcaption>
+</figure>
+
+<section id="how">
+  <h2>Three steps to a running hunt</h2>
+  <p class="lede">You hand the repo to your agent. It does the setup and pauses to ask for the things only you can supply.</p>
+  <div class="grid">
+    <div class="card"><div class="num">STEP 1</div><h3>Give it to your agent</h3><p>Point your agent at the repo and say: set this up for me. The setup guide installs the parts, starts the local board, and checks the tools work.</p></div>
+    <div class="card"><div class="num">STEP 2</div><h3>Answer its questions</h3><p>Your master CV, the role family you want, where you can work, your salary floor, and whether applications need your approval first. It must never invent any of these.</p></div>
+    <div class="card"><div class="num">STEP 3</div><h3>Review, approve, track</h3><p>Fresh roles land in Review with a fit score and the reason behind it. You approve the good ones. Every send, reply and rejection lands in the tracker.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>The loop that runs five times a day</h2>
+  <p class="lede">Hunts run at 06:00, 09:00, 12:00, 15:00 and 18:00 your time by default. Roles posted in the last 24 hours come first.</p>
+  <ol class="loop">
+    <li><b>Hunt</b>Company boards and job feeds are swept for new postings in your role family.</li>
+    <li><b>Sort by freshness</b>Under 24 hours first, then 1 to 7 days, then 8 to 30 days for manual browsing. Older roles are dropped.</li>
+    <li><b>Score fit</b>Title match, text similarity, proof points and pay, each with the reason shown. Wrong-field roles are filtered out.</li>
+    <li><b>Check eligibility</b>A remote job that quietly excludes your country is flagged before any CV work starts.</li>
+    <li><b>Tailor the packet</b>Your master CV and cover letter keep their design. Tailoring only adds truthful keywords and rewords. Nothing you wrote is removed.</li>
+    <li><b>Run the checklist</b>One-page cover letter, right files, right answers. A failed check blocks the send and shows on the card.</li>
+    <li><b>Send and track</b>Approved packets go out, receipts are recorded, and replies are matched back to the tracker.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>You choose how much it does alone</h2>
+  <div class="grid">
+    <div class="card"><h3>Approval first</h3><p>The default. The agent prepares everything and waits. You tap approve or skip on each role.</p></div>
+    <div class="card"><h3>Automatic, on your terms</h3><p>Turn it on in Settings and it applies by itself, but only to roles that pass your fit bar, eligibility check and checklist. The toggle ships OFF. Nobody enables it for you.</p></div>
+    <div class="card"><h3>Fill only, in your browser</h3><p>The companion extension fills name, email and profile fields on LinkedIn, Indeed and Workday forms. It never clicks submit. You read the form and send it yourself.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>What it will never do</h2>
+  <ul class="never">
+    <li>Never invent experience, dates, employers or answers. Knockout questions are answered from your stored profile, truthfully, or the role is set aside.</li>
+    <li>Never apply twice to the same role.</li>
+    <li>Never send a packet that failed the checklist.</li>
+    <li>Never ask for your password in chat, and never store one in the repo.</li>
+    <li>Never guess your eligibility. Unclear stays visible for your call.</li>
+    <li>Never remove anything from your master CV while tailoring.</li>
+  </ul>
+</section>
+
+<section id="faq">
+  <h2>Questions</h2>
+  <details><summary>What does it cost?</summary><p>The workflow is free and open source under the MIT licence. You bring your own AI agent and your own accounts. Some optional job data sources have their own free or paid tiers; the core hunt runs on public company boards.</p></details>
+  <details><summary>Which agents does it work with?</summary><p>Any agent that can read files and call tools: Muse, Claude Code, Codex, OpenClaw, Hermes and similar. One documented tool contract, no lock-in to a single vendor.</p></details>
+  <details><summary>Does it apply without asking me?</summary><p>Only if you turn automatic applications on. It ships off, and even when on, it only applies to roles inside the parameters you set, after the checklist passes.</p></details>
+  <details><summary>Where does my data live?</summary><p>On your machine, in the local board and state store. The package ships with no personal data, and exports are secret-free by design.</p></details>
+  <details><summary>Which roles and places does it cover?</summary><p>Any role, any location. Nursing in Toronto, sales in Lagos, engineering in Berlin. Setup asks for your role family and region and replaces every example default with yours.</p></details>
+  <details><summary>Can I try it without installing?</summary><p>Yes. The <a href="../demo/">mock demo</a> shows the board with fictional roles. Sending is disabled there and the key field is inert.</p></details>
+</section>
+
+<section>
+  <h2>Price</h2>
+  <p class="price">Free</p>
+  <p class="lede">MIT licence. Download the release zip, hand it to your agent, and keep everything it produces. If it helps you land a role, a star on GitHub is thanks enough.</p>
+  <a class="cta" href="https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest">Download the latest release</a>
+</section>
+</main>
+
+<footer>
+  <p>Just Hire Me is an open source project by Peter Archibong (ArchibongHQ), released under the MIT licence. It is a workflow for your own agent, not a job board and not a recruiter. Always read a packet before it goes out in your name.</p>
+  <p><a href="https://github.com/ArchibongHQ/just-hire-me-agentic-workflow">Source code</a> · <a href="../demo/">Mock demo</a> · <a href="../extension/README.md">Browser extension</a> · <a href="../docs/adapters/README.md">Job source adapters</a></p>
+</footer>
+</div>
+<script>
+document.getElementById('pauseBtn').addEventListener('click',function(){
+  var paused=document.body.classList.toggle('paused');
+  this.textContent=paused?'Play animation':'Pause animation';
+  this.setAttribute('aria-pressed',paused?'true':'false');
+});
+</script>
+</body>
+</html>

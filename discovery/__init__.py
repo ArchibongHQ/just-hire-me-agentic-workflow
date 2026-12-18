@@ -15,6 +15,7 @@ from . import (  # noqa: F401
     feeds,
     fetch,
     health,
+    health_ui,
     jsearch,
     mirror,
     reach,
@@ -28,7 +29,7 @@ from .registry import REGISTRY, get_source, list_sources  # noqa: F401
 
 __all__ = [
     "alerts", "ats", "budget", "canonical", "community", "feeds",
-    "fetch", "health", "jsearch", "mirror", "regional", "registry",
+    "fetch", "health", "health_ui", "jsearch", "mirror", "regional", "registry",
     "reach", "scheduler", "seeds", "REGISTRY", "get_source", "list_sources",
     "make_job", "dedupe_jobs",
 ]

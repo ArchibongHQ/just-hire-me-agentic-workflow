@@ -1611,42 +1611,30 @@ master file held packets always use it)</label>
         return "".join(parts)
 
     def source_health_card(self):
+        known = ["discovery", "email_scan", "ats_sweep", "greenhouse",
+                 "lever", "ashby", "personio", "adzuna", "jsearch",
+                 "remotive", "jobicy"]
         try:
             sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-            from discovery.health import source_health_rows
-            rows = source_health_rows(
-                self.store.list_scan_runs(limit=500))
+            from discovery.health_ui import (
+                render_source_health_html, source_health_ui_rows)
+            runs = self.store.list_scan_runs(limit=500)
+            # Degraded label at three failures in a row, failure
+            # count shown. Same rule as the board chip.
+            card = render_source_health_html(
+                source_health_ui_rows(runs, known_sources=known))
             honesty = _honesty_module()
             diagnostics = {}
             if honesty is not None:
                 diagnostics = {
                     row["source"]: row for row in honesty
-                    .source_diagnostics(
-                        self.store.list_scan_runs(limit=500),
-                        known_sources=["discovery", "email_scan",
-                                       "ats_sweep", "greenhouse",
-                                       "lever", "ashby", "personio",
-                                       "adzuna", "jsearch",
-                                       "remotive", "jobicy"])
+                    .source_diagnostics(runs, known_sources=known)
                     ["sources"]}
         except Exception:
-            rows = []
-        if not rows:
             return ('<div class="card"><h3>Source health</h3>'
                     '<div class="meta">No source has run yet. Health '
                     'appears here after the first hunt, with last-run '
                     'times and stale labels.</div></div>')
-        table_rows = []
-        for row in rows:
-            chip = {"fresh": "good", "stale": "warn",
-                    "failed": "warn"}.get(row["label"], "warn")
-            table_rows.append([
-                esc(row["source"]),
-                f'<span class="chip {chip}">{esc(row["label"])}</span>',
-                esc(row["last_run"][:16].replace("T", " ")),
-                esc(row["found_count"] if row["found_count"] is not None
-                    else "not recorded"),
-                esc(row["summary"])])
         diag_rows = []
         for source in sorted(diagnostics):
             row = diagnostics[source]
@@ -1659,14 +1647,10 @@ master file held packets always use it)</label>
                 esc(row["failures"]),
                 esc(row["error_class"] or "none"),
                 esc(row["repair_hint"])])
-        return ('<div class="card"><h3>Source health</h3>'
-                '<div class="meta">Last run per source. Fresh means '
-                'within 26 hours. Stale or failed sources are named, '
-                'never silently dropped.</div>'
-                + self._stack_table(
-                    ["Source", "Health", "Last run (UTC)", "Found",
-                     "Note"], table_rows)
-                + '<h3>Source diagnostics</h3>'
+        if not diag_rows:
+            return card
+        return (card
+                + '<div class="card"><h3>Source diagnostics</h3>'
                 + self._stack_table(
                     ["Source", "Label", "Last attempt",
                      "Last success", "Failures", "Error class",
