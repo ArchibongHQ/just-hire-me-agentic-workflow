@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.14.0](https://img.shields.io/badge/status-v0.14.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.15.0](https://img.shields.io/badge/status-v0.15.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -1223,7 +1223,7 @@ until a recheck exists. Privacy in one page: [docs/PRIVACY.md](docs/PRIVACY.md).
 Tool count is 98.
 
 
-## Public face, extension and embeddings (v0.14.0)
+## Public face, extension and embeddings (v0.15.0)
 
 - `landing/`: a one-file landing page with a 25 second demo video
   and poster, rendered from mock data. No trackers, no invented
