@@ -420,11 +420,22 @@ def backfill_master_claims(store, master_texts: dict,
     return report
 
 
+# Requirement weight provenance: the posting's own wording decides.
+# Must-have wording weighs 3, plain requirement wording 2, and
+# preferred wording 1. Every weight carries its source and reason,
+# so a score can always answer "why does this requirement count
+# more" without guessing.
+_MUST_HAVE_CUES = ("must", "required", "essential", "minimum",
+                   "mandatory", "you bring", "we require")
+_PREFERRED_CUES = ("nice to have", "preferred", "bonus", "a plus",
+                   "ideally", "advantage")
+
 _REQUIREMENT_CUES = (
     "required", "must", "essential", "experience with",
     "experience in", "proficient", "knowledge of", "ability to",
     "qualified", "licence", "license", "certified", "degree in",
     "you will", "responsible for", "skilled in", "familiar with",
+    "nice to have", "preferred", "bonus",
 )
 
 
@@ -453,8 +464,21 @@ def extract_requirements(job: dict) -> list:
         if key in seen:
             continue
         seen.add(key)
-        requirements.append({"text": piece, "kind": "requirement",
-                             "source_text": piece})
+        must = next((cue for cue in _MUST_HAVE_CUES
+                     if cue in lowered), None)
+        preferred = next((cue for cue in _PREFERRED_CUES
+                          if cue in lowered), None)
+        if must:
+            weight, reason = 3, f"must-have wording: {must!r}"
+        elif preferred:
+            weight, reason = 1, f"preferred wording: {preferred!r}"
+        else:
+            weight, reason = 2, "plain requirement wording"
+        requirements.append({
+            "text": piece, "kind": "requirement",
+            "source_text": piece, "weight": weight,
+            "weight_source": "posting_wording",
+            "weight_reason": reason})
         if len(requirements) >= MAX_REQUIREMENTS:
             break
     return requirements
@@ -667,10 +691,28 @@ def fit_v2(job: dict, profile=None, master_text="",
     if requirements and reviewed:
         matched = match_claims(requirements, claims)
         covered = sum(1 for entry in matched if entry["claim"])
-        proof = {"score": round(100.0 * covered / len(matched), 1),
-                 "reasons": [f"{covered} of {len(matched)} "
-                             "requirements covered by reviewed "
-                             "claims"]}
+        total_weight = sum(
+            entry["requirement"].get("weight", 2) for entry in matched)
+        covered_weight = sum(
+            entry["requirement"].get("weight", 2)
+            for entry in matched if entry["claim"])
+        proof = {
+            "score": round(
+                100.0 * covered_weight / total_weight, 1)
+            if total_weight else 0.0,
+            "weight_provenance": [
+                {"requirement": entry["requirement"]["text"],
+                 "weight": entry["requirement"].get("weight", 2),
+                 "weight_source": entry["requirement"].get(
+                     "weight_source", "posting_wording"),
+                 "weight_reason": entry["requirement"].get(
+                     "weight_reason", ""),
+                 "covered": bool(entry["claim"])}
+                for entry in matched],
+            "reasons": [f"{covered} of {len(matched)} "
+                        "requirements covered by reviewed claims, "
+                        f"weighted {covered_weight} of "
+                        f"{total_weight} by posting wording"]}
     elif requirements:
         proof = {"score": 0.0,
                  "reasons": ["no reviewed claims yet"]}
