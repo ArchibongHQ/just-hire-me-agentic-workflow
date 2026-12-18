@@ -25,7 +25,7 @@ class CiWorkflowTest(unittest.TestCase):
         # tests directory in the tree must be named in the workflow.
         text = WORKFLOW.read_text(encoding="utf-8")
         suites = sorted(
-            str(path.relative_to(PACKAGE))
+            path.relative_to(PACKAGE).as_posix()
             for path in PACKAGE.glob("*/tests")
             if any(path.glob("test_*.py")))
         suites.append("tests")
