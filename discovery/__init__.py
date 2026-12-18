@@ -9,6 +9,7 @@ Standard library only; tests run offline against fixtures.
 from . import (  # noqa: F401
     alerts,
     ats,
+    ats_selected,
     budget,
     canonical,
     community,
@@ -21,6 +22,8 @@ from . import (  # noqa: F401
     reach,
     regional,
     registry,
+    safety,
+    scan_history,
     scheduler,
     seeds,
 )
@@ -28,8 +31,8 @@ from .canonical import dedupe_jobs, make_job  # noqa: F401
 from .registry import REGISTRY, get_source, list_sources  # noqa: F401
 
 __all__ = [
-    "alerts", "ats", "budget", "canonical", "community", "feeds",
+    "alerts", "ats", "ats_selected", "budget", "canonical", "community", "feeds",
     "fetch", "health", "health_ui", "jsearch", "mirror", "regional", "registry",
-    "reach", "scheduler", "seeds", "REGISTRY", "get_source", "list_sources",
+    "reach", "safety", "scan_history", "scheduler", "seeds", "REGISTRY", "get_source", "list_sources",
     "make_job", "dedupe_jobs",
 ]
