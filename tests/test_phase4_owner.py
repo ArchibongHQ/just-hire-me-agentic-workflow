@@ -267,6 +267,23 @@ class WiringTest(unittest.TestCase):
             "https://stripe.com/jobs/search?gh_jid=1")
         self.assertEqual(unregistered.tier, "handoff")
 
+    def test_other_ats_lookalikes_never_clean(self):
+        from pipeline.tiers import classify_submission
+        for url in ("https://lever.co.evil.example/acme",
+                    "https://evil-lever.co/acme",
+                    "https://jobs.ashbyhq.com.evil.example/acme",
+                    "https://apply.workable.com.evil.example/acme",
+                    "https://smartrecruiters.com.evil.example/acme"):
+            decision = classify_submission(url)
+            self.assertEqual(decision.tier, "handoff", url)
+        for url, tier in (
+                ("https://jobs.lever.co/acme", "clean"),
+                ("https://jobs.ashbyhq.com/acme", "clean"),
+                ("https://acme.personio.de/job/1", "conditional"),
+                ("https://acme.myworkdayjobs.com/job/1",
+                 "conditional")):
+            self.assertEqual(classify_submission(url).tier, tier, url)
+
     def test_provider_status_and_routing_see_extra_adapters(self):
         from jaw_platform import llm, routing
         names = {row["provider"]

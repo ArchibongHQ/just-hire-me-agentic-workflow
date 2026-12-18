@@ -28,7 +28,12 @@ from .audit import strip_secrets
 from .consent import is_linkedin_url
 from .greenhouse_allowlist import greenhouse_verdict, looks_like_greenhouse
 
-# Host fragment -> (ATS name, tier). First match wins.
+# Registrable host suffix -> (ATS name, tier). A host matches only
+# when it equals the suffix or ends with "." + suffix, so a lookalike
+# such as lever.co.evil.example or evil-lever.co never counts as the
+# ATS it imitates (row 51, generalised past Greenhouse). Personio,
+# SuccessFactors and Indeed run on regional domains, so their
+# entries carry the known regional suffixes explicitly.
 TIER_TABLE = (
     ("greenhouse.io", "Greenhouse", "clean"),
     ("lever.co", "Lever", "clean"),
@@ -36,16 +41,25 @@ TIER_TABLE = (
     ("workable.com", "Workable", "clean"),
     ("smartrecruiters.com", "SmartRecruiters", "conditional"),
     ("recruitee.com", "Recruitee", "conditional"),
-    ("personio.", "Personio", "conditional"),
+    ("personio.com", "Personio", "conditional"),
+    ("personio.de", "Personio", "conditional"),
     ("breezy.hr", "Breezy", "conditional"),
     ("myworkdayjobs.com", "Workday", "conditional"),
     ("workday.com", "Workday", "conditional"),
     ("icims.com", "iCIMS", "conditional"),
     ("taleo.net", "Taleo", "conditional"),
-    ("successfactors.", "SuccessFactors", "conditional"),
-    ("indeed.", "Indeed", "handoff"),
+    ("successfactors.com", "SuccessFactors", "conditional"),
+    ("successfactors.eu", "SuccessFactors", "conditional"),
+    ("indeed.com", "Indeed", "handoff"),
+    ("indeed.co.uk", "Indeed", "handoff"),
+    ("indeed.ca", "Indeed", "handoff"),
+    ("indeed.com.au", "Indeed", "handoff"),
     ("linkedin.com", "LinkedIn", "handoff"),
 )
+
+
+def _host_matches(host, suffix):
+    return host == suffix or host.endswith("." + suffix)
 
 TIERS = ("clean", "conditional", "handoff")
 
@@ -85,8 +99,8 @@ def classify_submission(apply_url, *, ats_name=None,
             "handoff", "Greenhouse",
             ["greenhouse_lookalike_refused", verdict["reason"]],
             requires_user=True)
-    for fragment, name, table_tier in (() if tier == "clean" else TIER_TABLE):
-        if fragment in host:
+    for suffix, name, table_tier in (() if tier == "clean" else TIER_TABLE):
+        if _host_matches(host, suffix):
             ats, tier = name, table_tier
             reasons.append(f"known_ats:{name}")
             break
