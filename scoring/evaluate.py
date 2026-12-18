@@ -31,7 +31,7 @@ from .opportunity import normalize_opportunity
 from .proof import proof_fit
 from .quality import quality_gate
 from .taxonomy import classify_role_family
-from .embeddings import select_similarity
+from .embeddings import choose_similarity
 
 DECISIONS = ("strong", "stretch", "manual-review", "skip")
 
@@ -94,7 +94,7 @@ def evaluate_opportunity(job: dict, profile: Optional[dict] = None,
     channel = channel_weight(canonical, profile.get("channel_weights"))
     proof = proof_fit(canonical.get("job_description") or "",
                       master_text, profile)
-    similarity = select_similarity(
+    similarity = choose_similarity(
         master_text, canonical.get("job_description") or "",
         config=config, corpus=config.get("similarity_corpus"))
     role = role_match_score(canonical, profile, family["family"])

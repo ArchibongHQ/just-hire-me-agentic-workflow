@@ -128,7 +128,7 @@ class MiniLMEmbedder:
                 "detail": "local MiniLM embedding cosine, no shared terms"}
 
 
-def select_similarity(master_text, jd_text, config=None, corpus=None):
+def choose_similarity(master_text, jd_text, config=None, corpus=None):
     """Similarity through the configured method (row 32 wiring).
 
     TF-IDF is the default and stays the default: the benchmark in
