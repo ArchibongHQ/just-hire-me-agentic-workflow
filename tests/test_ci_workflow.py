@@ -20,6 +20,18 @@ class CiWorkflowTest(unittest.TestCase):
         self.assertIn("unittest", text)
         self.assertIn("run_conformance", text)
 
+    def test_every_python_test_suite_runs_in_ci(self):
+        # A suite left out of CI is how a shipped bug hides. Every
+        # tests directory in the tree must be named in the workflow.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        suites = sorted(
+            str(path.relative_to(PACKAGE))
+            for path in PACKAGE.glob("*/tests")
+            if any(path.glob("test_*.py")))
+        suites.append("tests")
+        for suite in suites:
+            self.assertIn(suite, text, f"{suite} not run in CI")
+
     def test_no_deploy_anywhere_in_workflows(self):
         folder = PACKAGE / ".github" / "workflows"
         for path in folder.glob("*.yml"):
