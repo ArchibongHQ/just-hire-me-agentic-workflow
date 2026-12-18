@@ -85,8 +85,18 @@ from .style import (
     voice_profile,
 )
 
+from .resume_templates import (
+    TEMPLATES as RESUME_TEMPLATES,
+    MasterDesignKept,
+    ats_template_checks,
+    render_template_latex,
+    render_template_text,
+)
+
 __all__ = [
     "ATS_TEMPLATE_SPEC",
+    "RESUME_TEMPLATES", "MasterDesignKept", "ats_template_checks",
+    "render_template_latex", "render_template_text",
     "BANNED_DASH_CHAR",
     "COVER_LETTER_MAX_WORDS",
     "DETECTOR_DISCLAIMER",

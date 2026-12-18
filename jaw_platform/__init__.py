@@ -20,6 +20,11 @@ from .mcp_extras import (TOOL_DEFINITIONS, ats_fetch, dispatch,
 from .release import build_manifest, verify_manifest, write_release_files
 from .routing import (CLI_SUBSCRIPTION_RISK_WARNING, CLISubscriptionRouting,
                       TaskModelMap)
+from .adapters_extra import EXTRA_ADAPTERS, register_adapters
+from .cli_routing import CLIRouting
+from .model_catalog import (catalog_summary, fetch_catalog,
+                            pricing_for_cost_tracker, suggest_models,
+                            validate_task_map)
 from .ui_snippets import (DARK_MODE_CSS, THEME_BOOT_JS, THEME_TOGGLE_HTML,
                           THEME_TOGGLE_JS, readiness_banner,
                           readiness_checks)

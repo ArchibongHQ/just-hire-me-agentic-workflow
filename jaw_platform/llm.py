@@ -260,7 +260,14 @@ ADAPTERS = {cls.provider: cls for cls in
              OpenRouterAdapter, OllamaAdapter)}
 
 
+def _register_extra_adapters():
+    # Lazy: adapters_extra imports this module.
+    from .adapters_extra import register_adapters
+    return register_adapters()
+
+
 def get_adapter(provider, env=None, base_url=None):
+    _register_extra_adapters()
     cls = ADAPTERS.get(str(provider or "").strip().lower())
     if cls is None:
         raise LLMNotConfigured(
@@ -271,4 +278,5 @@ def get_adapter(provider, env=None, base_url=None):
 
 def provider_statuses(env=None):
     """Readiness rows for every provider (no key values, ever)."""
+    _register_extra_adapters()
     return [cls(env=env).status() for cls in ADAPTERS.values()]

@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.13.4](https://img.shields.io/badge/status-v0.13.4-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.14.0](https://img.shields.io/badge/status-v0.14.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -1071,6 +1071,25 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+Phase 4 owner slice (v0.14.0): Greenhouse apply URLs must match one
+of six exact hosts, or an exact embedded-board host registered for
+that company. A lookalike host hands off with the reason named,
+never clean. Five more LLM providers (DeepSeek, Mistral, Groq,
+Together, xAI) join provider status and routing on the same guards:
+keys from the environment only, model from your mapping only, no
+live call by default. The task-to-model mapping can be checked
+against the live models.dev catalog at config load, and catalog
+prices feed the cost tracker, where a $0 cap still refuses every
+paid call. CLI-subscription routing is documented opt-in only
+(docs/CLI-ROUTING.md): consent, risk warning acknowledged and a
+daily cap, with Codex refused by name. Notion publish is one-way,
+dry-run first and metadata only; a live run needs your own token
+and database, and nothing sends without them. Source health now
+labels a source degraded at three failures in a row, with the
+failure count shown. New users with no master resume get two
+starter LaTeX layouts; a user with a master keeps the master
+design and the template path refuses.
 
 Closed roles and Windows helpers (v0.13.4): `detect_closed_roles`
 checks active roles for positive evidence only. An ATS record or
