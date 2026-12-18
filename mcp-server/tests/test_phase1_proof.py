@@ -149,11 +149,11 @@ class LedgerToolsTest(AddendumCase):
         for value in out["feedback"]["adjustments"].values():
             self.assertLessEqual(abs(value), 5.0)
 
-    def test_tools_list_is_98_with_ledger_tools(self):
+    def test_tools_list_is_99_with_ledger_tools(self):
         response = self.srv.handle({"jsonrpc": "2.0", "id": 1,
                                     "method": "tools/list"})
         tools = response["result"]["tools"]
-        self.assertEqual(len(tools), 98)
+        self.assertEqual(len(tools), 99)
         names = {t["name"] for t in tools}
         self.assertTrue({
             "ledger_ingest", "ledger_upsert_claim", "ledger_link",

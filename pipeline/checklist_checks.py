@@ -172,6 +172,27 @@ def banned_phrases_precise(text, phrases):
     return sorted(set(found))
 
 
+def _cover_bank_module():
+    """Load the cover template bank. None fails closed."""
+    try:
+        from jaw_writing import cover_bank
+        return cover_bank
+    except ImportError:
+        import sys
+        from pathlib import Path
+        writing_dir = str(Path(__file__).resolve().parents[1] / "writing")
+        if writing_dir not in sys.path:
+            sys.path.insert(0, writing_dir)
+        try:
+            from jaw_writing import cover_bank
+            return cover_bank
+        except ImportError:
+            return None
+
+
+_NOT_SUPPLIED = object()
+
+
 def _cover_letter_module():
     """Load the canonical cover-letter builder and checker from the
     writing package. Returns None when it cannot be loaded; callers
@@ -229,7 +250,10 @@ def body_paragraphs(letter):
 
 
 def writing_check(cover, resume, banned_phrases, company="",
-                  title="", salary_asked=False):
+                  title="", salary_asked=False,
+                  cover_template_ids=_NOT_SUPPLIED,
+                  cover_bank_version=None,
+                  cover_rendered_pages=_NOT_SUPPLIED):
     """Writing item, precise. One of the 16 checklist items; the
     cover-letter structure gate lives inside this item, so the count
     stays 16.
@@ -263,9 +287,30 @@ def writing_check(cover, resume, banned_phrases, company="",
     structure = cover_letter_structure(
         cover, company=company, title=title,
         salary_asked=salary_asked)
+    # Template bank and rendered one-page hard gate, inside this
+    # same writing item. The server always supplies the packet
+    # values, so a missing selection or an unreadable or multi
+    # page cover PDF hard-fails. Legacy unit callers that supply
+    # neither keep the structure-only verdict.
+    cover_problems = []
+    if cover_template_ids is not _NOT_SUPPLIED or \
+            cover_rendered_pages is not _NOT_SUPPLIED:
+        bank = _cover_bank_module()
+        if bank is None:
+            cover_problems.append(
+                "cover template bank unavailable; failing closed, no submit")
+        else:
+            if cover_template_ids is not _NOT_SUPPLIED:
+                cover_problems += bank.cover_template_problems(
+                    cover_template_ids, cover_bank_version)
+            if cover_rendered_pages is not _NOT_SUPPLIED:
+                page_problem = bank.cover_page_problem(
+                    cover_rendered_pages)
+                if page_problem:
+                    cover_problems.append(page_problem)
     passed = bool(cover.strip()) and not cover_banned \
         and not long_sentences and dash_count == 0 \
-        and structure["passed"]
+        and structure["passed"] and not cover_problems
     if dash_count:
         detail = (f"U+2014 count {dash_count}: banned, rewrite with a "
                   "period, comma, colon, or plain hyphen")
@@ -275,6 +320,8 @@ def writing_check(cover, resume, banned_phrases, company="",
         detail = "over-long sentences in cover letter"
     elif not cover.strip():
         detail = "cover letter missing"
+    elif cover_problems:
+        detail = "; ".join(cover_problems)
     elif not structure["passed"]:
         detail = (structure["detail"] + "; rebuild the full letter "
                   "with the cover-letter builder, a pitch fragment "
@@ -290,6 +337,7 @@ def writing_check(cover, resume, banned_phrases, company="",
             "cover_banned": cover_banned, "resume_banned": resume_banned,
             "long_sentences": long_sentences, "dash_count": dash_count,
             "cover_structure": structure,
+            "cover_problems": cover_problems,
             "structure_failures": structure.get("failures", [])}
 
 

@@ -1426,9 +1426,18 @@ def run_checklist(ctx, job: dict, packet: dict):
     add(3, bool(resume) and not removed and format_check["passed"]
         and file_check["passed"], proof_detail)
 
+    cover_file = packet.get("packet_cover_file") or {}
     writing = checks.writing_check(
         cover, resume, BANNED_PHRASES, company=company, title=title,
-        salary_asked=bool(job.get("salary_asked")))
+        salary_asked=bool(job.get("salary_asked")),
+        cover_template_ids=as_list(first(
+            packet, "cover_template_ids", "coverTemplateIds", default=[])),
+        cover_bank_version=first(
+            packet, "cover_bank_version", "coverBankVersion"),
+        cover_rendered_pages=first(
+            packet, "cover_rendered_pages", "cover_pdf_pages",
+            "cover_pages", default=first(
+                cover_file, "page_count", "pageCount")))
     add(4, writing["passed"], writing["detail"])
 
     # One rule everywhere: 3-4 BODY paragraphs. Header, greeting,
@@ -2015,6 +2024,32 @@ def tool_cadence_status(ctx, args):
     return _honesty().cadence_status(
         scan_runs=runs, events=events, timezone_name=tz_name,
         paused=paused, settings=cadence_settings)
+
+
+def tool_get_cover_template_bank(ctx, args):
+    """Cover template bank agents browse before drafting."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "writing"))
+    from jaw_writing import cover_bank
+    job = None
+    job_id = args.get("job_id")
+    if job_id:
+        job = next((j for j in ctx.db.list_jobs()
+                    if str(j.get("id")) == str(job_id)), None)
+    selected = cover_bank.select_cover_templates(job) if job else []
+    return {
+        "version": cover_bank.COVER_BANK_VERSION,
+        "sources": list(cover_bank.COVER_BANK_SOURCES),
+        "templates": [dict(t) for t in cover_bank.COVER_TEMPLATE_BANK],
+        "selected_template_ids": [t["id"] for t in selected],
+        "instruction": (cover_bank.cover_bank_instruction(job)
+                        if job else
+                        "Browse the bank before drafting. Record the "
+                        "selected template ids and bank version on the "
+                        "packet. Humanizer plus unslop runs after "
+                        "drafting. The rendered cover PDF must be "
+                        "exactly one page; the checklist hard-fails "
+                        "anything else."),
+    }
 
 
 def tool_grow_gaps(ctx, args):
@@ -5631,6 +5666,15 @@ TOOLS = [
      "instances, last run times and honest source health. Empty "
      "means no seeds yet.",
      _schema(), tool_get_employer_seeds),
+    ("get_cover_template_bank", "Cover letter template bank agents "
+     "must browse before drafting: version, research sources, every "
+     "template with tone, taste, structure slots, word cap and "
+     "patterns. With job_id it also returns the selected template "
+     "ids and the drafting instruction. Record ids and version on "
+     "the packet; humanizer plus unslop after drafting; rendered "
+     "cover PDF exactly one page or the checklist hard-fails.",
+     _schema({"job_id": {"type": ["integer", "string"]}}),
+     tool_get_cover_template_bank),
     ("run_ats_sweep", "Sweep every due employer ATS board through "
      "its public endpoint, save real roles with true posting "
      "dates, record source health. Never approves or applies. "
