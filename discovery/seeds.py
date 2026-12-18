@@ -30,6 +30,10 @@ ignored. Recognised fields per ATS are the registry ``config_keys``
 for that source (minus ``company``, which is always present), plus
 ``priority`` (lower hunts first, default 5) and ``notes``.
 
+The board-list shape ``{"source": ..., "board": {"company": ...,
+"slug": ...}, "top50": ...}`` is also accepted and normalised;
+top50 boards hunt at priority 1.
+
 An entry with ``"ats": "manual"`` records a target with no public
 board endpoint: it is kept for the weekly manual sweep and expands to
 no fetchable source. Inventing an endpoint for it would break the
@@ -60,7 +64,8 @@ REQUIRED_KEYS = {
     "manual": (),
 }
 
-OPTIONAL_KEYS = ("wd_host", "domain", "priority", "notes", "homepage")
+OPTIONAL_KEYS = ("wd_host", "domain", "priority", "notes",
+                 "homepage", "region")
 
 
 @dataclass
@@ -95,7 +100,43 @@ class SeedError(ValueError):
     """The seed list is malformed; message names every problem found."""
 
 
+# Board-list shape: {"source": ats, "board": {"company": name,
+# "slug": token}, "top50": bool}. Workday boards carry tenant,
+# shard and site instead of slug. This is the shape large
+# validated board lists ship in, so the loader accepts it beside
+# the flat shape above and normalises it before validation.
+_SLUG_KEY = {
+    "greenhouse": "board_token", "lever": "site", "ashby": "org",
+    "smartrecruiters": "company_id", "workable": "account",
+    "recruitee": "company_slug", "personio": "company_slug",
+    "breezy": "company_slug",
+}
+
+
+def _normalise_entry(entry):
+    if not isinstance(entry, dict):
+        return entry
+    board = entry.get("board")
+    if not isinstance(board, dict) or not entry.get("source"):
+        return entry
+    ats = str(entry.get("source") or "").strip().lower()
+    out = {"company": board.get("company"), "ats": ats,
+           "priority": 1 if entry.get("top50") else 5}
+    slug = board.get("slug")
+    if slug and ats in _SLUG_KEY:
+        out[_SLUG_KEY[ats]] = slug
+    if ats == "workday":
+        out["tenant"] = board.get("tenant")
+        out["site"] = board.get("site")
+        if board.get("shard"):
+            out["wd_host"] = board["shard"]
+    if board.get("region"):
+        out["region"] = board["region"]
+    return out
+
+
 def _validate_entry(entry, index, problems):
+    entry = _normalise_entry(entry)
     where = f"entry {index}"
     if not isinstance(entry, dict):
         problems.append(f"{where}: not an object")
