@@ -4693,6 +4693,9 @@ def tool_get_notification_settings(ctx, args):
                     "sent. Channel webhook posts each alert to "
                     "webhook_url (tools/notifications.py "
                     "send-webhook, or the agent drains and posts). "
+                    "Channel telegram sends through the linked bot "
+                    "(tools/notifications.py send-telegram; token "
+                    "from secure storage only, never a setting). "
                     "Quiet hours defer, never drop."}
 
 
@@ -5791,26 +5794,27 @@ TOOLS = [
               "limit": {"type": "integer"}}),
      tool_list_pending_notifications),
     ("mark_notification_sent", "Mark one submission alert delivered "
-     "after the user has it in chat (or the webhook accepted it). "
+     "after the user has it in chat (or the webhook or Telegram "
+     "bot accepted it). "
      "Idempotent: marking a sent alert again changes nothing.",
      _schema({"notification_id": {"type": "integer"},
               "evidence_id": {"type": "integer"},
               "channel": {"type": "string",
-                          "enum": ["agent_chat", "webhook"]}}),
+                          "enum": ["agent_chat", "webhook", "telegram"]}}),
      tool_mark_notification_sent),
     ("get_notification_settings", "Read submission-alert settings "
      "and outbox counts. Alerts ship ON, channel agent_chat, "
      "timezone Africa/Lagos unless the user set another.",
      _schema(), tool_get_notification_settings),
     ("update_notification_settings", "Update submission-alert "
-     "settings: enabled (default ON), channel (agent_chat or "
-     "webhook), webhook_url, quiet_hours_start and quiet_hours_end "
+     "settings: enabled (default ON), channel (agent_chat, "
+     "webhook or telegram), webhook_url, quiet_hours_start and quiet_hours_end "
      "(24h HH:MM local, defer not drop), timezone, "
      "tracker_base_url for alert links.",
      _schema({"settings": {"type": "object"},
               "enabled": {"type": "boolean"},
               "channel": {"type": "string",
-                          "enum": ["agent_chat", "webhook"]},
+                          "enum": ["agent_chat", "webhook", "telegram"]},
               "webhook_url": {"type": "string"},
               "quiet_hours_start": {"type": ["string", "null"]},
               "quiet_hours_end": {"type": ["string", "null"]},

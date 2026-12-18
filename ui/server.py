@@ -2346,12 +2346,19 @@ off keeps a suppressed record of each submission for audit.</div>
 <label>Channel</label>
 <select name="channel">
 <option value="agent_chat"
-{"selected" if alerts.get('channel') != 'webhook' else ""}>
+{"selected" if alerts.get('channel') not in ('webhook', 'telegram') else ""}>
 Agent chat (your agent sends each alert in chat)</option>
 <option value="webhook"
 {"selected" if alerts.get('channel') == 'webhook' else ""}>
 Webhook (POST each alert to a URL)</option>
+<option value="telegram"
+{"selected" if alerts.get('channel') == 'telegram' else ""}>
+Telegram (your linked bot sends each alert)</option>
 </select>
+<div class="meta">Telegram setup, link, test and unlink:
+docs/telegram-alerts.md. The bot token lives only in secure
+storage, never in Settings. Telegram chosen but not linked leaves
+alerts pending; nothing falls back silently.</div>
 <label>Webhook URL (webhook channel only)</label>
 <input name="webhook_url" value="{esc(alerts.get('webhook_url') or '')}"
  placeholder="https://example.com/hooks/submissions">
