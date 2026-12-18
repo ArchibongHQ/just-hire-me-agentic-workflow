@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Just Hire Me mock demo</title>
+<meta name="description" content="A mock board with fictional roles. Sending is disabled and nothing leaves your browser.">
+<style>
+:root{--bg:#fbfaf7;--ink:#16150f;--muted:#5c594e;--line:#e4e0d3;--card:#fff;--accent:#1d6f42;--chip:#eef5ef;--warn:#8a5a00;--warnbg:#fdf3dd}
+@media(prefers-color-scheme:dark){:root{--bg:#121110;--ink:#f2efe6;--muted:#b3aea0;--line:#2c2a25;--card:#1a1917;--accent:#3fae6d;--chip:#1d2b21;--warn:#e8b64c;--warnbg:#2b2110}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:960px;margin:0 auto;padding:24px 20px 64px}
+.banner{background:var(--warnbg);color:var(--warn);border:1px solid var(--line);border-radius:12px;padding:12px 16px;font-weight:600}
+h1{font-size:30px;letter-spacing:-.02em;margin:22px 0 4px}
+.sub{color:var(--muted);margin:0 0 22px}
+.stats{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:22px}
+.stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 18px}
+.stat b{font-size:22px;display:block}.stat span{color:var(--muted);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin:12px 0}
+.card h2{font-size:18px;margin:0}.meta{color:var(--muted);font-size:14px;margin:4px 0 10px}
+.chip{display:inline-block;background:var(--chip);border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700;margin-right:6px}
+.fit{font-weight:800;color:var(--accent)}
+.why{color:var(--muted);font-size:14px;margin:8px 0 14px}
+button{border-radius:9px;padding:9px 16px;font-weight:700;cursor:pointer;border:1px solid var(--line);background:transparent;color:var(--ink)}
+button.approve{background:var(--accent);border-color:var(--accent);color:#fff}
+button:disabled{opacity:.45;cursor:not-allowed}
+.state{font-weight:700;margin-left:10px}
+label{display:block;font-weight:700;margin:26px 0 6px}
+input{width:100%;max-width:420px;padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--card);color:var(--muted)}
+.small{color:var(--muted);font-size:13px}
+a{color:var(--accent)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<p class="banner">Mock demo. Every company, role and score on this page is fictional. Sending is disabled, and nothing you click leaves your browser.</p>
+<h1>Review board</h1>
+<p class="sub">This is the shape of the real board: fresh roles first, a fit score with its reasons, and your call on each one.</p>
+
+<div class="stats">
+  <div class="stat"><b id="waiting">4</b><span>waiting for your call</span></div>
+  <div class="stat"><b id="approved">0</b><span>approved in this demo</span></div>
+  <div class="stat"><b id="skipped">0</b><span>skipped</span></div>
+  <div class="stat"><b>OFF</b><span>automatic applications</span></div>
+</div>
+
+<div id="board"></div>
+
+<label for="key">API key (demo only)</label>
+<input id="key" type="password" value="demo-key-not-real" disabled aria-describedby="keynote">
+<p class="small" id="keynote">This field is inert. It accepts nothing and sends nothing. In the real setup, keys go through your agent's secure store, never into a web page like this one.</p>
+
+<p class="small">Want the real thing? <a href="../landing/">Read the landing page</a> or <a href="https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest">download the release</a> and hand it to your agent.</p>
+</div>
+<script>
+var roles=[
+ {title:"Senior Product Manager, Platform",company:"Northwind Labs (fictional)",where:"Remote, worldwide",age:"Posted 3 hours ago",ring:"Ring 1, under 24 hours",fit:86,why:"Title match. Your platform and API proof points line up with the posting. Pay band clears your floor. Eligibility: worldwide."},
+ {title:"Product Lead, Payments",company:"Example Fintech (fictional)",where:"Lagos, hybrid",age:"Posted 9 hours ago",ring:"Ring 1, under 24 hours",fit:78,why:"Strong title match and payments history. One gap: the posting asks for card scheme experience your profile does not claim, so the packet will not claim it either."},
+ {title:"Product Manager, Growth",company:"Sample Health (fictional)",where:"Remote, EU only",age:"Posted 2 days ago",ring:"Ring 2, 1 to 7 days",fit:64,why:"Decent fit, but eligibility is EU only and your profile says Nigeria based. Flagged before any CV work, for your call."},
+ {title:"Associate Product Manager",company:"Demo Retail Group (fictional)",where:"Abuja, on site",age:"Posted 5 days ago",ring:"Ring 2, 1 to 7 days",fit:52,why:"Below your fit bar of 60. Shown so you can see what the filter keeps out of automatic mode."}
+];
+var board=document.getElementById('board'),counts={waiting:roles.length,approved:0,skipped:0};
+function render(){
+ document.getElementById('waiting').textContent=counts.waiting;
+ document.getElementById('approved').textContent=counts.approved;
+ document.getElementById('skipped').textContent=counts.skipped;
+}
+roles.forEach(function(r){
+ var card=document.createElement('article');card.className='card';
+ card.innerHTML='<h2></h2><p class="meta"></p><span class="chip"></span><span class="chip fit"></span><p class="why"></p>';
+ card.querySelector('h2').textContent=r.title;
+ card.querySelector('.meta').textContent=r.company+' · '+r.where+' · '+r.age;
+ card.querySelectorAll('.chip')[0].textContent=r.ring;
+ card.querySelectorAll('.chip')[1].textContent='Fit '+r.fit;
+ card.querySelector('.why').textContent=r.why;
+ var approve=document.createElement('button');approve.className='approve';approve.textContent='Approve packet';
+ var skip=document.createElement('button');skip.textContent='Skip';skip.style.marginLeft='8px';
+ var send=document.createElement('button');send.textContent='Send application';send.disabled=true;send.style.marginLeft='8px';
+ send.title='Disabled in the mock demo';
+ var state=document.createElement('span');state.className='state';state.setAttribute('aria-live','polite');
+ function decide(kind,label){
+   approve.disabled=true;skip.disabled=true;state.textContent=label;
+   counts.waiting--;counts[kind]++;render();
+ }
+ approve.addEventListener('click',function(){decide('approved','Approved. In the real board the packet now goes to the checklist, then out with a receipt.');});
+ skip.addEventListener('click',function(){decide('skipped','Skipped. The reason is logged so the filter learns.');});
+ card.appendChild(approve);card.appendChild(skip);card.appendChild(send);card.appendChild(state);
+ board.appendChild(card);
+});
+render();
+</script>
+</body>
+</html>
