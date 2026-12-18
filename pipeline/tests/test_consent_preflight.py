@@ -26,11 +26,11 @@ def opted_in(level="L3", **kwargs):
 
 
 class ConsentTests(unittest.TestCase):
-    def test_defaults_disabled_l1_min80_no_daily_cap(self):
+    def test_defaults_disabled_l1_min60_no_daily_cap(self):
         consent = AutoApplyConsent()
         self.assertFalse(consent.enabled)
         self.assertEqual(consent.level, AutonomyLevel.L1)
-        self.assertEqual(consent.min_fit, 80)
+        self.assertEqual(consent.min_fit, 60)
         self.assertFalse(hasattr(consent, "daily_limit"))
         self.assertIsNone(consent.confirmation_timestamp)
 

@@ -1459,8 +1459,8 @@ class Store:
     # through those paths.
     AUTOMATIC_APPLICATIONS_DEFAULT = {
         "enabled": False,
-        "fit_threshold": 80,
-        "rings": ["ring1", "ring2"],
+        "fit_threshold": 60,
+        "rings": ["ring1", "ring2", "unknown"],
         "allowed_eligibility": [
             "home_country", "region", "nigeria", "emea_africa",
             "worldwide", "relocation_sponsorship", "unclear"],

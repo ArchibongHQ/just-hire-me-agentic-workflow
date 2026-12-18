@@ -2205,7 +2205,7 @@ master file held packets always use it)</label>
         preset_on = preset.get("enabled") is True
         ring_boxes = "".join(
             f'<label><input type="checkbox" name="rings" value="{r}"'
-            f'{" checked" if r in (preset.get("rings") or ["ring1", "ring2"]) else ""}>'
+            f'{" checked" if r in (preset.get("rings") or ["ring1", "ring2", "unknown"]) else ""}>'
             f' {r}</label> '
             for r in ("ring1", "ring2", "ring3", "unknown"))
         excluded_elig = preset.get("excluded_eligibility") or []
@@ -2296,7 +2296,7 @@ exactly as before. Currently: <b>{"ON" if preset_on else "OFF"}</b>.</div>
 I understand fitting roles will be applied without per-role
 approval (required to turn ON)</label>
 <label>Fit threshold (0 to 100)</label>
-<input name="fit_threshold" value="{esc(preset.get('fit_threshold', 80))}"
+<input name="fit_threshold" value="{esc(preset.get('fit_threshold', 60))}"
  inputmode="decimal">
 <label>Rings allowed</label><div>{ring_boxes}</div>
 <label>Eligibility allowed</label><div>{elig_boxes}</div>
@@ -2518,7 +2518,7 @@ you would accept.</div>
                               if part.strip()]
         data = {
             "enabled": enabled,
-            "fit_threshold": number("fit_threshold") or 80,
+            "fit_threshold": number("fit_threshold") or 60,
             "rings": form.get("rings", []),
             "allowed_eligibility": form.get("allowed_eligibility", []),
             "excluded_eligibility": (

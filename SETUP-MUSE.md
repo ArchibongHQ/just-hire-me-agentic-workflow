@@ -142,8 +142,8 @@ Create these in Muse. Times are your local time.
 |---|---|---|
 | Job Hunter ×5 | 06:00, 09:00, 12:00, 15:00, 18:00 daily | Hunt, report new under-24-hour roles in chat |
 | Morning digest | 07:30 daily | New roles, confirmations, blocks, stuck items |
-| Tailoring dispatch | every 10 min, working hours | One dispatch record and agent per approved role, CPU and load cap |
-| Submission dispatch | every 10 min, offset 5 min | Checklist, then per-application dispatch, 5 starts per hour per site, evidence recorded |
+| Tailoring dispatch | every 5 min, working hours | One dispatch record and agent per approved role, CPU and load cap |
+| Submission dispatch | every 5 min, offset 2 min | Checklist, then per-application dispatch, 5 starts per hour per site, evidence recorded |
 | Automation cycles | 10:30, 13:30, 16:30, 19:30 daily | Full pass plus one-line summary |
 | Heartbeats | 09:00, 12:00, 15:00, 18:00, 21:00 daily | Short status |
 

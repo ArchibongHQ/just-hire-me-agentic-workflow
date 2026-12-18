@@ -1690,7 +1690,7 @@ class Context:
 
     def fit_threshold(self):
         try:
-            return float(self.db.get_setting("fit_threshold", 50) or 50)
+            return float(self.db.get_setting("fit_threshold", 60) or 60)
         except (TypeError, ValueError):
             return 50.0
 

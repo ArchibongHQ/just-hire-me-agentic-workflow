@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from urllib.parse import urlparse
 
-DEFAULT_MIN_FIT = 80
+DEFAULT_MIN_FIT = 60
 
 # The 16 pre-submission checklist items (short names; see the rulebook
 # for the full wording). Default-deny means every one must be present

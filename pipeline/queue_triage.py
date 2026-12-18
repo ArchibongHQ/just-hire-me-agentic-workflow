@@ -205,15 +205,23 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
     hour_ago = now_dt - timedelta(hours=1)
     starts_by_host = {}
     attempts_started_today = 0
+    attempts_today = {"started": 0, "submitted": 0,
+                      "blocked": 0, "failed": 0}
     for attempt in attempts or []:
-        if attempt.get("outcome") != "started":
-            continue
         created = _parse_dt(attempt.get("createdAt")
                              or attempt.get("created_at"))
         if created is None:
             continue
+        outcome = str(attempt.get("outcome") or "").lower()
         if today and created.date().isoformat() == today:
-            attempts_started_today += 1
+            if outcome == "started":
+                attempts_started_today += 1
+            if outcome in attempts_today:
+                attempts_today[outcome] += 1
+            elif outcome == "checklist_blocked":
+                attempts_today["blocked"] += 1
+        if outcome != "started":
+            continue
         host = str(attempt.get("host") or "").lower().removeprefix("www.")
         if host and hour_ago <= created <= now_dt:
             starts_by_host.setdefault(host, []).append(created)
@@ -369,6 +377,7 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
         "movement": {
             "applied_today": applied_today,
             "attempts_started_today": attempts_started_today,
+            "attempts_today": attempts_today,
             "applied_total": sum(
                 1 for j in jobs
                 if j.get("status") == "applied"
@@ -379,6 +388,8 @@ def triage_queues(jobs, packets=(), attempts=(), *, now=None,
             "claimed_now": len(claimed),
             "why": "Applied today is confirmed applications. Attempts "
                    "started today is browser agents started. They are "
-                   "different numbers and are labelled as such.",
+                   "different numbers and are labelled as such. "
+                   "attempts_today splits today's attempts into "
+                   "started, submitted, blocked and failed.",
         },
     }

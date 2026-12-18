@@ -42,7 +42,7 @@ helpers a runner may call before navigating, clicking, or finishing.
 ```python
 from pipeline import AutoApplyConsent, evaluate_auto_apply, CHECKLIST_ITEMS
 
-consent = AutoApplyConsent()  # disabled, L1, min fit 80, no daily cap
+consent = AutoApplyConsent()  # disabled, L1, min fit 60, no daily cap
 
 # Only when the user explicitly opts in (token shown once, hash stored):
 consent = AutoApplyConsent.opt_in(
