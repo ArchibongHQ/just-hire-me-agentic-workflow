@@ -96,7 +96,7 @@ class ConsentTests(unittest.TestCase):
         consent = opted_in()
         cases = [
             (dict(presented_token=None), CANDIDATE, "user_token"),
-            (dict(presented_token=TOKEN), {**CANDIDATE, "fit_score": 79},
+            (dict(presented_token=TOKEN), {**CANDIDATE, "fit_score": 59},
              "fit_below_minimum"),
             (dict(presented_token=TOKEN),
              {**CANDIDATE, "apply_url": "https://www.linkedin.com/jobs/1"},
