@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 
+from .reply_classify import classify_reply
 from .tracker import can_transition, normalise_status
 
 _KIND_TO_STATUS = {
@@ -48,6 +49,12 @@ def propose_status_updates(evidence, applications) -> list[dict]:
             current = normalise_status(row.get("status"))
             if current == proposed or not can_transition(current, proposed):
                 continue
+            verdict = classify_reply(
+                str(item.get("subject") or ""),
+                str(item.get("snippet") or ""),
+                company=str(row.get("company") or ""),
+                title=str(row.get("title") or ""),
+                sender=str(item.get("sender") or ""))
             proposals.append({
                 "proposal_id": f"inbox-{index}-{row.get('id', row.get('job_id'))}",
                 "job_id": row.get("id", row.get("job_id")),
@@ -63,6 +70,12 @@ def propose_status_updates(evidence, applications) -> list[dict]:
                     "date": item.get("date"),
                     "message_id": item.get("message_id"),
                 },
+                "reply_category": verdict.category,
+                "reply_tier": verdict.tier,
+                "reply_evidence": verdict.evidence,
+                # Only the auto tier may ever write a status, and
+                # even then only through the approval path below.
+                "auto_eligible": verdict.tier == "auto",
                 "requires_user_approval": True,
                 "applied": False,
             })
