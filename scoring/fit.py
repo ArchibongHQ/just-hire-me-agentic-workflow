@@ -86,9 +86,10 @@ def fit_breakdown(components: dict, ghost_score: float = 0.0,
     """
     config = config or {}
     weights = dict(DEFAULT_WEIGHTS)
-    weights.update({k: float(v) for k, v in
-                    (config.get("weights") or {}).items()
-                    if k in DEFAULT_WEIGHTS})
+    configured = {k: float(v) for k, v in
+                  (config.get("weights") or {}).items()
+                  if k in DEFAULT_WEIGHTS}
+    weights.update(configured)
     caps = dict(DEFAULT_CAPS)
     caps.update({k: float(v) for k, v in (config.get("caps") or {}).items()
                  if k in DEFAULT_CAPS})
@@ -112,12 +113,21 @@ def fit_breakdown(components: dict, ghost_score: float = 0.0,
             "score": round(score, 1),
             "feedback_adjustment": adjustment,
             "weight": round(effective_weight, 4),
+            "base_weight": weights[name],
+            "weight_source": ("user_config" if name in configured
+                              else "default"),
+            "renormalised": bool(missing),
             "cap_points": caps[name],
             "points": round(points, 2),
             "reasons": list(comp.get("reasons") or []),
         }
     for name in missing:
         breakdown[name] = {"score": None, "weight": 0.0,
+                           "base_weight": weights[name],
+                           "weight_source": ("user_config"
+                                             if name in configured
+                                             else "default"),
+                           "renormalised": True,
                            "cap_points": caps[name], "points": 0.0,
                            "feedback_adjustment": 0.0,
                            "reasons": ["no data; excluded, weights "

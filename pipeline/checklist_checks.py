@@ -881,3 +881,95 @@ def master_cv_file_check(masters=None, packet_file=None,
         "family, headings verbatim, hash lineage recorded")
     return {"passed": not failures, "failures": failures,
             "warnings": warnings, "detail": detail, "source": source}
+
+
+# ------------------------------------------------------------ CV fact check
+
+_NUMBER_RE = re.compile(r"\d+(?:[.,]\d+)?")
+_TITLE_INFLATION = ("senior", "lead", "principal", "staff", "head",
+                    "chief", "director", "vp", "vice president")
+_CREDENTIALS = ("phd", "mba", "bsc", "msc", "mba", "pmp", "cfa",
+                "certified", "chartered")
+
+
+def _numbers_in(text):
+    found = set()
+    for raw in _NUMBER_RE.findall(str(text or "")):
+        value = raw.replace(",", "")
+        try:
+            number = float(value)
+        except ValueError:
+            continue
+        found.add(str(int(number)) if number == int(number)
+                  else str(number))
+    return found
+
+
+def cv_fact_check(master, tailored, cover=""):
+    """Facts in the packet must already exist in the master CV.
+
+    Tailoring may add truthful keywords and reword. It may not invent
+    a number, inflate a title, add a credential, or drop a master
+    heading. Any of those hard-fails: the packet is rebuilt from the
+    master, never patched around this check. Numbers that only restate
+    the target role (in the cover, naming the company or title) still
+    fail here when the master does not carry them, because a metric
+    claim needs a master source wherever it appears.
+    """
+    master_text = str(master or "")
+    # The cover date line is not a fact claim. Title words are
+    # checked on the CV only: the cover must name the target role,
+    # senior or not, without that counting as inflation.
+    cover_lines = [
+        line for line in str(cover or "").splitlines()
+        if not re.fullmatch(
+            r"\s*\d{1,2}\s+\w+\s+\d{4}\s*|\s*\w+\s+\d{1,2},?\s+"
+            r"\d{4}\s*|\s*\d{4}-\d{2}-\d{2}\s*", line)]
+    packet_text = "\n".join(
+        part for part in (str(tailored or ""),
+                          "\n".join(cover_lines)) if part)
+    if not master_text.strip():
+        return {"passed": False,
+                "failures": ["master CV missing; facts cannot be "
+                             "checked, failing closed"],
+                "invented_numbers": [], "inflated_titles": [],
+                "added_credentials": [], "missing_headings": [],
+                "detail": "master CV missing; fact check fails closed"}
+    invented = sorted(_numbers_in(packet_text)
+                      - _numbers_in(master_text),
+                      key=lambda value: float(value))
+    master_lower = f" {_normalise_line(master_text)} "
+    packet_lower = f" {_normalise_line(packet_text)} "
+    tailored_lower = f" {_normalise_line(tailored)} "
+    inflated = [word for word in _TITLE_INFLATION
+                if f" {word} " in tailored_lower
+                and f" {word} " not in master_lower]
+    credentials = [word for word in _CREDENTIALS
+                   if f" {word} " in packet_lower
+                   and f" {word} " not in master_lower]
+    tailored_norm = _normalise_line(tailored)
+    missing = [heading for heading in master_headings(master_text)
+               if f" {_normalise_line(heading)} "
+               not in f" {tailored_norm} "]
+    failures = []
+    if invented:
+        failures.append(
+            "numbers not in the master CV: " + ", ".join(invented))
+    if inflated:
+        failures.append(
+            "title words not in the master CV: " + ", ".join(inflated))
+    if credentials:
+        failures.append(
+            "credentials not in the master CV: "
+            + ", ".join(credentials))
+    if missing:
+        failures.append(
+            "master headings missing or renamed: " + ", ".join(missing))
+    return {"passed": not failures, "failures": failures,
+            "invented_numbers": invented,
+            "inflated_titles": inflated,
+            "added_credentials": credentials,
+            "missing_headings": missing,
+            "detail": ("; ".join(failures) if failures else
+                       "every number, title word, credential, and "
+                       "heading traces to the master CV")}

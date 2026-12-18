@@ -20,7 +20,10 @@ class RegistryTests(unittest.TestCase):
     def test_all_batch_c_sources_registered(self):
         expected = {
             "greenhouse", "lever", "ashby", "workday", "smartrecruiters",
-            "workable", "recruitee", "personio", "breezy", "rss",
+            "workable", "recruitee", "personio", "breezy",
+            "bamboohr", "jazzhr", "teamtailor", "pinpoint", "rippling",
+            "icims", "successfactors", "oracle_hcm", "adp", "phenom",
+            "eightfold", "rss",
             "hn_who_is_hiring", "google_alerts", "jsearch",
             "yc_work_at_a_startup", "regional_boards", "talent_platforms",
             "linkedin", "indeed", "github_jobs", "reddit_jobs",
@@ -32,8 +35,8 @@ class RegistryTests(unittest.TestCase):
         self.assertTrue(
             {"official", "aggregator", "community"} <= families)
         self.assertEqual(
-            len(registry.list_sources(family="official")), 9)
-        self.assertEqual(len(registry.list_sources(tier="A")), 9)
+            len(registry.list_sources(family="official")), 20)
+        self.assertEqual(len(registry.list_sources(tier="A")), 20)
 
     def test_keyed_source_off_by_default_and_hunt_only_marked(self):
         jsearch_def = registry.get_source("jsearch")

@@ -57,10 +57,21 @@ REQUIRED_KEYS = {
     "recruitee": ("company_slug",),
     "personio": ("company_slug",),
     "breezy": ("company_slug",),
+    "bamboohr": ("company_slug",),
+    "jazzhr": ("company_slug",),
+    "teamtailor": ("company_slug",),
+    "pinpoint": ("company_slug",),
+    "rippling": ("board_slug",),
+    "icims": ("portal",),
+    "successfactors": ("host",),
+    "oracle_hcm": ("host", "site_number"),
+    "adp": ("cid", "cc_id"),
+    "phenom": ("host",),
+    "eightfold": ("host", "domain"),
     "manual": (),
 }
 
-OPTIONAL_KEYS = ("wd_host", "domain", "priority", "notes", "homepage")
+OPTIONAL_KEYS = ("wd_host", "domain", "lang", "priority", "notes", "homepage")
 
 
 @dataclass

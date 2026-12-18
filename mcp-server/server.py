@@ -1423,8 +1423,16 @@ def run_checklist(ctx, job: dict, packet: dict):
         rendered_bytes=first(fmt_source, "rendered_bytes",
                              "pdf_bytes"))
     proof_detail += "; " + file_check["detail"]
+    # Item 3 also carries the CV fact check, still one of 16: every
+    # number, title word, credential, and heading in the packet must
+    # trace to the master CV. An invented metric hard-fails here.
+    fact_check = checks.cv_fact_check(master, resume, cover) \
+        if master and resume else {"passed": True, "detail": ""}
+    if fact_check.get("detail"):
+        proof_detail += "; " + fact_check["detail"]
     add(3, bool(resume) and not removed and format_check["passed"]
-        and file_check["passed"], proof_detail)
+        and file_check["passed"] and fact_check["passed"],
+        proof_detail)
 
     writing = checks.writing_check(
         cover, resume, BANNED_PHRASES, company=company, title=title,
@@ -2407,6 +2415,17 @@ def tool_run_ats_sweep(ctx, args):
     except ValueError:
         last_runs = {}
     health_log = health_mod.HealthLog(_ats_health_path(ctx))
+    from discovery import safety as safety_mod
+    from discovery import scan_history as scan_history_mod
+    scan_path = os.path.join(
+        os.path.dirname(_ats_health_path(ctx)) or ".",
+        "discovery-scan-history.jsonl")
+    scan_log = scan_history_mod.ScanHistory(scan_path)
+    existing_jobs = []
+    try:
+        existing_jobs = ctx.db.list_jobs()
+    except Exception:
+        existing_jobs = []
     verdicts = {
         instance["instance_id"]: health_log.evaluate(
             instance["instance_id"],
@@ -2438,6 +2457,9 @@ def tool_run_ats_sweep(ctx, args):
             kind = health_mod.classify_error(exc)
             health_log.record(instance_id, ok=False, error_kind=kind,
                               error_detail=str(exc))
+            scan_log.record(instance_id,
+                            source_id=instance["source_id"], ok=False,
+                            error_kind=kind, at=now)
             errors[instance_id] = {"error": kind,
                                    "detail": str(exc)[:200]}
             continue
@@ -2506,6 +2528,17 @@ def tool_run_ats_sweep(ctx, args):
             "seen_job_ids": seen_ids, "source": board_source,
             "sweep_id": f"{instance_id}@{now.isoformat()}"})
         health_log.record(instance_id, ok=True, jobs_found=len(rows))
+        prechecks = [safety_mod.dedup_precheck(
+            {**job, "company": job.get("company")
+             or instance["company"],
+             "source": f"ats:{instance['source_id']}"},
+            existing_jobs) for job in jobs]
+        scan_entry = scan_log.record(
+            instance_id, source_id=instance["source_id"], ok=True,
+            job_ids=[job.get("external_id") or job.get("canonical_url")
+                     for job in jobs],
+            duplicates=len(result["duplicates"]),
+            saved=result["saved_count"], at=now)
         last_runs[instance_id] = now.isoformat()
         boards.append({
             "instance_id": instance_id,
@@ -2516,6 +2549,17 @@ def tool_run_ats_sweep(ctx, args):
             "duplicates": len(result["duplicates"]),
             "dropped": len(result["dropped"]),
             "closed_now": presence["closed_now"],
+            "new_since_last_scan": scan_entry["new_count"],
+            "gone_since_last_scan": scan_entry["gone_count"],
+            "dedup_duplicates": sum(
+                1 for entry in prechecks
+                if entry["verdict"] == "duplicate"),
+            "dedup_possible": sum(
+                1 for entry in prechecks
+                if entry["verdict"] == "possible"),
+            "repost_flagged": sum(
+                1 for entry in prechecks
+                if entry["repost"]["flagged"]),
         })
         saved_rows.extend(result["saved"])
     ctx.db.set_setting("ats_last_runs", json.dumps(last_runs))
@@ -2541,6 +2585,7 @@ def tool_run_ats_sweep(ctx, args):
         "errors": errors,
         "boards": boards,
         "health_log": _ats_health_path(ctx),
+        "scan_history": scan_path,
         "note": ("Real ATS data only; posting dates come from the board's "
                  "first-published field. One row per company and title, "
                  "with every city a role is posted in listed in its "

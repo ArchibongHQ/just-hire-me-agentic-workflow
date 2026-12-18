@@ -79,7 +79,7 @@ failures reported to source health, never swallowed as empty success.
 
 ## Tier A: ATS public endpoints (`ats.py`)
 
-URL builders + response parsers for the nine official boards, each
+URL builders + response parsers for the official boards, each
 using the public, unauthenticated endpoint the board itself serves
 to anonymous visitors:
 
@@ -94,6 +94,37 @@ to anonymous visitors:
 | Recruitee | `{slug}.recruitee.com/api/offers/` | `published_at` (drafts dropped) |
 | Personio | `{slug}.jobs.personio.com/xml` | `createdAt` |
 | Breezy | `{slug}.breezy.hr/json` | `published_date` |
+| BambooHR | `{slug}.bamboohr.com/careers/list` | none in list; stays unknown |
+| JazzHR | `app.jazz.co/feeds/export/jobs/{slug}` (XML feed) | none in feed; stays unknown |
+| Teamtailor | `{slug}.teamtailor.com/jobs.json` | `date_published` |
+| Pinpoint | `{slug}.pinpointhq.com/postings.json` | none in feed; stays unknown |
+| Rippling | `api.rippling.com/platform/api/ats/v2/board/{slug}/jobs` | none in list; stays unknown |
+| iCIMS | `{portal}.icims.com/jobs/search?ss=1&in_iframe=1` | none in list; stays unknown |
+| SAP SuccessFactors | `{host}/sitemal.xml` (public feed) | none in feed; stays unknown |
+| Oracle HCM | `{host}/hcmRestApi/.../recruitingCEJobRequisitions` | `PostedDate` |
+| ADP Workforce Now | `workforcenow.adp.com/.../job-requisitions?cid=..&ccId=..` | `postingDate` |
+| Phenom | `POST {host}/widgets` on the branded careers host | `postedDate` |
+| Eightfold | `{host}/api/pcsx/search?domain=..` | `postedTs` |
+
+The second set lives in `ats_selected.py` and dispatches through
+`ats.fetch` like the first. Host and slug seed values are validated
+before any request. A board that refuses the public surface fails
+into source health as degraded; it is never worked around with a
+login, a key the user does not own, or a rendered-page crawl. The
+iCIMS list is server-rendered HTML, one page per sweep, and a bot
+shell parsing to zero is recorded, never read as proof roles closed.
+
+## Safety checks (`safety.py`, `scan_history.py`)
+
+Before tailoring, `dedup_precheck` proves duplicates in layers:
+canonical URL, source plus external id, then company plus title plus
+location. Company plus title alone is possible, not duplicate, and
+carries a repost flag with reasons. A repost flag never gates saving
+or applying. `liveness_check` climbs a ladder: recorded closure
+evidence, the employer board record, then the posting page. Unknown
+closes nothing. `ScanHistory` records each sweep with no model call:
+found, new, gone, duplicates, saved, and the error kind when a board
+fails. A failed run records no diff, so an outage cannot close roles.
 
 ```python
 from discovery import ats
@@ -241,7 +272,7 @@ integration; the generic keyed slot above is the whole surface.
 python3 -m unittest discover -s discovery/tests -v
 ```
 
-60 tests over synthetic fixtures (`fixtures/`): all nine ATS
+Tests over synthetic fixtures (`fixtures/`): all ATS
 parsers and URL builders, RSS/Atom, both Hacker News shapes, Google
 Alerts email, registry contract, seed loading/validation, health
 degradation, scheduler due/backoff ordering, mirror hunt and blocked

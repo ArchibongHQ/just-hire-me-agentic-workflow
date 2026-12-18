@@ -42,7 +42,7 @@ from .checklist_checks import (
     cover_letter_structure,
     clean_legacy_packet, contact_match, master_headings, resume_format_check,
     classify_knockout_entry, knockout_verdict,
-    resume_removed, self_heal_plan,
+    cv_fact_check, resume_removed, self_heal_plan,
     writing_check,
 )
 from .throughput import (
@@ -149,7 +149,7 @@ __all__ = [
     "anti_sameness", "apply_route", "banned_phrases_precise",
     "cover_letter_structure",
     "clean_legacy_packet", "contact_match", "master_headings",
-    "resume_format_check", "resume_removed",
+    "cv_fact_check", "resume_format_check", "resume_removed",
     "self_heal_plan", "writing_check",
     "classify_knockout_entry", "knockout_verdict",
 ]
