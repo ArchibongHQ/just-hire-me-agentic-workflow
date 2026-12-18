@@ -76,6 +76,9 @@ from .notifications import (
     quiet_hours_defer_until, send_webhook, tracker_deep_link,
     validate_notification_settings,
 )
+from .telegram_channel import (
+    TelegramChannel, TelegramError, channel_from_env,
+)
 from .tracker import (
     COVER_LETTER_MODES, DISPLAY_STATUS, DISPLAY_STATUS_VALUES,
     RESUME_FORM_VALUES, RESUME_UPLOAD_VALUES, STATUS_VOCABULARY,
@@ -112,6 +115,7 @@ __all__ = [
     "format_submitted_time", "in_quiet_hours",
     "quiet_hours_defer_until", "send_webhook", "tracker_deep_link",
     "validate_notification_settings",
+    "TelegramChannel", "TelegramError", "channel_from_env",
     "HOST_CAP_PER_HOUR", "heal_candidates", "triage_queues",
     "waiting_candidates",
     "HANDOFF_OUTCOMES", "DiscardedRoleError", "apply_handoff_outcome",
