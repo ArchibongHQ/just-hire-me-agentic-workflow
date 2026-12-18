@@ -496,7 +496,7 @@ CREATE INDEX IF NOT EXISTS idx_evidence_job ON submission_evidence(job_id);
 # user switched off, failed only when a caller gives up for good.
 # Quiet hours defer a pending row through deferred_until; nothing
 # is dropped for being quiet.
-NOTIFICATION_CHANNELS = ("agent_chat", "webhook")
+NOTIFICATION_CHANNELS = ("agent_chat", "webhook", "telegram")
 NOTIFICATION_STATUSES = ("pending", "sent", "suppressed", "failed")
 NOTIFICATION_DEFAULTS = {
     "enabled": True,
@@ -516,7 +516,7 @@ CREATE TABLE IF NOT EXISTS notification_outbox (
     status TEXT NOT NULL DEFAULT 'pending'
         CHECK (status IN ('pending','sent','suppressed','failed')),
     channel TEXT NOT NULL DEFAULT 'agent_chat'
-        CHECK (channel IN ('agent_chat','webhook')),
+        CHECK (channel IN ('agent_chat','webhook','telegram')),
     payload TEXT NOT NULL DEFAULT '{}',
     suppressed_reason TEXT,
     deferred_until TEXT,
@@ -854,10 +854,16 @@ BEFORE DELETE ON transition_log
 BEGIN SELECT RAISE(ABORT, 'transition log is immutable'); END;
 """
 
-# Cover template bank record on packets (migration v15): the
+# Telegram alert channel (migration v15). The outbox channel CHECK
+# gains 'telegram'; older files get the table rebuilt with every row
+# kept. The bot token is never stored here: it comes from secure
+# storage at send time (see docs/telegram-alerts.md).
+_SCHEMA_V15 = ""
+
+# Cover template bank record on packets (migration v16): the
 # selected template ids, bank version and rendered cover page
 # count the checklist hard gate reads.
-_SCHEMA_V15 = """
+_SCHEMA_V16 = """
 ALTER TABLE packets ADD COLUMN cover_template_ids TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE packets ADD COLUMN cover_bank_version INTEGER;
 ALTER TABLE packets ADD COLUMN cover_rendered_pages INTEGER;
@@ -868,7 +874,7 @@ MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9),
               (10, _SCHEMA_V10), (11, _SCHEMA_V11_TABLES),
               (12, _SCHEMA_V12), (13, ""), (14, _SCHEMA_V14),
-              (15, _SCHEMA_V15)]
+              (15, _SCHEMA_V15), (16, _SCHEMA_V16)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -1095,6 +1101,25 @@ def _notifications_module():
     return _NOTIFICATIONS_MODULE
 
 
+def _telegram_sender(db_path):
+    """send_alert callable from pipeline/telegram_channel.py, or None.
+
+    The token provider inside that module reads secure storage at
+    call time; the store never sees or saves the token.
+    """
+    try:
+        import importlib.util
+        path = (Path(__file__).resolve().parents[2]
+                / "pipeline" / "telegram_channel.py")
+        spec = importlib.util.spec_from_file_location(
+            "jaw_pipeline_telegram", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.channel_from_env(db_path).send_alert
+    except Exception:
+        return None
+
+
 def _fallback_alert_payload(job: dict, evidence: dict, settings: dict) -> dict:
     """Alert payload when pipeline/notifications.py is unavailable."""
     base = str(settings.get("tracker_base_url")
@@ -1176,6 +1201,8 @@ class Store:
                 elif version == 13:
                     self._migrate_v13_reach()
                 elif version == 15:
+                    self._migrate_v15_telegram_channel()
+                elif version == 16:
                     # Add only missing columns, and only when the
                     # packets table exists, so a half-migrated or
                     # jobs-only old file still opens cleanly.
@@ -1297,6 +1324,63 @@ class Store:
         finally:
             self._conn.execute("PRAGMA foreign_keys = ON")
 
+
+    def _migrate_v15_telegram_channel(self) -> None:
+        """Widen the outbox channel CHECK to include telegram.
+
+        Fresh databases already carry it in the v6 schema. Older
+        files get the table rebuilt from its own columns so no row,
+        default or index is lost. A stored legacy whatsapp setting
+        is left in place and maps to agent_chat on read.
+        """
+        row = self._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' "
+            "AND name = 'notification_outbox'").fetchone()
+        if row is None or "'telegram'" in (row[0] or ""):
+            return
+        info = list(self._conn.execute(
+            "PRAGMA table_info(notification_outbox)"))
+        definitions = []
+        for _cid, name, ctype, notnull, default, pk in info:
+            parts = [f'"{name}"', ctype or "TEXT"]
+            if pk:
+                parts.append("PRIMARY KEY AUTOINCREMENT"
+                             if name == "id" else "PRIMARY KEY")
+            if notnull and not pk:
+                parts.append("NOT NULL")
+            if default is not None:
+                parts.append(f"DEFAULT {default}")
+            if name == "status":
+                parts.append(
+                    "CHECK (status IN ('pending','sent',"
+                    "'suppressed','failed'))")
+            if name == "channel":
+                parts.append(
+                    "CHECK (channel IN ('agent_chat','webhook',"
+                    "'telegram'))")
+            definitions.append(" ".join(parts))
+        columns = ", ".join(f'"{row[1]}"' for row in info)
+        self._conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            self._conn.execute(
+                "ALTER TABLE notification_outbox "
+                "RENAME TO notification_outbox_pre_v15")
+            self._conn.execute(
+                "CREATE TABLE notification_outbox "
+                f"({', '.join(definitions)})")
+            self._conn.execute(
+                f"INSERT INTO notification_outbox ({columns}) "
+                f"SELECT {columns} FROM notification_outbox_pre_v15")
+            self._conn.execute(
+                "DROP TABLE notification_outbox_pre_v15")
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_notifications_status "
+                "ON notification_outbox(status, id)")
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_notifications_job "
+                "ON notification_outbox(job_id)")
+        finally:
+            self._conn.execute("PRAGMA foreign_keys = ON")
 
     def _migrate_v7_master_files(self) -> None:
         """Master/packet CV file tables plus evidence file columns.
@@ -3397,6 +3481,52 @@ class Store:
             notification_id, error or "webhook send failed")
         return {"ok": False, "notification": updated,
                 "error": updated["last_error"]}
+
+    def attempt_telegram_delivery(
+            self, notification_id: int, sender=None) -> dict:
+        """Send one pending alert through the linked Telegram bot.
+
+        Success marks the row sent on the telegram channel. Any
+        failure, including Telegram chosen but not linked, keeps the
+        row pending with attempts counted and the redacted error
+        kept. Nothing falls back to another channel silently.
+        ``sender`` is a test seam taking the exact message text and
+        returning a dict, or raising with a redacted message.
+        """
+        row = self.get_notification(notification_id)
+        if row is None:
+            raise KeyError(f"no notification with id {notification_id}")
+        if row["status"] != "pending":
+            return {"ok": False, "notification": row,
+                    "error": f"notification is {row['status']}, "
+                             "not pending"}
+        message = str((row.get("payload") or {}).get("message") or "")
+        if sender is None:
+            sender = _telegram_sender(self.path)
+            if sender is None:
+                updated = self.mark_notification_failed(
+                    notification_id,
+                    "pipeline/telegram_channel.py unavailable")
+                return {"ok": False, "notification": updated,
+                        "error": updated["last_error"]}
+        try:
+            result = sender(message)
+        except Exception as exc:  # redacted by the channel module
+            updated = self.mark_notification_failed(
+                notification_id, str(exc)[:500])
+            return {"ok": False, "notification": updated,
+                    "error": updated["last_error"]}
+        if isinstance(result, dict) and result.get("ok") is False:
+            updated = self.mark_notification_failed(
+                notification_id,
+                str(result.get("error") or "telegram send failed"))
+            return {"ok": False, "notification": updated,
+                    "error": updated["last_error"]}
+        updated = self.mark_notification_sent(
+            notification_id, channel="telegram")
+        return {"ok": True, "notification": updated,
+                "message_ids": (result or {}).get("message_ids")
+                if isinstance(result, dict) else None}
 
     def backfill_notification_outbox(self) -> dict:
         """Suppress historical evidence that predates the outbox.

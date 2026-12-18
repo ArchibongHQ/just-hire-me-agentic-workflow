@@ -575,7 +575,7 @@ The pieces, and who drives them:
 | `email/` | Email lane: IMAP alert scan and confirmation checks for Outlook, Yahoo, self-hosted mail. | Your agent |
 | `conformance/` | Mock MCP client harness plus one install-test script per agent family. | Setup |
 | `export/` | Secret-free JSON bundle export/import with evidence manifest and dispatch records, plus a template bundle. |
-| `tools/` | Humanizer skill installer (verified download, labelled offline fallback), submission-alert drain (`tools/notifications.py list/drain/mark-sent/send-webhook`), daily self-improvement CLI (`tools/self_improve.py report/run/calibrate/audit`), screenshot capture on fictional data, doctor (`tools/doctor.py`), installer builder (`tools/build_installers.py`). | You / your agent |
+| `tools/` | Humanizer skill installer (verified download, labelled offline fallback), submission-alert drain (`tools/notifications.py list/drain/mark-sent/send-webhook/send-telegram`), daily self-improvement CLI (`tools/self_improve.py report/run/calibrate/audit`), screenshot capture on fictional data, doctor (`tools/doctor.py`), installer builder (`tools/build_installers.py`). | You / your agent |
 | `self_improve/` | Daily self-improvement loop: metrics, blocker triage, filter audit, bounded calibration, safe fixes with an outcomes log. See [SELF-IMPROVE.md](SELF-IMPROVE.md). | Your agent |
 
 Rules live in [RULEBOOK.md](RULEBOOK.md). Daily practice lives in
@@ -1089,6 +1089,20 @@ validated board lists load without conversion. CI runs every Python
 test suite on every pull request, runner included. Tool count is 99
 (77 workflow actions, 15 read-only extras, 7 read-only provider
 tools).
+
+Telegram alert channel (v0.15.1): submission alerts can go to a
+Telegram bot you own. Settings gains the setup guide steps, Link
+Telegram with a one-time /start code, Find my chat, link status,
+Send test message, and Unlink. The token lives only in secure
+storage and is read at send time; it never enters the database,
+link state, logs, or error text. One message per submission, exact
+text, rate limited, 429 retry_after honoured. Telegram chosen but
+not linked leaves alerts pending with a warning; nothing falls
+back silently. The WhatsApp channel option is removed; a stored
+legacy value maps to agent chat on read. Guide:
+docs/telegram-alerts.md. CLI: tools/notifications.py
+telegram-link, telegram-find-chat, telegram-status, telegram-test,
+telegram-unlink, send-telegram.
 
 Phase 4 owner slice (v0.14.0): Greenhouse apply URLs must match one
 of six exact hosts, or an exact embedded-board host registered for

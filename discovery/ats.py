@@ -1,6 +1,6 @@
 """ATS public-endpoint adapters: URL builders + response parsers.
 
-Nine official-board adapters -- Greenhouse, Lever, Ashby, Workday,
+Official-board adapters -- Greenhouse, Lever, Ashby, Workday,
 SmartRecruiters, Workable, Recruitee, Personio, Breezy -- each with:
 
 * ``build_<ats>_url(config)`` (Workday: ``build_workday_request``,
@@ -552,9 +552,16 @@ def _check(source_id):
             f"unknown ATS source {source_id!r}; known: {ATS_SOURCE_IDS}")
 
 
+def _selected():
+    from . import ats_selected
+    return ats_selected
+
+
 def build_url(source_id, config):
     """URL for a GET-endpoint ATS. Workday needs build_request."""
     _check(source_id)
+    if source_id in _selected().SELECTED_SOURCE_IDS:
+        return _selected().build_url(source_id, config)
     if source_id == "workday":
         raise ValueError(
             "workday is a POST endpoint; use build_request()")
@@ -564,6 +571,8 @@ def build_url(source_id, config):
 def build_request(source_id, config):
     """``(url, body_or_None)`` for any ATS source."""
     _check(source_id)
+    if source_id in _selected().SELECTED_SOURCE_IDS:
+        return _selected().build_request(source_id, config)
     if source_id == "workday":
         return build_workday_request(config)
     return _BUILDERS[source_id](config), None
@@ -571,6 +580,8 @@ def build_request(source_id, config):
 
 def parse(source_id, payload, **context):
     _check(source_id)
+    if source_id in _selected().SELECTED_SOURCE_IDS:
+        return _selected().parse(source_id, payload, **context)
     return _PARSERS[source_id](payload, **context)
 
 
@@ -578,6 +589,9 @@ def fetch(source_id, config, *, opener=None, now=None, user_agent=None):
     """Fetch one employer's board and parse it. Live path; not in tests
     except through a fake ``opener``."""
     _check(source_id)
+    if source_id in _selected().SELECTED_SOURCE_IDS:
+        return _selected().fetch(
+            source_id, config, opener=opener, user_agent=user_agent)
     url, body = build_request(source_id, config)
     context = {key: config[key] for key in _CONTEXT_KEYS[source_id]
                if config.get(key)}

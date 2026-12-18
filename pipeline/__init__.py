@@ -42,7 +42,7 @@ from .checklist_checks import (
     cover_letter_structure,
     clean_legacy_packet, contact_match, master_headings, resume_format_check,
     classify_knockout_entry, knockout_verdict,
-    resume_removed, self_heal_plan,
+    cv_fact_check, resume_removed, self_heal_plan,
     writing_check,
 )
 from .throughput import (
@@ -83,6 +83,9 @@ from .notifications import (
     quiet_hours_defer_until, send_webhook, tracker_deep_link,
     validate_notification_settings,
 )
+from .telegram_channel import (
+    TelegramChannel, TelegramError, channel_from_env,
+)
 from .tracker import (
     COVER_LETTER_MODES, DISPLAY_STATUS, DISPLAY_STATUS_VALUES,
     RESUME_FORM_VALUES, RESUME_UPLOAD_VALUES, STATUS_VOCABULARY,
@@ -122,6 +125,7 @@ __all__ = [
     "format_submitted_time", "in_quiet_hours",
     "quiet_hours_defer_until", "send_webhook", "tracker_deep_link",
     "validate_notification_settings",
+    "TelegramChannel", "TelegramError", "channel_from_env",
     "HOST_CAP_PER_HOUR", "heal_candidates", "triage_queues",
     "waiting_candidates",
     "HANDOFF_OUTCOMES", "DiscardedRoleError", "apply_handoff_outcome",
@@ -145,7 +149,7 @@ __all__ = [
     "anti_sameness", "apply_route", "banned_phrases_precise",
     "cover_letter_structure",
     "clean_legacy_packet", "contact_match", "master_headings",
-    "resume_format_check", "resume_removed",
+    "cv_fact_check", "resume_format_check", "resume_removed",
     "self_heal_plan", "writing_check",
     "classify_knockout_entry", "knockout_verdict",
 ]

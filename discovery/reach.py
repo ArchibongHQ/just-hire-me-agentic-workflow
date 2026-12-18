@@ -335,6 +335,11 @@ _GREENHOUSE = re.compile(
     r"^(?:boards|job-boards)\.greenhouse\.io/([^/]+)/jobs/(\d+)", re.I)
 _LEVER = re.compile(r"^jobs\.lever\.co/([^/]+)/([0-9a-f-]{16,})", re.I)
 _SMART = re.compile(r"^jobs\.smartrecruiters\.com/([^/]+)/(\d+)", re.I)
+_BAMBOO = re.compile(
+    r"^([a-z0-9-]+)\.bamboohr\.com/careers/(\d+)", re.I)
+_RIPPLING = re.compile(
+    r"^ats\.rippling\.com/([^/]+)/jobs/([0-9a-f-]{8,})", re.I)
+
 
 
 def ats_api_url(url):
@@ -357,6 +362,15 @@ def ats_api_url(url):
         org, posting = match.groups()
         return (f"https://api.smartrecruiters.com/v1/companies/{org}"
                 f"/postings/{posting}")
+    match = _BAMBOO.match(target)
+    if match:
+        slug, posting = match.groups()
+        return f"https://{slug}.bamboohr.com/careers/{posting}/detail"
+    match = _RIPPLING.match(target)
+    if match:
+        slug, posting = match.groups()
+        return ("https://api.rippling.com/platform/api/ats/v1/board/"
+                f"{slug}/jobs/{posting}")
     return None
 
 

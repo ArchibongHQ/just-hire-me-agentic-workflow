@@ -154,6 +154,89 @@ _SOURCES = [
         access_mode="public_api", apply_mode="external", cadence_hours=6,
         adapter="discovery.ats", config_keys=("company_slug", "company"),
         tos_note=_ATS_NOTE, homepage="https://breezy.hr"),
+    SourceDefinition(
+        id="bamboohr", name="BambooHR", family="official", tier="A",
+        access_mode="public_api", apply_mode="external", cadence_hours=6,
+        adapter="discovery.ats_selected",
+        config_keys=("company_slug", "company"), tos_note=_ATS_NOTE,
+        homepage="https://www.bamboohr.com"),
+    SourceDefinition(
+        id="jazzhr", name="JazzHR", family="official", tier="A",
+        access_mode="feed", apply_mode="external", cadence_hours=6,
+        adapter="discovery.ats_selected",
+        config_keys=("company_slug", "company"),
+        tos_note=("Public XML jobs feed for the employer's board; "
+                  "one sweep per cadence; apply on the employer's page."),
+        homepage="https://www.jazzhr.com"),
+    SourceDefinition(
+        id="teamtailor", name="Teamtailor", family="official", tier="A",
+        access_mode="feed", apply_mode="external", cadence_hours=6,
+        adapter="discovery.ats_selected",
+        config_keys=("company_slug", "company"),
+        tos_note=("Public JSON feed the career site publishes. "
+                  + _ATS_NOTE),
+        homepage="https://www.teamtailor.com"),
+    SourceDefinition(
+        id="pinpoint", name="Pinpoint", family="official", tier="A",
+        access_mode="public_api", apply_mode="external", cadence_hours=6,
+        adapter="discovery.ats_selected",
+        config_keys=("company_slug", "company"), tos_note=_ATS_NOTE,
+        homepage="https://www.pinpointhq.com"),
+    SourceDefinition(
+        id="rippling", name="Rippling", family="official", tier="A",
+        access_mode="public_api", apply_mode="external", cadence_hours=6,
+        adapter="discovery.ats_selected",
+        config_keys=("board_slug", "company"), tos_note=_ATS_NOTE,
+        homepage="https://ats.rippling.com"),
+    SourceDefinition(
+        id="icims", name="iCIMS", family="official", tier="A",
+        access_mode="public_api", apply_mode="external", cadence_hours=12,
+        adapter="discovery.ats_selected",
+        config_keys=("portal", "company"),
+        tos_note=("Server-rendered public list, one page per sweep; "
+                  "a bot shell parses to zero and is recorded, never "
+                  "treated as proof roles closed. Apply on the "
+                  "employer's page."),
+        homepage="https://www.icims.com"),
+    SourceDefinition(
+        id="successfactors", name="SAP SuccessFactors", family="official",
+        tier="A", access_mode="feed", apply_mode="external",
+        cadence_hours=12, adapter="discovery.ats_selected",
+        config_keys=("host", "company"),
+        tos_note=("Public feed on the employer's own careers host; "
+                  "the feed states no posting date, so dates stay "
+                  "unknown. Apply on the employer's page."),
+        homepage="https://www.sap.com/products/hcm.html"),
+    SourceDefinition(
+        id="oracle_hcm", name="Oracle HCM", family="official", tier="A",
+        access_mode="public_api", apply_mode="external", cadence_hours=12,
+        adapter="discovery.ats_selected",
+        config_keys=("host", "site_number", "company"),
+        tos_note=_ATS_NOTE, homepage="https://www.oracle.com/human-capital-management/"),
+    SourceDefinition(
+        id="adp", name="ADP Workforce Now", family="official", tier="A",
+        access_mode="public_api", apply_mode="external", cadence_hours=12,
+        adapter="discovery.ats_selected",
+        config_keys=("cid", "cc_id", "company", "lang"),
+        tos_note=_ATS_NOTE, homepage="https://workforcenow.adp.com"),
+    SourceDefinition(
+        id="phenom", name="Phenom", family="official", tier="A",
+        access_mode="public_api", apply_mode="external", cadence_hours=12,
+        adapter="discovery.ats_selected",
+        config_keys=("host", "company"),
+        tos_note=("Public search endpoint on the employer's branded "
+                  "careers host; some tenants refuse it, and that "
+                  "failure is recorded as degraded. " + _ATS_NOTE),
+        homepage="https://www.phenom.com"),
+    SourceDefinition(
+        id="eightfold", name="Eightfold", family="official", tier="A",
+        access_mode="public_api", apply_mode="external", cadence_hours=12,
+        adapter="discovery.ats_selected",
+        config_keys=("host", "domain", "company"),
+        tos_note=("Public career-site search; the domain value comes "
+                  "from the employer's own careers link, never "
+                  "guessed. " + _ATS_NOTE),
+        homepage="https://eightfold.ai"),
     # --- Tier B: feeds, community, aggregators, alerts -------------------
     SourceDefinition(
         id="rss", name="RSS/Atom feed (generic)", family="aggregator",
@@ -264,6 +347,9 @@ REGISTRY = {source.id: source for source in _SOURCES}
 ATS_SOURCE_IDS = (
     "greenhouse", "lever", "ashby", "workday", "smartrecruiters",
     "workable", "recruitee", "personio", "breezy",
+    "bamboohr", "jazzhr", "teamtailor", "pinpoint", "rippling",
+    "icims", "successfactors", "oracle_hcm", "adp", "phenom",
+    "eightfold",
 )
 
 
