@@ -1175,6 +1175,23 @@ class Store:
                     self._migrate_v11_proof_spine()
                 elif version == 13:
                     self._migrate_v13_reach()
+                elif version == 15:
+                    # Add only missing columns, and only when the
+                    # packets table exists, so a half-migrated or
+                    # jobs-only old file still opens cleanly.
+                    existing = {
+                        row[1] for row in self._conn.execute(
+                            "PRAGMA table_info(packets)")
+                    }
+                    for column, ddl in (
+                            ("cover_template_ids",
+                             "TEXT NOT NULL DEFAULT '[]'"),
+                            ("cover_bank_version", "INTEGER"),
+                            ("cover_rendered_pages", "INTEGER")):
+                        if existing and column not in existing:
+                            self._conn.execute(
+                                f"ALTER TABLE packets ADD COLUMN "
+                                f"{column} {ddl}")
                 elif version == 3:
                     # Add only the columns that are missing, so a
                     # half-migrated file still opens cleanly.
