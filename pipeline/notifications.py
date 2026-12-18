@@ -26,7 +26,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 DEFAULT_TIMEZONE = "Africa/Lagos"
 DEFAULT_TRACKER_BASE_URL = "http://localhost:8766"
-NOTIFICATION_CHANNELS = ("agent_chat", "webhook")
+NOTIFICATION_CHANNELS = ("agent_chat", "webhook", "telegram")
+# Dropped channel kept readable for old stored rows: it maps to
+# agent chat on read, so nobody can pick a channel that is gone.
+LEGACY_CHANNEL_MAP = {"whatsapp": "agent_chat"}
 NOTIFICATION_STATUSES = ("pending", "sent", "suppressed", "failed")
 # Evidence sources that describe history, not a live send happening
 # now. They get a suppressed outbox row for audit and never alert.
@@ -108,7 +111,9 @@ def validate_notification_settings(data, current=None):
     """Merge and validate submission-alert settings. Returns a dict.
 
     Unknown keys are ignored. The channel is agent_chat (the agent
-    sends each alert in chat) or webhook (POST to webhook_url).
+    sends each alert in chat), webhook (POST to webhook_url), or
+    telegram (the linked bot sends it; see docs/telegram-alerts.md).
+    A stored legacy whatsapp value maps to agent_chat on read.
     Quiet hours need both ends, in 24h HH:MM local time, and the two
     ends must differ. The timezone must be a real IANA name and the
     tracker base URL must be http or https.
@@ -124,6 +129,7 @@ def validate_notification_settings(data, current=None):
             merged[key] = value
     merged["enabled"] = merged.get("enabled") is True
     channel = str(merged.get("channel") or "agent_chat").strip().lower()
+    channel = LEGACY_CHANNEL_MAP.get(channel, channel)
     if channel not in NOTIFICATION_CHANNELS:
         raise ValueError(
             f"notification channel must be one of "
