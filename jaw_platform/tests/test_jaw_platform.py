@@ -163,7 +163,8 @@ class TestLLM(unittest.TestCase):
         self.assertNotIn("sekrit", json.dumps(rows))
         self.assertEqual({r["provider"] for r in rows},
                          {"anthropic", "openai", "google", "openrouter",
-                          "ollama"})
+                          "ollama", "deepseek", "mistral", "groq",
+                          "together", "xai"})
 
 
 class TestRoutingAndCosts(unittest.TestCase):
@@ -191,10 +192,17 @@ class TestRoutingAndCosts(unittest.TestCase):
         self.assertTrue(no_consent.validate())
         self.assertFalse(no_consent.routes("tailor_resume"))
         ok = routing.CLISubscriptionRouting.from_dict(
-            {"enabled": True, "command": "vendor-cli",
+            {"enabled": True, "command": "claude",
              "tasks": ["tailor_resume"],
-             "consent_at": "2026-01-15T10:00:00+00:00"})
+             "consent_at": "2026-01-15T10:00:00+00:00",
+             "warning_acknowledged": True, "daily_cap": 5})
         self.assertTrue(ok.routes("tailor_resume"))
+        refused = routing.CLISubscriptionRouting.from_dict(
+            {"enabled": True, "command": "codex",
+             "tasks": ["tailor_resume"],
+             "consent_at": "2026-01-15T10:00:00+00:00",
+             "warning_acknowledged": True, "daily_cap": 5})
+        self.assertFalse(refused.routes("tailor_resume"))
         with self.assertRaises(ValueError):
             routing.CLISubscriptionRouting.from_dict(
                 {"enabled": True, "password": "no"})

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .cli_routing import CLIRouting
 from .llm import ADAPTERS
+from .model_catalog import validate_task_map
 
 #: Workflow tasks that may call a model. Keys are stable config names.
 TASKS = ("score_fit", "tailor_resume", "write_cover_letter",
@@ -45,7 +47,9 @@ class TaskModelMap:
     mapping: dict = field(default_factory=dict)
     default: dict = field(default_factory=dict)
 
-    def validate(self):
+    def validate(self, catalog=None):
+        from .adapters_extra import register_adapters
+        register_adapters()
         errors = []
         for task, entry in list(self.mapping.items()) + \
                 ([("default", self.default)] if self.default else []):
@@ -60,6 +64,8 @@ class TaskModelMap:
             if provider and not entry.get("model"):
                 errors.append(f"{task}: provider set but no model named "
                               "(model IDs come from your config)")
+        if catalog is not None:
+            errors.extend(validate_task_map(catalog, self.to_dict()))
         return errors
 
     def resolve(self, task):
@@ -68,10 +74,17 @@ class TaskModelMap:
         return dict(entry) if entry else None
 
     @classmethod
-    def from_dict(cls, data):
+    def from_dict(cls, data, catalog=None):
         data = data or {}
-        return cls(mapping=dict(data.get("tasks") or {}),
-                   default=dict(data.get("default") or {}))
+        loaded = cls(mapping=dict(data.get("tasks") or {}),
+                     default=dict(data.get("default") or {}))
+        if catalog is not None:
+            errors = loaded.validate(catalog=catalog)
+            if errors:
+                raise ValueError(
+                    "task-to-model mapping failed catalog check: "
+                    + "; ".join(errors))
+        return loaded
 
     def to_dict(self):
         return {"tasks": dict(self.mapping), "default": dict(self.default)}
@@ -88,49 +101,54 @@ def example_task_model_config():
 class CLISubscriptionRouting:
     """Opt-in config for routing tasks through a user-installed vendor CLI.
 
-    ``command`` is the executable name the user installed (for example a
-    vendor's coding CLI). ``consent_at`` is the ISO timestamp of the
-    user's explicit opt-in; without it routing stays disabled.
+    The guard lives in cli_routing.CLIRouting: allowed commands only
+    (Codex refused by name), consent timestamp, risk warning
+    acknowledged, and a daily cap. This class keeps the older name
+    and shape for callers and delegates every check to that guard.
     """
     enabled: bool = False
     command: str = ""
     tasks: tuple = ()
     consent_at: str = ""
+    warning_acknowledged: bool = False
+    daily_cap: int = 0
+    calls_today: int = field(default=0, repr=False)
     risk_warning: str = CLI_SUBSCRIPTION_RISK_WARNING
 
+    def _guard(self):
+        return CLIRouting(
+            enabled=self.enabled, command=self.command,
+            tasks=tuple(self.tasks), consent_at=self.consent_at,
+            warning_acknowledged=self.warning_acknowledged,
+            daily_cap=self.daily_cap, calls_today=self.calls_today)
+
     def validate(self):
-        errors = []
-        if self.enabled:
-            if not self.command:
-                errors.append("enabled but no CLI command named")
-            if not self.consent_at:
-                errors.append("enabled but no consent timestamp recorded; "
-                              "the user must opt in explicitly")
-            unknown = [t for t in self.tasks if t not in TASKS]
-            if unknown:
-                errors.append("unknown tasks: " + ", ".join(unknown))
+        errors = self._guard().validate()
+        unknown = [t for t in self.tasks if t not in TASKS]
+        if self.enabled and unknown:
+            errors.append("unknown tasks: " + ", ".join(unknown))
         return errors
 
     def routes(self, task):
-        return bool(self.enabled and not self.validate()
-                    and task in self.tasks)
+        return bool(not self.validate()
+                    and self._guard().routes(task))
+
+    def record_call(self):
+        self.calls_today += 1
+        return self.calls_today
 
     @classmethod
     def from_dict(cls, data):
-        data = data or {}
-        bad = [k for k in data
-               if any(c in str(k).lower() for c in _CREDENTIAL_KEYS)]
-        if bad:
-            raise ValueError(
-                "credential fields are never accepted in routing config: "
-                + ", ".join(sorted(bad))
-                + ". Sign in to the CLI yourself, outside this package.")
-        return cls(enabled=bool(data.get("enabled")),
-                   command=str(data.get("command") or ""),
-                   tasks=tuple(data.get("tasks") or ()),
-                   consent_at=str(data.get("consent_at") or ""))
+        guard = CLIRouting.from_dict(data)
+        return cls(enabled=guard.enabled, command=guard.command,
+                   tasks=guard.tasks, consent_at=guard.consent_at,
+                   warning_acknowledged=guard.warning_acknowledged,
+                   daily_cap=guard.daily_cap)
 
     def to_dict(self):
         return {"enabled": self.enabled, "command": self.command,
-                "tasks": list(self.tasks), "consent_at": self.consent_at,
+                "tasks": list(self.tasks),
+                "consent_at": self.consent_at,
+                "warning_acknowledged": self.warning_acknowledged,
+                "daily_cap": self.daily_cap,
                 "risk_warning": self.risk_warning}

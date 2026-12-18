@@ -69,6 +69,13 @@ from .auto_apply import (
     evaluate_automatic_application,
 )
 from .tiers import TIER_TABLE, build_handoff_packet, classify_submission
+from .greenhouse_allowlist import (
+    GREENHOUSE_HOSTS, greenhouse_verdict, looks_like_greenhouse,
+)
+from .notion_publish import (
+    NotionNotConfigured, metadata_record as notion_metadata_record,
+    publish as notion_publish_metadata,
+)
 from .notifications import (
     NOTIFICATION_CHANNELS, NOTIFICATION_DEFAULTS, NOTIFICATION_STATUSES,
     build_notification_payload, confirmation_summary,
@@ -106,6 +113,9 @@ __all__ = [
     "capture_receipt", "receipt_path", "validate_receipt_file",
     "MAX_RETRIES", "decide_retry",
     "TIER_TABLE", "build_handoff_packet", "classify_submission",
+    "GREENHOUSE_HOSTS", "greenhouse_verdict", "looks_like_greenhouse",
+    "NotionNotConfigured", "notion_metadata_record",
+    "notion_publish_metadata",
     "NOTIFICATION_CHANNELS", "NOTIFICATION_DEFAULTS",
     "NOTIFICATION_STATUSES", "build_notification_payload",
     "confirmation_summary", "format_submission_alert",

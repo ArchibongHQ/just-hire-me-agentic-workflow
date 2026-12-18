@@ -26,6 +26,7 @@ from urllib.parse import urlparse
 
 from .audit import strip_secrets
 from .consent import is_linkedin_url
+from .greenhouse_allowlist import greenhouse_verdict, looks_like_greenhouse
 
 # Host fragment -> (ATS name, tier). First match wins.
 TIER_TABLE = (
@@ -63,20 +64,36 @@ class TierDecision:
 
 
 def classify_submission(apply_url, *, ats_name=None,
-                        preflight_blockers=None) -> TierDecision:
+                        preflight_blockers=None, company=None,
+                        embedded_hosts=None) -> TierDecision:
     host = (urlparse(str(apply_url or "")).hostname or "").casefold()
     reasons: list[str] = []
     tier, ats = "handoff", ats_name
     if is_linkedin_url(apply_url):
         return TierDecision("handoff", "LinkedIn",
                             ["linkedin_hunt_only"], requires_user=True)
-    for fragment, name, table_tier in TIER_TABLE:
+    # Exact-host allowlist before the fragment table: a host that
+    # merely contains "greenhouse" is a lookalike, never clean.
+    verdict = greenhouse_verdict(apply_url, company=company,
+                                 embedded_hosts=embedded_hosts)
+    if verdict["allowed"]:
+        tier, ats = "clean", "Greenhouse"
+        reasons.append("known_ats:Greenhouse")
+        reasons.append("greenhouse_exact_host_allowed")
+    elif looks_like_greenhouse(apply_url):
+        return TierDecision(
+            "handoff", "Greenhouse",
+            ["greenhouse_lookalike_refused", verdict["reason"]],
+            requires_user=True)
+    for fragment, name, table_tier in (() if tier == "clean" else TIER_TABLE):
         if fragment in host:
             ats, tier = name, table_tier
             reasons.append(f"known_ats:{name}")
             break
     else:
-        if ats_name:
+        if tier == "clean":
+            pass
+        elif ats_name:
             tier = "conditional"
             reasons.append(f"named_ats_unknown_host:{ats_name}")
         else:

@@ -47,6 +47,20 @@ class CostTracker:
                      + output_tokens / 1000.0
                      * float(entry.get("output_per_1k", 0)), 6)
 
+    def load_catalog_pricing(self, catalog, pairs):
+        """Fill pricing from a models.dev catalog for (provider, model)
+        pairs. Returns the pairs the catalog could not price; those
+        stay unpriced, so check_before still refuses them."""
+        from .model_catalog import pricing_for_cost_tracker
+        missing = []
+        for provider, model in pairs or []:
+            entry = pricing_for_cost_tracker(catalog, provider, model)
+            if entry is None:
+                missing.append(f"{provider}/{model}")
+            else:
+                self.pricing[f"{provider}/{model}"] = entry
+        return missing
+
     def spent(self):
         return round(sum(r.cost for r in self.records), 6)
 
