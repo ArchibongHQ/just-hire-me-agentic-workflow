@@ -51,6 +51,8 @@ jobs:
               exit 1
             fi
           done
+      - name: Extension fill-core tests (Node)
+        run: node --test extension/tests/fill-core.test.js
       - name: Export round-trip
         run: python export/test_roundtrip.py
       - name: Conformance against the real MCP server

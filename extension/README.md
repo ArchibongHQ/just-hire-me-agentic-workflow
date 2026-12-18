@@ -37,6 +37,11 @@ Firefox supports Manifest V3 with some differences; this build is
 tested by unit tests for the matching logic, not yet by a live Firefox
 install. That gap is stated plainly rather than papered over.
 
+Install proof in this repo is a labelled fixture: the load-unpacked
+folder shape, manifest and referenced files are test-proven, and the
+field matching runs in CI. No live install on a job site is claimed.
+See `docs/PROOF-LEDGER.md` row 26.
+
 ## Tests
 
 `node --test extension/tests/fill-core.test.js` covers the field matching rules.
