@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.13.4](https://img.shields.io/badge/status-v0.13.4-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.13.5](https://img.shields.io/badge/status-v0.13.5-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -575,7 +575,7 @@ The pieces, and who drives them:
 | `email/` | Email lane: IMAP alert scan and confirmation checks for Outlook, Yahoo, self-hosted mail. | Your agent |
 | `conformance/` | Mock MCP client harness plus one install-test script per agent family. | Setup |
 | `export/` | Secret-free JSON bundle export/import with evidence manifest and dispatch records, plus a template bundle. |
-| `tools/` | Humanizer skill installer (verified download, labelled offline fallback), submission-alert drain (`tools/notifications.py list/drain/mark-sent/send-webhook`), daily self-improvement CLI (`tools/self_improve.py report/run/calibrate/audit`), screenshot capture on fictional data, doctor (`tools/doctor.py`), installer builder (`tools/build_installers.py`). | You / your agent |
+| `tools/` | Humanizer skill installer (verified download, labelled offline fallback), submission-alert drain (`tools/notifications.py list/drain/mark-sent/send-webhook/send-telegram`), daily self-improvement CLI (`tools/self_improve.py report/run/calibrate/audit`), screenshot capture on fictional data, doctor (`tools/doctor.py`), installer builder (`tools/build_installers.py`). | You / your agent |
 | `self_improve/` | Daily self-improvement loop: metrics, blocker triage, filter audit, bounded calibration, safe fixes with an outcomes log. See [SELF-IMPROVE.md](SELF-IMPROVE.md). | Your agent |
 
 Rules live in [RULEBOOK.md](RULEBOOK.md). Daily practice lives in
@@ -1071,6 +1071,20 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+Telegram alert channel (v0.13.5): submission alerts can go to a
+Telegram bot you own. Settings gains the setup guide steps, Link
+Telegram with a one-time /start code, Find my chat, link status,
+Send test message, and Unlink. The token lives only in secure
+storage and is read at send time; it never enters the database,
+link state, logs, or error text. One message per submission, exact
+text, rate limited, 429 retry_after honoured. Telegram chosen but
+not linked leaves alerts pending with a warning; nothing falls
+back silently. The WhatsApp channel option is removed; a stored
+legacy value maps to agent chat on read. Guide:
+docs/telegram-alerts.md. CLI: tools/notifications.py
+telegram-link, telegram-find-chat, telegram-status, telegram-test,
+telegram-unlink, send-telegram.
 
 Closed roles and Windows helpers (v0.13.4): `detect_closed_roles`
 checks active roles for positive evidence only. An ATS record or
