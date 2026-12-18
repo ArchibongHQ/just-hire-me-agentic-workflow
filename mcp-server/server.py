@@ -6555,6 +6555,27 @@ def _content_length(headers, cap=10_000_000):
     except (TypeError, ValueError):
         return 0
 
+def _http_origin_allowed(headers) -> bool:
+    """Streamable HTTP guard against DNS rebinding (row 70).
+
+    A browser page on another origin must not reach this local
+    server. Requests with no Origin header are non-browser clients
+    (the user's own agent) and pass. An Origin, when present, must
+    be a loopback origin. The Host header must also name a
+    loopback host, so a rebinding domain that resolves here still
+    refuses.
+    """
+    host = (headers.get("Host") or "").strip().lower()
+    hostname = urlparse("//" + host).hostname or "" if host else ""
+    if hostname and hostname not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    origin = (headers.get("Origin") or "").strip().lower()
+    if not origin:
+        return True
+    origin_host = urlparse(origin).hostname or ""
+    return origin_host in ("127.0.0.1", "localhost", "::1")
+
+
 def make_http_handler(server: McpServer):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -6579,6 +6600,11 @@ def make_http_handler(server: McpServer):
                 self._send_json(405, {"error": "POST JSON-RPC to /mcp"})
 
         def do_POST(self):
+            if not _http_origin_allowed(self.headers):
+                self._send_json(403, {"error": "origin or host not "
+                                      "allowed; this MCP server is "
+                                      "local only"})
+                return
             if urlparse(self.path).path != "/mcp":
                 self._send_json(404, {"error": "not found; use POST /mcp"})
                 return

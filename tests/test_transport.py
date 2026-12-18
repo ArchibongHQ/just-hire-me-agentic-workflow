@@ -63,5 +63,31 @@ class TransportTest(unittest.TestCase):
         self.assertEqual(allowed["transport"], "http")
 
 
+
+
+class HttpOriginGuardTest(unittest.TestCase):
+    """Row 70: Streamable HTTP refuses cross-origin browser calls."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.mod = load_server()
+
+    def test_no_origin_local_host_passes(self):
+        self.assertTrue(self.mod._http_origin_allowed(
+            {"Host": "127.0.0.1:8765"}))
+        self.assertTrue(self.mod._http_origin_allowed(
+            {"Host": "localhost:8765",
+             "Origin": "http://localhost:3000"}))
+
+    def test_foreign_origin_refused(self):
+        self.assertFalse(self.mod._http_origin_allowed(
+            {"Host": "127.0.0.1:8765",
+             "Origin": "https://evil.example"}))
+
+    def test_rebinding_host_refused(self):
+        self.assertFalse(self.mod._http_origin_allowed(
+            {"Host": "evil.example:8765"}))
+
+
 if __name__ == "__main__":
     unittest.main()
