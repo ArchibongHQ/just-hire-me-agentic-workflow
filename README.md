@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.16.0](https://img.shields.io/badge/status-v0.16.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.17.0](https://img.shields.io/badge/status-v0.17.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -1072,7 +1072,22 @@ cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
 
-Board parity (v0.16.0): cover letters now start from the template
+Career phases 3 to 5 (v0.17.0): tiered reply classification
+(only an exact-match rejection or receipt is auto-eligible, and
+even then a status changes only through your approval),
+follow-up cadence with a two-draft cap, advisory channel
+patterns, a verified story bank feeding cover angles inside
+the one-page budget, held interview and offer stages (accept
+is never allowed here), a labelled manual outreach draft, and
+platform guards: data contract in CI, plugin consent gate,
+privacy guard, encrypted backup and restore, and an MCP tool
+diet. Guide: docs/PHASES-3-5.md. Optional integrations are
+bring-your-own: you supply your own tools and keys through
+your own secure storage. Nothing is customised to any one
+person, and where a live service needs your key, proof is a
+labelled fixture or mock until you run it with your key.
+
+Board parity (v0.17.0): cover letters now start from the template
 bank. Agents browse it with `get_cover_template_bank` before
 drafting, record the selected template ids and bank version on the
 packet, and run humanizer plus unslop after drafting. The checklist
