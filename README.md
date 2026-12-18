@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.14.1](https://img.shields.io/badge/status-v0.14.1-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.15.1](https://img.shields.io/badge/status-v0.15.1-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -1072,7 +1072,7 @@ cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
 
-Telegram alert channel (v0.14.1): submission alerts can go to a
+Telegram alert channel (v0.15.1): submission alerts can go to a
 Telegram bot you own. Settings gains the setup guide steps, Link
 Telegram with a one-time /start code, Find my chat, link status,
 Send test message, and Unlink. The token lives only in secure
@@ -1237,7 +1237,7 @@ until a recheck exists. Privacy in one page: [docs/PRIVACY.md](docs/PRIVACY.md).
 Tool count is 98.
 
 
-## Public face, extension and embeddings (v0.14.0)
+## Public face, extension and embeddings (v0.15.0)
 
 - `landing/`: a one-file landing page with a 25 second demo video
   and poster, rendered from mock data. No trackers, no invented
