@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.13.4](https://img.shields.io/badge/status-v0.13.4-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.14.0](https://img.shields.io/badge/status-v0.14.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -1204,6 +1204,26 @@ until a recheck exists. Privacy in one page: [docs/PRIVACY.md](docs/PRIVACY.md).
 Tool count is 98.
 
 
+## Public face, extension and embeddings (v0.14.0)
+
+- `landing/`: a one-file landing page with a 25 second demo video
+  and poster, rendered from mock data. No trackers, no invented
+  proof. Design checks and waivers: `docs/DESIGN-GATE.md`.
+- `demo/`: a mock review board with fictional roles. Sending is
+  disabled and the key field is inert.
+- `extension/`: a Manifest V3 autofill extension for LinkedIn,
+  Indeed and Workday forms. Fill only: it never submits, never
+  touches passwords, salary fields or declarations, and stores your
+  profile only in your browser.
+- `docs/adapters/` plus `skills/job-sources/`: the thirteen job
+  source adapters documented one per page.
+- `scoring/embeddings.py`: optional local MiniLM embeddings, off by
+  default. Benchmarked against TF-IDF on 1,424 real postings on
+  18 December 2026; TF-IDF won the overall ranking on all three test
+  profiles, so TF-IDF stays the default. Full record:
+  `docs/EMBEDDINGS-BENCHMARK.md`.
+
+
 ## Contributing
 
 Issues and pull requests are welcome. Keep the rules: no approval
@@ -1234,6 +1254,9 @@ requests against `main`.
 - `export/`: bundle export/import and template.
 - `docs/screenshots/`: board screenshots on fictional demo data.
 - `packaging/`: Windows, macOS and Linux installer scripts; see packaging/README.md for the verified and unverified labels.
+- `landing/`, `demo/`: the public landing page, demo video and mock board.
+- `extension/`: fill-only browser autofill for LinkedIn, Indeed and Workday.
+- `docs/adapters/`: one page per job source adapter.
 - `LICENSE`: MIT.
 
 ## Licence
