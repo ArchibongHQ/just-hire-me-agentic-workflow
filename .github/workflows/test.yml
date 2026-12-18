@@ -40,7 +40,14 @@ jobs:
                    discovery/tests pipeline/tests jaw_platform/tests \
                    providers/tests self_improve/tests runner/tests; do
             echo "== $d"
-            python -m unittest discover -s "$d" || exit 1
+            output=$(python -m unittest discover -s "$d" 2>&1) && status=0 || status=$?
+            echo "$output" | tail -5
+            if [ "$status" -ne 0 ]; then
+              names=$(echo "$output" | grep -E '^(FAIL|ERROR):' | head -5 | tr '\n' ';')
+              echo "::error title=Suite $d failed::$names"
+              echo "$output" | tail -60
+              exit 1
+            fi
           done
       - name: Export round-trip
         run: python export/test_roundtrip.py
