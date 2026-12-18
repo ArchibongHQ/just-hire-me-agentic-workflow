@@ -246,3 +246,81 @@ def cover_page_problem(rendered_pages):
             "One page is required whatever the master page count is. "
             "Self-heal tightens wording and readable spacing, never "
             "tiny type and never a truncated sign-off")
+
+
+def _wrap_line(line, width=92):
+    words = line.split()
+    if not words:
+        return [""]
+    lines, current = [], words[0]
+    for word in words[1:]:
+        if len(current) + 1 + len(word) > width:
+            lines.append(current)
+            current = word
+        else:
+            current += " " + word
+    lines.append(current)
+    return lines
+
+
+def render_cover_pdf_bytes(text):
+    """Render the letter to a plain A4 PDF (11pt, 18mm margins)
+    so the one-page gate counts real rendered pages. This is the
+    page-count render, not the master-design upload file."""
+    lines = []
+    for raw in str(text or "").splitlines():
+        lines.extend(_wrap_line(raw.strip()))
+    per_page = 47
+    pages = [lines[i:i + per_page]
+             for i in range(0, max(len(lines), 1), per_page)] or [[]]
+    objects = []
+
+    def add(body):
+        objects.append(body if isinstance(body, bytes)
+                       else body.encode("latin-1", "replace"))
+        return len(objects)
+
+    font_id = add("<< /Type /Font /Subtype /Type1 "
+                  "/BaseFont /Helvetica >>")
+    page_ids = []
+    content_ids = []
+    for page_lines in pages:
+        stream = ["BT /F1 11 Tf 51 790 Td 14 TL"]
+        for line in page_lines:
+            escaped = (line.replace("\\", "\\\\")
+                       .replace("(", "\\(").replace(")", "\\)"))
+            stream.append(f"({escaped}) Tj T*")
+        stream.append("ET")
+        data = "\n".join(stream).encode("latin-1", "replace")
+        content_ids.append(add(b"<< /Length " + str(len(data)).encode()
+                               + b" >>\nstream\n" + data
+                               + b"\nendstream"))
+    pages_id = len(objects) + len(pages) + 1
+    for content_id in content_ids:
+        page_ids.append(add(
+            f"<< /Type /Page /Parent {pages_id} 0 R "
+            f"/MediaBox [0 0 595 842] /Contents {content_id} 0 R "
+            f"/Resources << /Font << /F1 {font_id} 0 R >> >> >>"))
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    add(f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>")
+    catalog_id = add(f"<< /Type /Catalog /Pages {pages_id} 0 R >>")
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += f"{number} 0 obj\n".encode() + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objects) + 1}\n".encode()
+    out += b"0000000000 65535 f \n"
+    for offset in offsets:
+        out += f"{offset:010d} 00000 n \n".encode()
+    out += (f"trailer\n<< /Size {len(objects) + 1} "
+            f"/Root {catalog_id} 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+            ).encode()
+    return bytes(out)
+
+
+def cover_rendered_pages(text):
+    """Page count of the rendered cover PDF."""
+    data = render_cover_pdf_bytes(text)
+    return data.count(b"/Type /Page") - data.count(b"/Type /Pages")

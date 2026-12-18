@@ -854,11 +854,21 @@ BEFORE DELETE ON transition_log
 BEGIN SELECT RAISE(ABORT, 'transition log is immutable'); END;
 """
 
+# Cover template bank record on packets (migration v15): the
+# selected template ids, bank version and rendered cover page
+# count the checklist hard gate reads.
+_SCHEMA_V15 = """
+ALTER TABLE packets ADD COLUMN cover_template_ids TEXT NOT NULL DEFAULT '[]';
+ALTER TABLE packets ADD COLUMN cover_bank_version INTEGER;
+ALTER TABLE packets ADD COLUMN cover_rendered_pages INTEGER;
+"""
+
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
               (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9),
               (10, _SCHEMA_V10), (11, _SCHEMA_V11_TABLES),
-              (12, _SCHEMA_V12), (13, ""), (14, _SCHEMA_V14)]
+              (12, _SCHEMA_V12), (13, ""), (14, _SCHEMA_V14),
+              (15, _SCHEMA_V15)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -905,10 +915,12 @@ PACKET_COLUMNS = [
     "keywords_matched", "keywords_missing", "diff_additions",
     "diff_rewordings", "diff_removed", "requirement_evidence_map",
     "status", "reviewer_notes", "decided_at", "decided_by",
+    "cover_template_ids", "cover_bank_version", "cover_rendered_pages",
 ]
 _PACKET_JSON = {
     "keywords_matched", "keywords_missing", "diff_additions",
     "diff_rewordings", "diff_removed", "requirement_evidence_map",
+    "cover_template_ids",
 }
 
 REFERRAL_COLUMNS = [

@@ -1437,7 +1437,9 @@ def run_checklist(ctx, job: dict, packet: dict):
         cover_rendered_pages=first(
             packet, "cover_rendered_pages", "cover_pdf_pages",
             "cover_pages", default=first(
-                cover_file, "page_count", "pageCount")))
+                cover_file, "page_count", "pageCount",
+                default=_cover_bank().cover_rendered_pages(cover)
+                if cover else None)))
     add(4, writing["passed"], writing["detail"])
 
     # One rule everywhere: 3-4 BODY paragraphs. Header, greeting,
@@ -2026,10 +2028,15 @@ def tool_cadence_status(ctx, args):
         paused=paused, settings=cadence_settings)
 
 
-def tool_get_cover_template_bank(ctx, args):
-    """Cover template bank agents browse before drafting."""
+def _cover_bank():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "writing"))
     from jaw_writing import cover_bank
+    return cover_bank
+
+
+def tool_get_cover_template_bank(ctx, args):
+    """Cover template bank agents browse before drafting."""
+    cover_bank = _cover_bank()
     job = None
     job_id = args.get("job_id")
     if job_id:
@@ -2630,6 +2637,22 @@ def store_packet(ctx, job, packet_fields):
                 chr(0x2013)),
         "voice_sample_used": bool(ctx.voice_sample()),
     }
+    # Cover template bank record plus rendered page count, stamped
+    # at store time so the checklist gate has real values. An
+    # agent-supplied valid selection wins; otherwise the
+    # deterministic selection for this role is recorded.
+    bank = _cover_bank()
+    supplied_ids = as_list(first(packet, "cover_template_ids",
+                                 "coverTemplateIds", default=[]))
+    if not supplied_ids or bank.cover_template_problems(
+            supplied_ids, first(packet, "cover_bank_version",
+                                "coverBankVersion")):
+        packet["cover_template_ids"] = [
+            t["id"] for t in bank.select_cover_templates(job)]
+        packet["cover_bank_version"] = bank.COVER_BANK_VERSION
+    if packet_cover(packet):
+        packet["cover_rendered_pages"] = bank.cover_rendered_pages(
+            packet_cover(packet))
     packet["job_id"] = job.get("id")
     packet.setdefault("created_at", iso_now())
     packet["updated_at"] = iso_now()

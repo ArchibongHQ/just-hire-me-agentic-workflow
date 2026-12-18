@@ -56,6 +56,14 @@ class BankTests(unittest.TestCase):
         self.assertTrue(bank.cover_template_problems(["core-us"], 0))
         self.assertTrue(bank.cover_template_problems(["core-us"], None))
 
+    def test_rendered_pages_counts_real_pdf(self):
+        self.assertEqual(
+            bank.cover_rendered_pages("Dear Hiring Manager,\n\nShort."), 1)
+        long_letter = "\n\n".join(["word " * 60] * 30)
+        self.assertGreater(bank.cover_rendered_pages(long_letter), 1)
+        self.assertTrue(
+            bank.render_cover_pdf_bytes("Hello").startswith(b"%PDF-"))
+
     def test_page_gate(self):
         self.assertIsNone(bank.cover_page_problem(1))
         for pages in (0, 2, 3, None):
