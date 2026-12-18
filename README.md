@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.17.0](https://img.shields.io/badge/status-v0.17.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.18.0](https://img.shields.io/badge/status-v0.18.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -1071,6 +1071,25 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+Closeout wiring and proof (v0.18.0): the built rows now close in
+the repo, with proof labelled fixture, mock or live in
+docs/PROOF-LEDGER.md. Seed lists build and validate offline with
+tools/seed_list.py. Optional MiniLM similarity is wired into
+scoring behind an opt-in, with TF-IDF still the default and a
+labelled fallback when the model is absent. Starter resume
+templates compile through the user's own TeX tool when present
+and fall back labelled when it is not. ATS apply hosts match by
+exact suffix, so lookalikes hand off. Task dispatch wires the
+catalog check at config load, catalog pricing into the cost
+tracker, provider adapters and CLI routing under their guards.
+MCP Streamable HTTP refuses cross-origin browser calls, and the
+local UI token matrix plus remote bind guard are test-proven.
+The extension install fixture and fill-core tests run in CI.
+Landing, demo video and mock demo deploy on any static host per
+docs/DEPLOY-STATIC.md. Bring-your-own throughout: each user
+supplies their own keys and tools, and no live service is claimed
+where proof is a fixture or mock.
 
 Career phases 3 to 5 (v0.17.0): tiered reply classification
 (only an exact-match rejection or receipt is auto-eligible, and
