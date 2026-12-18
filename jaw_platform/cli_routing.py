@@ -7,9 +7,9 @@ sets a daily cap. Credentials are never accepted, stored, or
 replayed: the user signs in to the CLI themselves, outside this
 package.
 
-Codex stays out. It was uninstalled on the owner's order and does
-not return without the owner's say-so, so the command name is
-refused here even with consent recorded. See docs/CLI-ROUTING.md.
+Codex stays out. It is not an allowed CLI route in this
+workflow, so the command name is refused here even with consent
+recorded. See docs/CLI-ROUTING.md.
 """
 from __future__ import annotations
 
@@ -18,8 +18,8 @@ from dataclasses import dataclass, field
 #: Commands a user may opt in to. Codex is absent on purpose.
 ALLOWED_CLI_COMMANDS = ("claude", "gemini", "copilot")
 REFUSED_CLI_COMMANDS = {
-    "codex": "Codex stays out: it was uninstalled on the owner's "
-             "order and returns only with the owner's say-so",
+    "codex": "Codex stays out: it is not an allowed CLI route "
+             "in this workflow",
 }
 
 RISK_WARNING = (

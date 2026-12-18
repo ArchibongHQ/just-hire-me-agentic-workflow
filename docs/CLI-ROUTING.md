@@ -32,15 +32,14 @@ Allowed commands: `claude`, `gemini`, `copilot`.
 
 ## Codex stays out
 
-Codex was uninstalled on the owner's order. It does not return
-without the owner's say-so. The routing guard refuses the `codex`
+Codex is not an allowed CLI route in this workflow. The routing guard refuses the `codex`
 command by name, even with consent recorded, and no login step for
-it exists in setup. If the owner ever reverses that call, the
+it exists in setup. If that call is ever reversed, the
 change is one line in the allowlist plus this page, made as its
 own decision.
 
 ## Proof bar
 
-One real run per CLI the owner approves, with the risk warning
+One real run per CLI the user approves, with the risk warning
 shown first and the daily cap counted. Until then this is built
 and documented, not proven live.
