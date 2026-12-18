@@ -126,3 +126,41 @@ class MiniLMEmbedder:
                 "shared_terms": [],
                 "method": "minilm_onnx",
                 "detail": "local MiniLM embedding cosine, no shared terms"}
+
+
+def choose_similarity(master_text, jd_text, config=None, corpus=None):
+    """Similarity through the configured method (row 32 wiring).
+
+    TF-IDF is the default and stays the default: the benchmark in
+    docs/EMBEDDINGS-BENCHMARK.md is why. MiniLM runs only when the
+    user sets ``similarity_method`` to ``"minilm"`` and supplies
+    either an ``embedder`` object or ``minilm_model_path`` plus
+    ``minilm_tokenizer_path`` for their own downloaded model. When
+    MiniLM is asked for but cannot run, the result falls back to
+    TF-IDF and says so in ``detail``; it never passes word overlap
+    off as an embedding score.
+    """
+    from .textsim import tfidf_cosine
+
+    config = config or {}
+    method = str(config.get("similarity_method") or "tfidf").lower()
+    if method != "minilm":
+        return tfidf_cosine(master_text, jd_text, corpus)
+    embedder = config.get("embedder")
+    try:
+        if embedder is None:
+            model = config.get("minilm_model_path")
+            tokenizer = config.get("minilm_tokenizer_path")
+            if not model or not tokenizer:
+                raise RuntimeError(
+                    "minilm_model_path and minilm_tokenizer_path "
+                    "are not configured")
+            embedder = MiniLMEmbedder(model, tokenizer)
+        return embedder.similarity(master_text, jd_text)
+    except Exception as exc:  # labelled fallback, never silent
+        result = tfidf_cosine(master_text, jd_text, corpus)
+        result["detail"] = (
+            f"MiniLM asked for but unavailable ({exc}); "
+            "labelled TF-IDF fallback, word overlap only")
+        result["fallback_from"] = "minilm_onnx"
+        return result

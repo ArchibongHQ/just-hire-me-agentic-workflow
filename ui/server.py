@@ -3180,9 +3180,40 @@ def make_handler(app):
     return Handler
 
 
+LOOPBACK_HOSTS = ("127.0.0.1", "localhost", "::1")
+
+
+def bind_verdict(host, env=None):
+    """Row 81 token matrix, bind side.
+
+    Reading pages needs no token, so the board must stay on
+    loopback unless the user opts in twice: JAW_UI_ALLOW_REMOTE=1
+    and a user token set. A remote bind with no token would serve
+    the tracker to the network with changes refused but reads
+    open, so it refuses to start instead.
+    """
+    env = os.environ if env is None else env
+    if host in LOOPBACK_HOSTS:
+        return {"allowed": True, "reason": "loopback bind"}
+    if env.get("JAW_UI_ALLOW_REMOTE") != "1":
+        return {"allowed": False,
+                "reason": f"refusing non-loopback host {host} "
+                          "without JAW_UI_ALLOW_REMOTE=1"}
+    if not env.get("JAW_USER_TOKEN"):
+        return {"allowed": False,
+                "reason": "refusing remote bind with no "
+                          "JAW_USER_TOKEN set"}
+    return {"allowed": True,
+            "reason": "remote bind by explicit opt-in with token"}
+
+
 def main():
     port = int(os.environ.get("JAW_UI_PORT", "8766"))
     host = os.environ.get("JAW_UI_HOST", "127.0.0.1")
+    verdict = bind_verdict(host)
+    if not verdict["allowed"]:
+        print(verdict["reason"])
+        return 2
     store = Store(os.environ.get("JAW_DB_PATH") or None)
     store.seed_defaults()
     app = App(store, os.environ.get("JAW_USER_TOKEN", ""))
@@ -3196,4 +3227,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

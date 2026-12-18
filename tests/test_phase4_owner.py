@@ -120,7 +120,7 @@ class ResumeTemplatesTest(unittest.TestCase):
     def test_master_design_kept_for_existing_users(self):
         with self.assertRaises(templates.MasterDesignKept):
             templates.render_template_latex(
-                PROFILE, template="jakes-style", has_master=True)
+                PROFILE, template="classic-style", has_master=True)
 
 
 class CLIRoutingTest(unittest.TestCase):
@@ -267,6 +267,23 @@ class WiringTest(unittest.TestCase):
             "https://stripe.com/jobs/search?gh_jid=1")
         self.assertEqual(unregistered.tier, "handoff")
 
+    def test_other_ats_lookalikes_never_clean(self):
+        from pipeline.tiers import classify_submission
+        for url in ("https://lever.co.evil.example/acme",
+                    "https://evil-lever.co/acme",
+                    "https://jobs.ashbyhq.com.evil.example/acme",
+                    "https://apply.workable.com.evil.example/acme",
+                    "https://smartrecruiters.com.evil.example/acme"):
+            decision = classify_submission(url)
+            self.assertEqual(decision.tier, "handoff", url)
+        for url, tier in (
+                ("https://jobs.lever.co/acme", "clean"),
+                ("https://jobs.ashbyhq.com/acme", "clean"),
+                ("https://acme.personio.de/job/1", "conditional"),
+                ("https://acme.myworkdayjobs.com/job/1",
+                 "conditional")):
+            self.assertEqual(classify_submission(url).tier, tier, url)
+
     def test_provider_status_and_routing_see_extra_adapters(self):
         from jaw_platform import llm, routing
         names = {row["provider"]
@@ -310,6 +327,46 @@ class WiringTest(unittest.TestCase):
                             for e in codex.validate()))
         self.assertFalse(codex.routes("tailor_resume"))
 
+
+
+class TemplateCompileFixtureTest(unittest.TestCase):
+    """Rows 37/38 compile proof: fixture compiler, labelled mock."""
+
+    def test_compile_with_fixture_compiler(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            def fixture_compiler(tex_path, out_dir):
+                # Labelled mock: stands in for pdflatex in tests only.
+                Path(out_dir, "resume.pdf").write_bytes(
+                    b"%PDF-1.4 fixture\n%%EOF\n")
+                return {"status": "ok", "compiler": "fixture-mock",
+                        "pdf": str(Path(out_dir, "resume.pdf"))}
+            for template in templates.TEMPLATES:
+                result = templates.compile_template(
+                    PROFILE, tmp, template=template,
+                    compiler=fixture_compiler)
+                self.assertEqual(result["pdf"]["status"], "ok")
+                self.assertEqual(result["pdf"]["compiler"],
+                                 "fixture-mock")
+                self.assertTrue(result["checks"]["passed"])
+                self.assertTrue(Path(result["tex"]).exists())
+                self.assertTrue(Path(result["text"]).exists())
+
+    def test_missing_renderer_is_labelled_fallback(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("shutil.which", return_value=None):
+                result = templates.compile_template(PROFILE, tmp)
+            self.assertEqual(result["pdf"]["status"],
+                             "renderer_missing")
+            self.assertIn("labelled", result["pdf"]["detail"])
+
+    def test_old_template_names_still_work(self):
+        rendered = templates.render_template_latex(
+            PROFILE, template="jakes-style")
+        self.assertEqual(rendered["template"], "classic-style")
 
 
 if __name__ == "__main__":

@@ -22,6 +22,7 @@ from .routing import (CLI_SUBSCRIPTION_RISK_WARNING, CLISubscriptionRouting,
                       TaskModelMap)
 from .adapters_extra import EXTRA_ADAPTERS, register_adapters
 from .cli_routing import CLIRouting
+from .dispatch import complete_task, load_config
 from .model_catalog import (catalog_summary, fetch_catalog,
                             pricing_for_cost_tracker, suggest_models,
                             validate_task_map)
