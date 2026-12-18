@@ -38,7 +38,7 @@ jobs:
           for d in tests state/tests mcp-server/tests ui/tests \
                    email/tests scoring/tests writing/tests \
                    discovery/tests pipeline/tests jaw_platform/tests \
-                   providers/tests self_improve/tests runner/tests; do
+                   providers/tests self_improve/tests runner/tests career/tests; do
             echo "== $d"
             output=$(python -m unittest discover -s "$d" 2>&1) && status=0 || status=$?
             echo "$output" | tail -5
