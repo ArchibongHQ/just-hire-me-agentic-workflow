@@ -96,7 +96,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.15.1"
+SERVER_VERSION = "0.17.0"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -1434,9 +1434,20 @@ def run_checklist(ctx, job: dict, packet: dict):
         and file_check["passed"] and fact_check["passed"],
         proof_detail)
 
+    cover_file = packet.get("packet_cover_file") or {}
     writing = checks.writing_check(
         cover, resume, BANNED_PHRASES, company=company, title=title,
-        salary_asked=bool(job.get("salary_asked")))
+        salary_asked=bool(job.get("salary_asked")),
+        cover_template_ids=as_list(first(
+            packet, "cover_template_ids", "coverTemplateIds", default=[])),
+        cover_bank_version=first(
+            packet, "cover_bank_version", "coverBankVersion"),
+        cover_rendered_pages=first(
+            packet, "cover_rendered_pages", "cover_pdf_pages",
+            "cover_pages", default=first(
+                cover_file, "page_count", "pageCount",
+                default=_cover_bank().cover_rendered_pages(cover)
+                if cover else None)))
     add(4, writing["passed"], writing["detail"])
 
     # One rule everywhere: 3-4 BODY paragraphs. Header, greeting,
@@ -1689,7 +1700,7 @@ class Context:
 
     def fit_threshold(self):
         try:
-            return float(self.db.get_setting("fit_threshold", 50) or 50)
+            return float(self.db.get_setting("fit_threshold", 60) or 60)
         except (TypeError, ValueError):
             return 50.0
 
@@ -2023,6 +2034,37 @@ def tool_cadence_status(ctx, args):
     return _honesty().cadence_status(
         scan_runs=runs, events=events, timezone_name=tz_name,
         paused=paused, settings=cadence_settings)
+
+
+def _cover_bank():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "writing"))
+    from jaw_writing import cover_bank
+    return cover_bank
+
+
+def tool_get_cover_template_bank(ctx, args):
+    """Cover template bank agents browse before drafting."""
+    cover_bank = _cover_bank()
+    job = None
+    job_id = args.get("job_id")
+    if job_id:
+        job = next((j for j in ctx.db.list_jobs()
+                    if str(j.get("id")) == str(job_id)), None)
+    selected = cover_bank.select_cover_templates(job) if job else []
+    return {
+        "version": cover_bank.COVER_BANK_VERSION,
+        "sources": list(cover_bank.COVER_BANK_SOURCES),
+        "templates": [dict(t) for t in cover_bank.COVER_TEMPLATE_BANK],
+        "selected_template_ids": [t["id"] for t in selected],
+        "instruction": (cover_bank.cover_bank_instruction(job)
+                        if job else
+                        "Browse the bank before drafting. Record the "
+                        "selected template ids and bank version on the "
+                        "packet. Humanizer plus unslop runs after "
+                        "drafting. The rendered cover PDF must be "
+                        "exactly one page; the checklist hard-fails "
+                        "anything else."),
+    }
 
 
 def tool_grow_gaps(ctx, args):
@@ -2640,6 +2682,22 @@ def store_packet(ctx, job, packet_fields):
                 chr(0x2013)),
         "voice_sample_used": bool(ctx.voice_sample()),
     }
+    # Cover template bank record plus rendered page count, stamped
+    # at store time so the checklist gate has real values. An
+    # agent-supplied valid selection wins; otherwise the
+    # deterministic selection for this role is recorded.
+    bank = _cover_bank()
+    supplied_ids = as_list(first(packet, "cover_template_ids",
+                                 "coverTemplateIds", default=[]))
+    if not supplied_ids or bank.cover_template_problems(
+            supplied_ids, first(packet, "cover_bank_version",
+                                "coverBankVersion")):
+        packet["cover_template_ids"] = [
+            t["id"] for t in bank.select_cover_templates(job)]
+        packet["cover_bank_version"] = bank.COVER_BANK_VERSION
+    if packet_cover(packet):
+        packet["cover_rendered_pages"] = bank.cover_rendered_pages(
+            packet_cover(packet))
     packet["job_id"] = job.get("id")
     packet.setdefault("created_at", iso_now())
     packet["updated_at"] = iso_now()
@@ -5679,6 +5737,15 @@ TOOLS = [
      "instances, last run times and honest source health. Empty "
      "means no seeds yet.",
      _schema(), tool_get_employer_seeds),
+    ("get_cover_template_bank", "Cover letter template bank agents "
+     "must browse before drafting: version, research sources, every "
+     "template with tone, taste, structure slots, word cap and "
+     "patterns. With job_id it also returns the selected template "
+     "ids and the drafting instruction. Record ids and version on "
+     "the packet; humanizer plus unslop after drafting; rendered "
+     "cover PDF exactly one page or the checklist hard-fails.",
+     _schema({"job_id": {"type": ["integer", "string"]}}),
+     tool_get_cover_template_bank),
     ("run_ats_sweep", "Sweep every due employer ATS board through "
      "its public endpoint, save real roles with true posting "
      "dates, record source health. Never approves or applies. "

@@ -52,8 +52,10 @@ DEFAULT_ELIGIBILITY = (
     "home_country", "region", "nigeria", "emea_africa", "worldwide",
     "relocation_sponsorship", "unclear",
 )
-DEFAULT_RINGS = ("ring1", "ring2")
-DEFAULT_FIT_THRESHOLD = 80.0
+# Unknown-date roles auto-apply too once the preset is on: the
+# closed-posting check and the checklist still gate the send.
+DEFAULT_RINGS = ("ring1", "ring2", "unknown")
+DEFAULT_FIT_THRESHOLD = 60.0
 HOST_CAP_PER_HOUR = 5
 
 

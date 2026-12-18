@@ -127,8 +127,8 @@ way: `initialize`, `tools/list`, `tools/call`, `ping`.
 
 ## Tools
 
-98 tools: one per action in `../ACTION-API.md` (77 workflow actions,
-14 read-only extras, 7 read-only provider tools). Names are
+99 tools: one per action in `../ACTION-API.md` (77 workflow actions,
+15 read-only extras, 7 read-only provider tools). Names are
 snake_case; the server also accepts the action spellings
 (`approveallroles`, etc.).
 
@@ -148,6 +148,7 @@ snake_case; the server also accepts the action spellings
 | `discard_handoff_role` | `discardhandoffrole` | Discard a needs-handoff role with its reason; never resubmitted |
 | `set_automatic_applications` | `setautomaticaapplications` | **User-only**: toggle and preset parameters; nobody enables it for the user |
 | `run_automation_cycle` | `runautomationcycle` | Full pass, one-line summary |
+| `get_cover_template_bank` | read-only extra | Template bank agents browse before drafting; selected ids recorded on the packet |
 | `prepare_packet` | `preparepacket` | Deterministic add-only stub, no LLM call |
 | `save_packet` | `savepacket` | Agent-supplied packet, same reviewer fields |
 | `submit_all_ready` | `submitallready` | One agent per ready role, checklist per role, CPU and load cap, 5 starts per hour per site, queued wait reasons and ETA |

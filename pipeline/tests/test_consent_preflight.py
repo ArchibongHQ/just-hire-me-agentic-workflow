@@ -26,11 +26,11 @@ def opted_in(level="L3", **kwargs):
 
 
 class ConsentTests(unittest.TestCase):
-    def test_defaults_disabled_l1_min80_no_daily_cap(self):
+    def test_defaults_disabled_l1_min60_no_daily_cap(self):
         consent = AutoApplyConsent()
         self.assertFalse(consent.enabled)
         self.assertEqual(consent.level, AutonomyLevel.L1)
-        self.assertEqual(consent.min_fit, 80)
+        self.assertEqual(consent.min_fit, 60)
         self.assertFalse(hasattr(consent, "daily_limit"))
         self.assertIsNone(consent.confirmation_timestamp)
 
@@ -96,7 +96,7 @@ class ConsentTests(unittest.TestCase):
         consent = opted_in()
         cases = [
             (dict(presented_token=None), CANDIDATE, "user_token"),
-            (dict(presented_token=TOKEN), {**CANDIDATE, "fit_score": 79},
+            (dict(presented_token=TOKEN), {**CANDIDATE, "fit_score": 59},
              "fit_below_minimum"),
             (dict(presented_token=TOKEN),
              {**CANDIDATE, "apply_url": "https://www.linkedin.com/jobs/1"},

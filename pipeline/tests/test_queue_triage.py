@@ -116,6 +116,9 @@ class MovementTest(unittest.TestCase):
         move = out["movement"]
         self.assertEqual(move["applied_today"], 1)
         self.assertEqual(move["attempts_started_today"], 3)
+        self.assertEqual(move["attempts_today"],
+                         {"started": 3, "submitted": 0,
+                          "blocked": 0, "failed": 0})
         self.assertEqual(move["in_flight"], 2)
         self.assertEqual(move["claimed_now"], 1)
 
@@ -138,3 +141,37 @@ class WorkableTierTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AttemptsSplitTest(unittest.TestCase):
+    def test_attempts_today_splits_outcomes(self):
+        outcomes = ["started", "started", "submitted",
+                    "checklist_blocked", "blocked", "failed",
+                    "handoff"]
+        attempts = [{"host": "jobs.lever.co", "outcome": o,
+                     "createdAt": NOW.isoformat()} for o in outcomes]
+        attempts.append({"host": "jobs.lever.co", "outcome": "failed",
+                         "createdAt": "2026-12-10T10:00:00+00:00"})
+        out = triage_queues([], attempts=attempts, now=NOW,
+                            today="2026-12-11")
+        self.assertEqual(out["movement"]["attempts_today"],
+                         {"started": 2, "submitted": 1,
+                          "blocked": 2, "failed": 1})
+        self.assertEqual(out["movement"]["attempts_started_today"], 2)
+
+
+class PresetDefaultsTest(unittest.TestCase):
+    def test_fit_60_and_unknown_ring_are_the_preset_defaults(self):
+        from pipeline.auto_apply import (AutomaticApplications,
+                                         DEFAULT_FIT_THRESHOLD,
+                                         DEFAULT_RINGS)
+        from pipeline.consent import DEFAULT_MIN_FIT
+        from pipeline.throughput import CADENCE_MINUTES
+        self.assertEqual(DEFAULT_FIT_THRESHOLD, 60.0)
+        self.assertEqual(DEFAULT_MIN_FIT, 60)
+        self.assertEqual(DEFAULT_RINGS, ("ring1", "ring2", "unknown"))
+        preset = AutomaticApplications()
+        self.assertFalse(preset.enabled)
+        self.assertEqual(preset.fit_threshold, 60.0)
+        self.assertIn("unknown", preset.rings)
+        self.assertEqual(CADENCE_MINUTES, 5)

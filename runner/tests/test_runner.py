@@ -20,7 +20,16 @@ RUNNER_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(RUNNER_DIR))
 sys.path.insert(0, str(RUNNER_DIR / "fixtures"))
 
+import importlib.util
+
 import server as fixture_server  # noqa: E402
+
+# Browser tests need Playwright plus Chromium. CI installs both,
+# so they run there. Locally without them they skip with this
+# named reason instead of failing; refusal tests still run.
+NEEDS_BROWSER = unittest.skipUnless(
+    importlib.util.find_spec("playwright") is not None,
+    "Playwright not installed; CI installs it and runs these")
 from submit import submit_application  # noqa: E402
 
 PROFILE = {
@@ -93,6 +102,7 @@ class RunnerTest(unittest.TestCase):
 
     # -- happy paths ----------------------------------------------------
 
+    @NEEDS_BROWSER
     def test_greenhouse_submitted_with_confirmation(self):
         shots = Path(self.tmp.name) / "shots"
         outcome = self.run_submit("/greenhouse", screenshot_dir=shots)
@@ -109,6 +119,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(sent["files"]["resume"], "cv.pdf")
         self.assertEqual(sent["files"]["cover_letter"], "cover.pdf")
 
+    @NEEDS_BROWSER
     def test_lever_submitted_with_salary_and_radio(self):
         outcome = self.run_submit(
             "/lever", salary_answer="USD 90000 per year")
@@ -122,6 +133,7 @@ class RunnerTest(unittest.TestCase):
                          "USD 90000 per year")
         self.assertEqual(sent["fields"]["relocate"], "yes")
 
+    @NEEDS_BROWSER
     def test_no_confirmation_wording_is_unconfirmed_not_invented(self):
         outcome = self.run_submit("/quiet")
         self.assertEqual(outcome["outcome"], "submitted_unconfirmed", outcome)
@@ -129,6 +141,7 @@ class RunnerTest(unittest.TestCase):
 
     # -- gates ------------------------------------------------------------
 
+    @NEEDS_BROWSER
     def test_captcha_blocked_with_exact_wording(self):
         outcome = self.run_submit("/captcha")
         self.assertEqual(outcome["outcome"], "blocked_captcha", outcome)
@@ -136,6 +149,7 @@ class RunnerTest(unittest.TestCase):
                       outcome["blocked_reason"])
         self.assertEqual(self.server.submissions, [])
 
+    @NEEDS_BROWSER
     def test_login_blocked_with_exact_wording(self):
         outcome = self.run_submit("/login")
         self.assertEqual(outcome["outcome"], "blocked_login", outcome)
@@ -152,6 +166,7 @@ class RunnerTest(unittest.TestCase):
             self.assertEqual(outcome["evidence_url"], url)
         self.assertEqual(self.server.submissions, [])
 
+    @NEEDS_BROWSER
     def test_unknown_question_stops_and_is_named(self):
         outcome = self.run_submit("/unknown")
         self.assertEqual(outcome["outcome"], "needs_user", outcome)
@@ -159,6 +174,7 @@ class RunnerTest(unittest.TestCase):
                             for q in outcome["unknown_questions"]), outcome)
         self.assertEqual(self.server.submissions, [])
 
+    @NEEDS_BROWSER
     def test_salary_without_supplied_value_stops(self):
         outcome = self.run_submit("/lever")  # no salary_answer supplied
         self.assertEqual(outcome["outcome"], "needs_user", outcome)
@@ -212,6 +228,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(outcome["outcome"], "refused_checklist", outcome)
         self.assertEqual(self.server.submissions, [])
 
+    @NEEDS_BROWSER
     def test_duplicate_refused(self):
         first = self.run_submit("/greenhouse")
         self.assertEqual(first["outcome"], "submitted", first)
@@ -222,6 +239,7 @@ class RunnerTest(unittest.TestCase):
         self.assertEqual(second["outcome"], "blocked_duplicate", second)
         self.assertEqual(len(self.server.submissions), 1)
 
+    @NEEDS_BROWSER
     def test_checklist_and_duplicate_via_state_store(self):
         """The runner reads latest_checklist(packet_id) and the job's
         applied status from a jaw_state-style Store when one is passed."""
