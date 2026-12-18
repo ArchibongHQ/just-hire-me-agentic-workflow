@@ -120,7 +120,7 @@ class ResumeTemplatesTest(unittest.TestCase):
     def test_master_design_kept_for_existing_users(self):
         with self.assertRaises(templates.MasterDesignKept):
             templates.render_template_latex(
-                PROFILE, template="jakes-style", has_master=True)
+                PROFILE, template="classic-style", has_master=True)
 
 
 class CLIRoutingTest(unittest.TestCase):
@@ -310,6 +310,46 @@ class WiringTest(unittest.TestCase):
                             for e in codex.validate()))
         self.assertFalse(codex.routes("tailor_resume"))
 
+
+
+class TemplateCompileFixtureTest(unittest.TestCase):
+    """Rows 37/38 compile proof: fixture compiler, labelled mock."""
+
+    def test_compile_with_fixture_compiler(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            def fixture_compiler(tex_path, out_dir):
+                # Labelled mock: stands in for pdflatex in tests only.
+                Path(out_dir, "resume.pdf").write_bytes(
+                    b"%PDF-1.4 fixture\n%%EOF\n")
+                return {"status": "ok", "compiler": "fixture-mock",
+                        "pdf": str(Path(out_dir, "resume.pdf"))}
+            for template in templates.TEMPLATES:
+                result = templates.compile_template(
+                    PROFILE, tmp, template=template,
+                    compiler=fixture_compiler)
+                self.assertEqual(result["pdf"]["status"], "ok")
+                self.assertEqual(result["pdf"]["compiler"],
+                                 "fixture-mock")
+                self.assertTrue(result["checks"]["passed"])
+                self.assertTrue(Path(result["tex"]).exists())
+                self.assertTrue(Path(result["text"]).exists())
+
+    def test_missing_renderer_is_labelled_fallback(self):
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch("shutil.which", return_value=None):
+                result = templates.compile_template(PROFILE, tmp)
+            self.assertEqual(result["pdf"]["status"],
+                             "renderer_missing")
+            self.assertIn("labelled", result["pdf"]["detail"])
+
+    def test_old_template_names_still_work(self):
+        rendered = templates.render_template_latex(
+            PROFILE, template="jakes-style")
+        self.assertEqual(rendered["template"], "classic-style")
 
 
 if __name__ == "__main__":
