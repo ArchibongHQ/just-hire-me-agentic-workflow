@@ -364,8 +364,11 @@ on the card and in the activity log, counted separately in summaries.
    date, company and position lines, greeting, opening naming role
    and company, closing thanks, reiterated interest, interview
    invite, Sincerely sign-off, Resume Encl., one page at most, no
-   salary unless asked. A pitch fragment hard-fails this item. The
-   checklist stays at 16 items.
+   salary unless asked. A pitch fragment hard-fails this item. This
+   item also hard-fails a packet with no recorded cover template
+   ids, unknown ids, a stale template bank version, or a rendered
+   cover PDF that is not exactly one page. The checklist stays at
+   16 items.
 5. Cover letter: 3-4 body paragraphs (header, company and position
    lines, greeting, sign-off, signature, and enclosure do not
    count), correct company and role name, no other company's name
@@ -444,7 +447,15 @@ letter in this order. A pitch fragment is never sent.
 6. Closing: thanks, reiterated interest, and an interview invite.
 7. "Sincerely," sign-off, candidate name, then "Resume Encl.".
 
-Brief, one page at most (450 words). No salary unless the posting
+Before drafting, the agent browses the cover letter template bank
+(`get_cover_template_bank`, writing/jaw_writing/cover_bank.py),
+adopts the selected template tone and taste, and records the
+template ids and bank version on the packet. Templates are
+patterns, never fill-in prose. The master cover design, tone and
+facts win, and humanizer plus unslop runs after drafting.
+
+Brief, exactly one rendered page (450 words at most). No salary
+unless the posting
 asks for it. Spelling checked before send. The email subject is
 "Application: <Role> - <Name>" unless the job description dictates
 a subject. The builder and renderer live in

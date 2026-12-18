@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.13.4](https://img.shields.io/badge/status-v0.13.4-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.14.0](https://img.shields.io/badge/status-v0.14.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -1071,6 +1071,24 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+Board parity (v0.14.0): cover letters now start from the template
+bank. Agents browse it with `get_cover_template_bank` before
+drafting, record the selected template ids and bank version on the
+packet, and run humanizer plus unslop after drafting. The checklist
+writing item hard-fails a missing or unknown template record, a
+stale bank version, and any rendered cover PDF that is not exactly
+one page, whatever the master page count is. The automatic
+applications preset defaults to fit 60 with ring1, ring2 and
+unknown-date roles eligible once the user turns the toggle on.
+Movement counts split today's attempts into started, submitted,
+blocked and failed beside applied today. Tailoring and submission
+passes run every 5 minutes. The employer seed loader also accepts
+the board-list shape (source plus board slug, top50 flag), so large
+validated board lists load without conversion. CI runs every Python
+test suite on every pull request, runner included. Tool count is 99
+(77 workflow actions, 15 read-only extras, 7 read-only provider
+tools).
 
 Closed roles and Windows helpers (v0.13.4): `detect_closed_roles`
 checks active roles for positive evidence only. An ATS record or

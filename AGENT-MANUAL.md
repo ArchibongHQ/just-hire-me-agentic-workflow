@@ -332,6 +332,14 @@ For everything you write for the user:
   fact, correct company and role name throughout, no other
   company's name anywhere. No salary unless the posting asks.
   Spelling checked before send.
+- Before drafting a cover letter, browse the template bank with
+  `get_cover_template_bank`, adopt the selected template tone and
+  taste, and record the template ids and bank version on the
+  packet. Do not silently swap templates. Humanizer plus unslop
+  runs after drafting. The rendered cover PDF must be exactly one
+  page; the checklist hard-fails anything else, and self-heal
+  tightens wording and readable spacing, never tiny type and never
+  a truncated sign-off.
 - Email applications carry the full letter as the body, never a
   pitch fragment. Subject: "Application: <Role> - <Name>", unless
   the job description dictates a subject. Build letters with
