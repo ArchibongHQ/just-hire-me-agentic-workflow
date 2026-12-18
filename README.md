@@ -1223,6 +1223,26 @@ until a recheck exists. Privacy in one page: [docs/PRIVACY.md](docs/PRIVACY.md).
 Tool count is 98.
 
 
+## Public face, extension and embeddings (v0.14.0)
+
+- `landing/`: a one-file landing page with a 25 second demo video
+  and poster, rendered from mock data. No trackers, no invented
+  proof. Design checks and waivers: `docs/DESIGN-GATE.md`.
+- `demo/`: a mock review board with fictional roles. Sending is
+  disabled and the key field is inert.
+- `extension/`: a Manifest V3 autofill extension for LinkedIn,
+  Indeed and Workday forms. Fill only: it never submits, never
+  touches passwords, salary fields or declarations, and stores your
+  profile only in your browser.
+- `docs/adapters/` plus `skills/job-sources/`: the thirteen job
+  source adapters documented one per page.
+- `scoring/embeddings.py`: optional local MiniLM embeddings, off by
+  default. Benchmarked against TF-IDF on 1,424 real postings on
+  18 December 2026; TF-IDF won the overall ranking on all three test
+  profiles, so TF-IDF stays the default. Full record:
+  `docs/EMBEDDINGS-BENCHMARK.md`.
+
+
 ## Contributing
 
 Issues and pull requests are welcome. Keep the rules: no approval
@@ -1253,6 +1273,9 @@ requests against `main`.
 - `export/`: bundle export/import and template.
 - `docs/screenshots/`: board screenshots on fictional demo data.
 - `packaging/`: Windows, macOS and Linux installer scripts; see packaging/README.md for the verified and unverified labels.
+- `landing/`, `demo/`: the public landing page, demo video and mock board.
+- `extension/`: fill-only browser autofill for LinkedIn, Indeed and Workday.
+- `docs/adapters/`: one page per job source adapter.
 - `LICENSE`: MIT.
 
 ## Licence
