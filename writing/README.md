@@ -6,6 +6,16 @@ only. External renderers (`pdflatex`, `tectonic`, `typst`, `pdftotext`)
 are used only when installed; HTML and text fallback always work, and a
 missing TeX install never blocks a packet.
 
+Writing model, five teachers: Orwell (https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/), Paul Graham
+(https://paulgraham.com/simply.html), Harvard Writing Center
+(https://writingcenter.fas.harvard.edu/pages/brief-guides-writing-disciplines), Maria Popova (https://www.themarginalian.org/), and
+ASD-STE100 (https://asd-ste100.org/) for technical writing only.
+Technical writing means manuals, setup steps, runbooks, API and code
+docs, error text, specifications, test steps, and safety
+instructions. Official writing, email, cover letters, resumes,
+outreach, and answers take plain voice, structure, and bounded
+warmth, never ASD-STE100 sentence limits.
+
 Binding rules, enforced in code:
 
 - **Add-only resume.** The master is immutable input. Tailoring adds
@@ -34,7 +44,7 @@ Binding rules, enforced in code:
 
 | Module | What it does |
 |---|---|
-| `jaw_writing/style.py` | STE-pragmatic checker (sentence length, active-voice heuristics, filler/hedges, plain words); humanizer pattern pass (clean-room pattern groups, voice-sample override, tells found/fixed/not-fixed, numbers asserted unchanged, master lines untouched); per-application variation seed against self-preference; no-detector-promise guard; keyword synonym cap |
+| `jaw_writing/style.py` | genre-scoped checker (ASD-STE100 limits for technical writing only; plain voice and bounded warmth for cover, email, official, resume, outreach, answers); humanizer pattern pass (clean-room pattern groups, voice-sample override, tells found/fixed/not-fixed, numbers asserted unchanged, master lines untouched); per-application variation seed against self-preference; no-detector-promise guard; keyword synonym cap |
 | `jaw_writing/cover_letter.py` | Mandatory cover-letter standard: builder and renderer producing the full letter from packet data (header contact and date, company and position lines, greeting with a named person or Dear Hiring Manager, opening naming role and company with why-excited or referral, one or two wins matched to the job description and never copied verbatim from the resume, closing thanks plus reiterated interest plus interview invite, Sincerely sign-off, Resume Encl.); clean email subject "Application: <Role> - <Name>" unless the job description dictates one; structural checker (one page at most, no salary unless asked, U+2014 and U+2013 zero) and spelling check. A pitch fragment fails the checker with every missing element named, and the email body always carries the full letter |
 | `jaw_writing/packet.py` | Add-only proof + master fingerprint; over-length flag; metrics audit (questions, never invented numbers); first-15-seconds layout check; portfolio proof packet field (optional, profile-driven); cover-letter length modes (default 3-4 body paragraphs; short 200-250 words only on user opt-in); specificity gate with swap test; logistics paragraph (profile fields or user-approved wording verbatim); why-us short answers grounded in the master; employer-of-record one-liner (only when the profile states that route); JD posting-integrity guard; drafter-reviewer checks (grounding, coverage with missing marked, pages, style) |
 | `jaw_writing/rendering.py` | LaTeX, Typst, HTML and text rendering from plain text or a dict; original ATS-safe template spec (single column, standard headings, no tables/text boxes/images of text/hidden text); PDF compile via installed renderers only; parse test on extracted text; rendered-text verification assertions; bad-PDF rejection rules (header, size, encryption, pages, text layer, garbling, missing contact) with HTML/text fallback; `pdftotext` extraction with a stdlib fallback |
@@ -122,8 +132,7 @@ cd writing && python3 -m unittest discover -s tests -v
 humanizer patterns to the bundled handling: safe fixes apply,
 judgement patterns report for a human rewrite, and no fact is
 invented. Setup installs the full skill from
-https://github.com/blader/humanizer with
-`tools/install_humanizer.py` and verifies it; offline, a labelled
+the configured humanizer skill with `tools/install_humanizer.py` and verifies it; offline, a labelled
 fallback leaves this bundled gate running. The user voice sample
 (2 to 3 paragraphs, Settings) guides voice matching on packets,
 cover letters, answers, outreach and follow-ups. U+2014 and U+2013

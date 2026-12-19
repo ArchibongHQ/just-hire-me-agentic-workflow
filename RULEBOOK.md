@@ -470,13 +470,25 @@ structure check. Humanizer plus unslop still run on every letter,
 and the U+2014 and U+2013 counts end at zero.
 - Long pieces open with something concrete. Lyricism only where it
   carries a real image or connection, never as decoration.
-- Guides: Orwell, "Politics and the English Language", and Paul
-  Graham, "Write Simply" (paulgraham.com/simply.html), set the plain
-  register. The Harvard Writing Center (writingcenter.fas.harvard.edu)
-  sets the claim + evidence + counterargument + so-what shape. Maria
-  Popova's The Marginalian (themarginalian.org) sets the long-form
-  method: concrete opening, woven connections. Plain beats fancy.
-  Tone is adjustable in settings; the truth rules are not.
+- Guides, five teachers: Orwell, "Politics and the English
+  Language" (https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/), and Paul Graham, "Write Simply"
+  (https://paulgraham.com/simply.html), set the plain register. The
+  Harvard Writing Center (https://writingcenter.fas.harvard.edu/pages/brief-guides-writing-disciplines) sets the claim + evidence +
+  counterargument + so-what shape. Maria Popova's The Marginalian
+  (https://www.themarginalian.org/) sets the long-form method:
+  concrete opening, woven connections. ASD-STE100
+  (https://asd-ste100.org/) sets countable limits for technical
+  writing only. Technical writing means manuals, setup steps,
+  runbooks, API and code docs, error text, specifications, test
+  steps, and safety instructions, where a reader follows the text to
+  do or verify a task. ASD-STE100 never applies to official writing,
+  email, cover letters, resumes, outreach, or answers. Plain beats
+  fancy. Tone is adjustable in settings; the truth rules are not.
+- Bounded warmth: thanks, apology, greeting, or a well-wish only
+  where the situation entails it, tied to a named thing, within a
+  budget by genre and relationship. Stock warmth is cut. Warmth
+  never invents a fact, commitment, familiarity, or praise. Strict
+  facts: never invent; ask, simplify, or flag.
 - Humanizer plus unslop are mandatory, not optional advice. The
   pass runs in code on every packet, outreach draft, follow-up
   draft, digest, heartbeat, interview pack, email application, and
@@ -564,8 +576,11 @@ and the U+2014 and U+2013 counts end at zero.
 
 ## Writing checks
 
-- Style checks enforce the register: sentence length, plain words,
-  filler and hedges flagged, active voice where it matters.
+- Style checks enforce the register by genre: ASD-STE100 sentence
+  limits for technical writing only; plain words, filler and hedges
+  flagged, active voice where it matters, bounded warmth and strict
+  facts for cover letters, email, official writing, resumes,
+  outreach, and answers.
 - The humanizer pass reports tells found, fixed, and not fixed;
   numbers and master lines are asserted unchanged. A voice sample
   from the user overrides generic variation.
