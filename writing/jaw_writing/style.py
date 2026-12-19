@@ -1,4 +1,4 @@
-"""Writing checks: STE-pragmatic style, humanizer pass, variation seed,
+"""Writing checks: genre-scoped style, humanizer pass, variation seed,
 no-detector-promise guard, and the keyword synonym cap.
 
 Clean-room pattern lists written for this package. Nothing here invents
@@ -19,7 +19,57 @@ BANNED_DASH_CHAR = chr(0x2014)
 BANNED_DASH_CHARS = (chr(0x2014), chr(0x2013))
 
 # --------------------------------------------------------------------------
-# STE-pragmatic checker (Simplified Technical English, pragmatic subset)
+# Writing model: five teachers, genre scope
+# --------------------------------------------------------------------------
+# Orwell and Graham set plain voice. Harvard sets structure for longer
+# pieces. The Marginalian sets concrete long-form method. ASD-STE100
+# limits apply to technical writing only, never official writing.
+# Technical writing makes a system, tool, or procedure usable or
+# checkable: manuals, setup steps, runbooks, API and code docs, error
+# text, specifications, test steps, safety instructions. A reader
+# follows it to do or verify a task. Email, cover letters, resumes,
+# official letters, outreach, and answers are not technical writing,
+# even when the topic is technical.
+
+WRITING_TEACHERS = [
+    {"name": "George Orwell", "work": "Politics and the English Language",
+     "url": "https://www.orwellfoundation.com/the-orwell-foundation/"
+            "orwell/essays-and-other-works/"
+            "politics-and-the-english-language/",
+     "scope": "plain voice, all genres"},
+    {"name": "Paul Graham", "work": "Write Simply",
+     "url": "https://paulgraham.com/simply.html",
+     "scope": "simple sentences, all genres"},
+    {"name": "Harvard Writing Center",
+     "work": "Brief Guides to Writing in the Disciplines",
+     "url": "https://writingcenter.fas.harvard.edu/pages/"
+            "brief-guides-writing-disciplines",
+     "scope": "structure, longer pieces"},
+    {"name": "Maria Popova", "work": "The Marginalian",
+     "url": "https://www.themarginalian.org/",
+     "scope": "concrete long-form method"},
+    {"name": "ASD-STE100", "work": "Simplified Technical English",
+     "url": "https://asd-ste100.org/",
+     "scope": "technical writing only"},
+]
+
+TECHNICAL_GENRES = {"technical", "manual", "runbook", "api_docs",
+                    "code_docs", "specification", "test_steps",
+                    "safety", "setup"}
+NON_TECHNICAL_GENRES = {"cover_letter", "email", "official", "resume",
+                        "outreach", "answer", "prose", "digest", "ui"}
+
+STOCK_WARMTH = [
+    "i hope this email finds you well",
+    "i hope this message finds you well",
+    "i am thrilled to apply",
+    "i am excited to apply",
+    "thank you for your time and consideration",
+    "please do not hesitate to contact me",
+]
+
+# --------------------------------------------------------------------------
+# STE-pragmatic checker (technical writing only, pragmatic subset)
 # --------------------------------------------------------------------------
 
 # Plain-word substitutions: complex word -> approved plainer word.
@@ -65,12 +115,25 @@ def _passive_hits(sentence):
     return hits
 
 
-def check_ste(text, max_sentence_words=25, max_passive_ratio=0.25):
+def check_ste(text, max_sentence_words=25, max_passive_ratio=0.25,
+              genre="technical"):
     """STE-pragmatic check: sentence length, active voice, filler/hedges,
     plain words, one-idea sentences (comma/semicolon load).
 
     Returns issues plus counts. Advisory: it reports, it does not rewrite.
+    ASD-STE100 scope is technical writing only. A non-technical genre
+    returns passed with ste_applies False and no STE issues.
     """
+    if genre not in TECHNICAL_GENRES:
+        sents = sentences(text)
+        return {"passed": True, "issues": [], "genre": genre,
+                "ste_applies": False,
+                "sentence_count": len(sents),
+                "passive_sentences": 0, "passive_ratio": 0.0,
+                "longest_sentence_words": max(
+                    (len(x.split()) for x in sents), default=0),
+                "max_sentence_words": None,
+                "rule": "ASD-STE100 applies to technical writing only."}
     found = []
     sents = sentences(text)
     passive = 0
@@ -120,6 +183,53 @@ def check_ste(text, max_sentence_words=25, max_passive_ratio=0.25):
         "passive_ratio": ratio,
         "longest_sentence_words": max((len(s.split()) for s in sents), default=0),
         "max_sentence_words": max_sentence_words,
+        "genre": genre,
+        "ste_applies": True,
+    }
+
+
+def check_writing_genre(text, genre="prose"):
+    """Genre-scoped writing check.
+
+    Technical genres take ASD-STE100 limits: instructions at most 20
+    words, descriptions at most 25. Cover letters, email, official
+    writing, resumes, outreach, and answers never fail an STE limit.
+    They take plain-voice and bounded-warmth checks instead: stock
+    warmth is flagged, thanks for a named thing is clean, and no
+    warmth may invent a fact, commitment, familiarity, or praise.
+    """
+    if genre in TECHNICAL_GENRES:
+        # Instruction sentences start with a verb-like step or carry a
+        # step marker; the pragmatic limit here is 20 words for every
+        # technical sentence, stricter than the 25-word description cap.
+        result = check_ste(text, max_sentence_words=20, genre=genre)
+        result["teachers"] = WRITING_TEACHERS
+        return result
+    found = []
+    low = " " + normalise(text) + " "
+    for phrase in STOCK_WARMTH:
+        if phrase in low:
+            found.append(issue(
+                "stock_warmth",
+                f"stock warmth: '{phrase}'; use bounded warmth tied "
+                "to a named thing, or cut it"))
+    for complex_word, plain in PLAIN_WORDS.items():
+        if re.search(r"(?<![a-z])" + re.escape(complex_word) + r"(?![a-z])",
+                     low):
+            found.append(issue(
+                "plain_word", f"use '{plain}' instead of '{complex_word}'"))
+    sents = sentences(text)
+    return {
+        "passed": not any(i["severity"] == "error" for i in found),
+        "issues": found,
+        "genre": genre,
+        "ste_applies": False,
+        "sentence_count": len(sents),
+        "longest_sentence_words": max(
+            (len(x.split()) for x in sents), default=0),
+        "teachers": WRITING_TEACHERS,
+        "rule": "Plain voice and bounded warmth. ASD-STE100 limits "
+                "apply to technical writing only, not this genre.",
     }
 
 
@@ -239,7 +349,7 @@ PATTERN_GROUPS = {
     ],
 }
 
-# Coverage of the 26 humanizer patterns (blader/humanizer skill) by
+# Coverage of the 26 humanizer patterns by
 # this bundled pass. The installed skill is the full discipline an
 # agent applies when drafting. This deterministic pass is the gate
 # that always runs, online or offline: safe fixes apply, judgement

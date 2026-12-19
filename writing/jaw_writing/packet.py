@@ -17,7 +17,7 @@ from ._common import (content_words, headings_missing, issue,
 from .cover_letter import (check_cover_letter_structure,
                            cover_letter_body_paragraphs)
 from .style import (check_banned_dash, check_no_detector_promise,
-                    check_ste, humanize, mandatory_writing_pass,
+                    check_writing_genre, humanize, mandatory_writing_pass,
                     rewrite_banned_dash)
 
 OVER_LENGTH_WORDS = 1100      # matches the checklist's flag threshold
@@ -610,10 +610,12 @@ def reviewer_checks(master, packet, job=None, profile=None,
     over = check_over_length(resume)
     if over["over_length"]:
         issues.append(issue("over_length", over["detail"]))
-    ste = check_ste(cover) if cover else {"passed": False, "issues": []}
-    for i in ste["issues"]:
-        if i["kind"] in ("sentence_too_long", "passive_voice"):
-            issues.append(i)
+    # Cover letters are official writing, not technical writing.
+    # ASD-STE100 sentence limits never gate them.
+    genre_check = (check_writing_genre(cover, genre="cover_letter")
+                   if cover else {"passed": False, "issues": [],
+                                  "ste_applies": False})
+    issues.extend(genre_check["issues"])
     human = humanize(cover, master=master) if cover else {"tells_found": []}
     if human["tells_found"]:
         issues.append(issue(
@@ -668,7 +670,9 @@ def reviewer_checks(master, packet, job=None, profile=None,
         "cover_length": cover_len,
         "cover_structure": structure,
         "specificity": spec,
-        "ste_passed": ste["passed"],
+        "ste_passed": genre_check["passed"],
+        "ste_applies": genre_check["ste_applies"],
+        "writing_genre": "cover_letter",
         "banned_dash": dash_gate,
         "mandatory_writing_pass": (
             {"passed": writing_pass["passed"],

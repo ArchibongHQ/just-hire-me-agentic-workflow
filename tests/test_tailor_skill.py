@@ -16,6 +16,11 @@ SHARED_RULES = [
     "Humanizer plus unslop",
     "Never invented",
     "Requirement-evidence map",
+    "ASD-STE100",
+    "technical writing only",
+    "bounded warmth",
+    "https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/",
+    "https://writingcenter.fas.harvard.edu/pages/brief-guides-writing-disciplines",
 ]
 
 
@@ -27,9 +32,9 @@ class TailorSkillTest(unittest.TestCase):
         self.assertIn("name: jhm-tailor", text)
 
     def test_skill_and_rulebook_agree(self):
-        skill = SKILL.read_text(encoding="utf-8").lower()
-        rulebook = (PACKAGE / "RULEBOOK.md").read_text(
-            encoding="utf-8").lower()
+        skill = " ".join(SKILL.read_text(encoding="utf-8").lower().split())
+        rulebook = " ".join((PACKAGE / "RULEBOOK.md").read_text(
+            encoding="utf-8").lower().split())
         for rule in SHARED_RULES:
             self.assertIn(rule.lower(), skill, rule)
             self.assertIn(rule.lower(), rulebook, rule)

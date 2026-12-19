@@ -777,7 +777,7 @@ letter in this order. A pitch fragment is never sent.
 
 ### The guides behind it
 
-Four writing guides shape the register. Credit where it is due:
+Five writing guides shape the register. Credit where it is due:
 
 - **George Orwell, ["Politics and the English
   Language"](https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/)**
@@ -786,8 +786,8 @@ Four writing guides shape the register. Credit where it is due:
 - **Paul Graham, ["Write Simply"](https://paulgraham.com/simply.html)**
   write the way you talk, short sentences, no fancy vocabulary for
   its own sake. The same plain register, for the internet age.
-- **Harvard Writing Center**
-  ([writingcenter.fas.harvard.edu](https://writingcenter.fas.harvard.edu/))
+- **Harvard Writing Center, [Brief Guides to Writing in the
+  Disciplines](https://writingcenter.fas.harvard.edu/pages/brief-guides-writing-disciplines)**
   the shape of longer pieces: claim, evidence, counterargument,
   so-what. Cover letters and reports follow it.
 - **Maria Popova, [The Marginalian](https://www.themarginalian.org/)**
@@ -795,9 +795,24 @@ Four writing guides shape the register. Credit where it is due:
   connections between ideas, lyricism only where it carries a true
   image. Used for longer writing, never as decoration.
 
+- **ASD-STE100, [Simplified Technical English](https://asd-ste100.org/)**
+  countable limits for technical writing only: one instruction per
+  sentence, at most 20 words; one topic per descriptive sentence, at
+  most 25 words; active voice; one word, one meaning. Technical
+  writing means manuals, setup steps, runbooks, API and code docs,
+  error text, specifications, test steps, and safety instructions: a
+  reader follows it to do or verify a task. It never applies to
+  official writing, email, cover letters, resumes, outreach, or
+  answers, even when the topic is technical. An email about a server
+  outage is official writing. The runbook for fixing it is technical.
+
 Orwell and Graham set the default voice. Harvard sets the structure.
-The Marginalian sets the long-form method. Plain beats fancy whenever
-they conflict.
+The Marginalian sets the long-form method. ASD-STE100 limits apply to
+technical writing only. Plain beats fancy whenever they conflict.
+Warmth is bounded: thanks, apology, greeting, or a well-wish only
+where the situation entails it and tied to a named thing. Stock
+warmth is cut. Warmth never invents a fact, commitment, familiarity,
+or praise. Facts stay strict: never invent, ask, simplify, or flag.
 
 ### Where writing is enforced
 
@@ -812,7 +827,7 @@ Not advice. Checks:
    code on every packet, cover letter, screening answer, outreach
    draft, follow-up, digest, tracker note, UI copy and submission
    text, with your voice sample when set. Setup installs the
-   humanizer skill from blader/humanizer and verifies it; offline,
+   humanizer skill and verifies it; offline,
    the labelled fallback leaves the bundled 26-pattern gate running.
    It is wired into the paths, not left as advice an agent may skip.
 4. **The 16-item pre-submission checklist** includes writing items:

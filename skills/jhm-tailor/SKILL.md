@@ -1,6 +1,6 @@
 ---
 name: jhm-tailor
-version: 1.0.0
+version: 1.1.0
 description: Tailor a packet for one approved role. Add-only resume, evidence map, cover letter standard, humanizer plus unslop gate.
 ---
 
@@ -49,6 +49,25 @@ repeat it verbatim. No banned phrases; no two letters alike in
 structure beyond the standard.
 
 ## Writing gate
+
+Five teachers model the writing. Orwell, "Politics and the English
+Language" (https://www.orwellfoundation.com/the-orwell-foundation/orwell/essays-and-other-works/politics-and-the-english-language/), and Paul Graham, "Write Simply"
+(https://paulgraham.com/simply.html), set plain voice. The Harvard
+Writing Center (https://writingcenter.fas.harvard.edu/pages/brief-guides-writing-disciplines) sets structure. Maria Popova, The
+Marginalian (https://www.themarginalian.org/), sets concrete
+long-form method. ASD-STE100 (https://asd-ste100.org/) applies to
+technical writing only: manuals, setup steps, runbooks, API and
+code docs, error text, specifications, test steps, and safety
+instructions a reader follows to do or verify a task. It never
+applies to official writing, email, cover letters, resumes,
+outreach, or answers. A cover or email sentence over 25 words does
+not fail an STE limit. A technical instruction over 20 words is
+flagged.
+
+Bounded warmth: thanks, apology, greeting, or a well-wish only
+where the situation entails it, tied to a named thing. Stock warmth
+is cut. Warmth never invents a fact, commitment, familiarity, or
+praise. Strict facts: Never invented; ask, simplify, or flag.
 
 Humanizer plus unslop are mandatory on the packet, letter, answers
 and any outreach. Run the writing gate in code; a failed gate stops
