@@ -199,3 +199,19 @@ python3 -m unittest discover -s providers/tests -v
 
 159 tests. Fixture transports only, no live network in tests, no
 keys, no spend. Standard library only, zero install.
+
+## Try the filters on a free US sample
+
+From the project root, run this with Python. No login or key is needed.
+
+```python
+from providers.adapters.us_sample import USSampleAdapter
+
+for job in USSampleAdapter().search({"country_code": "US", "remote": True}):
+    print(job.title, job.company, job.source_url)
+```
+
+The [Jobs API](https://thejobsapi.com/) refreshes the shared 500 US jobs at
+midnight UTC. The adapter reads up to five pages and applies title, city,
+remote and age filters locally. Only annual pay goes into JobRow.
+This is a separate preview. It never runs in the automatic provider chain.
