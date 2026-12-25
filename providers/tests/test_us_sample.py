@@ -1,6 +1,7 @@
 import unittest
 from unittest.mock import Mock
 
+from providers.aggregate import format_salary
 from providers.adapters.free_feeds import FreeFeedError
 from providers.adapters.us_sample import USSampleAdapter
 
@@ -40,6 +41,8 @@ class SampleTest(unittest.TestCase):
             dict(job, salary=weekly), dict(job, id=2, salary=yearly)]})
         first, second = USSampleAdapter(fetch).search({"country_code": "US"})
         self.assertEqual(first.raw["salary"], weekly)
+        self.assertEqual(format_salary(first), "USD up to 1200/week")
+        self.assertEqual(format_salary(second), "USD up to 80000/year")
         self.assertIsNone(first.salary_max)
         self.assertIsNone(second.salary_min)
         self.assertEqual(second.salary_max, 80000)

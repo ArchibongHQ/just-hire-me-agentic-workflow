@@ -6,6 +6,17 @@ from .free_feeds import (
 )
 
 
+def _salary_text(pay):
+    low, high = pay.get("min"), pay.get("max")
+    if not (low or high) or not pay.get("period"):
+        return ""
+    if low and high:
+        amount = str(low) if low == high else f"{low}-{high}"
+    else:
+        amount = f"from {low}" if low else f"up to {high}"
+    return f"{pay.get('currency') or ''} {amount}/{pay['period'].lower()}".strip()
+
+
 class USSampleAdapter(_FeedAdapter):
     provider_id = "thejobsapi_sample"
 
@@ -43,7 +54,8 @@ class USSampleAdapter(_FeedAdapter):
                     location=", ".join(p["label"] for p in places if p.get("label")),
                     remote=job.get("remote"), date_posted=job.get("posted_at"),
                     source_url=url, apply_url=url, provider=self.provider_id,
-                    tier=self.tier, raw={"salary": salary} if salary else {},
+                    tier=self.tier,
+                    raw={"salary": salary, "salary_text": _salary_text(salary)} if salary else {},
                     salary_min=pay.get("min") or None,
                     salary_max=pay.get("max"), salary_currency=pay.get("currency"))
             cursor = page.get("next_cursor")
