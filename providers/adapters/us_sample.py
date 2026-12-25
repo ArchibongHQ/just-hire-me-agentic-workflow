@@ -35,16 +35,16 @@ class USSampleAdapter(_FeedAdapter):
                 if not (job.get("id") and job.get("title") and job.get("organization")
                         and url.startswith("https://")):
                     continue
-                # JobRow has no pay period. Only pass through annual figures.
-                pay = job.get("salary") or {}
-                if pay.get("period") != "YEAR":
-                    pay = {}
+                # Keep original periods in raw. Only annual amounts are comparable.
+                salary = job.get("salary") or {}
+                pay = salary if salary.get("period") == "YEAR" else {}
                 rows[job["id"]] = make_row(
                     title=job["title"], company=job["organization"],
                     location=", ".join(p["label"] for p in places if p.get("label")),
                     remote=job.get("remote"), date_posted=job.get("posted_at"),
                     source_url=url, apply_url=url, provider=self.provider_id,
-                    tier=self.tier, salary_min=pay.get("min"),
+                    tier=self.tier, raw={"salary": salary} if salary else {},
+                    salary_min=pay.get("min") or None,
                     salary_max=pay.get("max"), salary_currency=pay.get("currency"))
             cursor = page.get("next_cursor")
             if not cursor:

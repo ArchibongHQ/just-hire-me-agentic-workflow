@@ -31,6 +31,19 @@ class SampleTest(unittest.TestCase):
         self.assertTrue(fetch.call_args.args[1].endswith("limit=100&cursor=a%2Bb"))
         self.assertNotIn("Authorization", fetch.call_args.args[2])
 
+    def test_salary_ceilings_keep_their_period(self):
+        job = dict(id=1, country="US", title="Engineer", organization="Example",
+                   url="https://example.org/jobs/1")
+        weekly = dict(min=0, max=1200, period="WEEK", currency="USD")
+        yearly = dict(min=0, max=80000, period="YEAR", currency="USD")
+        fetch = Mock(return_value={"jobs": [
+            dict(job, salary=weekly), dict(job, id=2, salary=yearly)]})
+        first, second = USSampleAdapter(fetch).search({"country_code": "US"})
+        self.assertEqual(first.raw["salary"], weekly)
+        self.assertIsNone(first.salary_max)
+        self.assertIsNone(second.salary_min)
+        self.assertEqual(second.salary_max, 80000)
+
     def test_stalled_cursor_is_not_a_complete_sample(self):
         fetch = Mock(return_value={"jobs": [], "next_cursor": "same"})
         with self.assertRaises(FreeFeedError):
