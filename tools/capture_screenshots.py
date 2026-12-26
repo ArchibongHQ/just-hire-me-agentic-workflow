@@ -29,6 +29,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -57,6 +58,7 @@ PAGES = [
     ("tracker-phone", "/tracker", 390, 844),
     ("review-dark", "/review?theme=dark", 1440, 1000),
     ("review-closed", "/review#sec-closed", 1440, 1000),
+    ("review-yc", "/review#sec-unknown", 1440, 1000),
 ]
 
 # Tabs that must show pagination controls with the enlarged seed.
@@ -65,7 +67,7 @@ PAGED = {"review", "review-page2", "pipeline", "profile",
          "providers",
          "referrals", "tracker", "tracker-evidence",
          "tracker-deeplink", "review-phone",
-         "tracker-phone", "review-dark"}
+         "tracker-phone", "review-dark", "review-yc"}
 
 # Page height ceilings with the enlarged seed. Pagination bounds
 # each list, so height grows with sections, never with row count.
@@ -124,7 +126,8 @@ def enlarge_demo(db):
                           "source": "Posting range"},
         "apply_route": "external ATS form",
         "apply_url": "https://example.com/jobs/late-nurse/apply",
-        "submitted_at": "2026-12-12T06:42:00+00:00",
+        "submitted_at": (datetime.now(timezone.utc)
+                             - timedelta(days=2)).isoformat(),
         "confirmation_receipt": "Thank you. Your application has "
                                 "been received.",
         "attempt_chain": [{"attempt": 1, "outcome": "submitted"}],
@@ -141,7 +144,9 @@ def enlarge_demo(db):
         "status": "pending", "workflow_stage": "awaiting_approval",
         "ring": "ring1"})
     store.update_job(int(closed_id),
-                     closed_at="2026-12-16T00:00:00Z",
+                     closed_at=(datetime.now(timezone.utc)
+                        - timedelta(days=1)).strftime(
+                            "%Y-%m-%dT%H:%M:%SZ"),
                      closed_evidence="positive evidence: the page "
                                      "answered HTTP 404")
     store.set_setting("exec_cards", [
@@ -230,6 +235,14 @@ def main():
                             ".includes('submission evidence: complete')) { "
                             "d.open = true; d.scrollIntoView(); break; } } }")
                         page.wait_for_timeout(300)
+                    if name == "review-yc":
+                        page.evaluate(
+                            "() => { for (const c of "
+                            "document.querySelectorAll('.card')) { "
+                            "if (c.textContent.includes("
+                            "'YC no-date exception')) { "
+                            "c.scrollIntoView(); break; } } }")
+                        page.wait_for_timeout(300)
                     if name == "settings-master-cv":
                         page.evaluate(
                             "() => { for (const h of "
@@ -259,6 +272,21 @@ def main():
                             "h.scrollIntoView(); break; } } }")
                         page.wait_for_timeout(200)
                     text = page.inner_text("body")
+                    if name == "review-yc" and (
+                            "YC no-date exception" not in text
+                            or "preferred title family "
+                            "(Registered Nurse)" not in text):
+                        raise SystemExit(
+                            "YC no-date exception card missing "
+                            "from review-yc shot")
+                    if name == "settings" and (
+                            "Preferred title" not in text
+                            or page.locator(
+                                "input[name=preferred_title]"
+                            ).input_value() != "Registered Nurse"):
+                        raise SystemExit(
+                            "preferred title field missing or "
+                            "unset on settings shot")
                     if name == "settings-master-cv" and (
                             "both PDF and DOCX twins held" not in text
                             or "Allow labelled text fallback"

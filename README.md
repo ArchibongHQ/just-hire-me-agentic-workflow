@@ -16,11 +16,15 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.19.0](https://img.shields.io/badge/status-v0.19.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.19.1](https://img.shields.io/badge/status-v0.19.1-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
-Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
-(zip attached to each GitHub Release).
+Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest).
+Each release carries the full zip, a Linux tarball, the Windows and
+macOS installer scripts, an installer manifest, and SHA256SUMS.txt.
+The Linux bundle is built and checksummed on Linux. The Windows and
+macOS scripts are labelled script-only-unverified until a person runs
+each one on its own platform and records the result.
 
 Maintainer: Peter Archibong (ArchibongHQ)
 
@@ -195,10 +199,10 @@ the first hunt until you confirm.
   source recorded. Unverified funding gets no badge.
 - **YC no-date exception.** Work at a Startup listings often state
   no posting date. A role from that source whose title matches your
-  preferred title family (set `preferred_title` in your profile;
-  the generic starting default is Product Manager, and setup
-  replaces it with yours) is not dropped or held in manual browse
-  for the missing date. It enters the pipeline with the exception
+  preferred title family (set Preferred title in Settings, stored as
+  `preferred_title` in your profile; the generic starting default is
+  Product Manager, and setup replaces it with yours) is not dropped
+  or held in manual browse for the missing date. It enters the pipeline with the exception
   labelled on the role, the checklist freshness item passes under
   that label, and held roles like it are released on the next
   workflow pass. The ring stays unknown and no date is guessed, so
@@ -228,11 +232,15 @@ the first hunt until you confirm.
   renderer. No detector or ATS-score promise, anywhere.
 - **Finds roles from official boards and feeds** (`discovery/`):
   public ATS adapters (Greenhouse, Lever, Ashby, Workday,
-  SmartRecruiters, Workable, Recruitee, Personio, Breezy), RSS/Atom,
-  community threads, email alerts, regional boards and talent
-  platforms, an Easy Apply mirror hunt with a blocked list, source
-  health logging, and a per-source scheduler. Hunt-only sources stay
-  hunt-only.
+  SmartRecruiters, Workable, Recruitee, Personio, Breezy, BambooHR,
+  JazzHR, Teamtailor, Pinpoint, Rippling, iCIMS, SAP SuccessFactors,
+  Oracle HCM, ADP Workforce Now, Phenom, Eightfold), RSS/Atom feeds,
+  Hacker News Who is hiring, GitHub hiring issues, Google Alerts
+  email, YC Work at a Startup, regional boards, talent platforms, an
+  Easy Apply mirror hunt with a blocked list, source health logging,
+  and a per-source scheduler. Hunt-only sources stay hunt-only. The
+  full channel list, with what is keyed, manual, or hunt-only, is in
+  Where roles come from below.
 - **Guards the send and follows up** (`pipeline/`): form preflight
   blocks, attempt audit trail, tiered submission, email
   applications only with your approval, follow-up drafts on day 7
@@ -298,6 +306,69 @@ the first hunt until you confirm.
   configurable 1-5 a day, dashboard data, dark mode snippets, an
   eval harness, campaign presets, and playbooks for your LinkedIn
   profile and credential/visa evidence (`docs/playbooks/`).
+
+## Where roles come from
+
+Every channel returns the same job shape, with its source named.
+Nothing here scrapes a rendered page, solves a CAPTCHA, or applies
+inside a hunt-only platform. Detail and terms notes live in
+[discovery/README.md](discovery/README.md).
+
+- **Official employer boards.** Public ATS endpoints for Greenhouse,
+  Lever, Ashby, Workday, SmartRecruiters, Workable, Recruitee,
+  Personio, Breezy, BambooHR, JazzHR, Teamtailor, Pinpoint, Rippling,
+  iCIMS, SAP SuccessFactors, Oracle HCM, ADP Workforce Now, Phenom,
+  and Eightfold. Which boards get swept comes from your employer seed
+  list. The shipped starter registry,
+  `discovery/employer-seeds.json`, holds 60 employers with the board
+  each one publishes on. Board tokens are explicit, never guessed.
+  Build and validate your own list offline with
+  `tools/seed_list.py`. A large validated board list in the
+  source-plus-board-slug shape loads without conversion.
+- **YC Work at a Startup.** A manual deep-link source for Y
+  Combinator listings. Nothing is scraped. A startup found there
+  becomes a seed through its own ATS board, and a no-date role that
+  matches your preferred title enters under the YC no-date exception
+  above, labelled on the card.
+- **Feeds and community.** Any board that offers an RSS or Atom feed,
+  the Hacker News Who is hiring thread, and GitHub hiring issues.
+  Reddit is manual deep-link only, because it requires approved OAuth
+  access. Nothing is fetched keyless there.
+- **Gmail and email alerts.** Google Alerts mail is parsed into
+  leads: the alert date is never dressed up as the posting date, and
+  the real date comes from following the link. Mailbox fetching runs
+  through your connected Gmail in the reference build, or through the
+  IMAP email lane (`email/`), which covers Gmail, Outlook, Yahoo, and
+  self-hosted mail with an app password from your secure storage.
+- **JSearch, the Google for Jobs aggregator lane.** JSearch
+  republishes listings from many publishers, Google for Jobs among
+  them. It is the one keyed discovery source, and it is off by
+  default, twice over: it refuses to run without your own API key
+  (bring your own key, none is bundled or read from a file), and
+  every call passes a budget guard whose default limit is zero, so
+  even with a key nothing runs until you set a spend budget. Every
+  result labels its publisher, a hunt-only publisher stays hunt-only,
+  and dates are marked as aggregator dates because republication can
+  lag the employer's own board.
+- **Regional and field boards.** A weekly manual sweep over a board
+  list you configure. The shipped examples are Nigerian boards,
+  Jobberman, MyJobMag, and Hot Nigerian Jobs. Setup swaps in the
+  boards for your region and field, nursing boards for a nurse,
+  sales boards for a salesperson, and so on. Boards that forbid
+  crawling stay manual. A board that offers a feed moves to the feed
+  lane.
+- **Talent platforms and hunt-only platforms.** Andela and Turing
+  style platforms are profile-first: you maintain the profile and
+  accept matches yourself. LinkedIn and Indeed are hunt-only, always.
+  A role found there is a lead for the mirror hunt, which looks for
+  the same role on the employer's own page. No mirror means the role
+  stops. It never falls back to Easy Apply.
+
+One honest gap, named so nobody reads it into the list above: a
+Gemini grounding lane for Google postings is proposed, not built.
+Google postings today arrive through JSearch with your own key, or
+through Google Alerts mail. Nothing in this package calls Gemini
+grounding, and no screenshot or count below claims it.
 
 ## Provider lane: aggregators, benchmarks, execs
 
@@ -407,6 +478,8 @@ token, so automation without the token cannot approve anything.
 
 ![Review tab closed roles: Closed chip with evidence, no approve button](docs/screenshots/review-closed.png)
 
+![Review tab YC no-date exception card: preferred title family named, ring unknown, no date guessed](docs/screenshots/review-yc.png)
+
 ![Pipeline tab: movement tiles, dispatched, running and queued agents](docs/screenshots/pipeline.png)
 
 ![Profile tab: proof ledger sources and claims, reviewed and not reviewed apart](docs/screenshots/profile.png)
@@ -424,7 +497,7 @@ token, so automation without the token cannot approve anything.
 
 ![Tracker deep link from a submission alert: highlighted row, evidence panel open](docs/screenshots/tracker-deeplink.png)
 
-![Settings tab: profile, keyword lists, salary benchmark](docs/screenshots/settings.png)
+![Settings tab: profile with preferred title for the YC no-date exception, keyword lists, salary benchmark](docs/screenshots/settings.png)
 
 ![Settings: automatic applications toggle off by default, voice sample](docs/screenshots/settings-auto-apply.png)
 
@@ -668,12 +741,14 @@ fictional data first: `JAW_DB_PATH=/tmp/demo.db python3 ui/seed_demo.py`.
 | `JAW_PACKET_DIR` | MCP | Where packet files are written for upload. |
 | Email lane variables | email | IMAP host, user, and app password, see email/README.md. Environment only, never logged. |
 | `FIRECRAWL_API_KEY` / `HIREBASE_API_KEY` / `HUNTER_API_KEY` / `APOLLO_API_KEY` / `APIFY_API_KEY` / `BLITZAPI_API_KEY` | providers | Provider keys, from secure config / environment only. Unset means that tier is skipped and the hunt pivots to free defaults; `provider_capabilities` shows each connect link. Never commit, never paste in chat. |
+| Your JSearch (RapidAPI) key | discovery | Passed by the calling code from your secure storage or environment, never bundled, never read from a file, never logged. Unset means the JSearch lane stays off. A key alone still runs nothing: the paid-source budget defaults to zero until you set one. |
 | `JAW_PROVIDER_FREE_CREDIT_CAP` | providers | Cap on free-tier credit spend (reported per call). Default 0: credit providers pivot to free defaults until you set it. |
 | `JAW_PROVIDER_PAID_CREDIT_CAP` / `JAW_PROVIDER_PAID_CENT_CAP` | providers | Paid spend caps. Default 0. Only you set these, in the server environment; no tool call can raise them. |
 
-Profile, keyword lists, salary benchmark, answer bank, hunt times,
-timezone, and approval mode live in the state store and edit in the
-UI Settings tab. Nothing personal ships in this repo.
+Profile (including Preferred title, the title family the YC no-date
+exception matches), keyword lists, salary benchmark, answer bank,
+hunt times, timezone, and approval mode live in the state store and
+edit in the UI Settings tab. Nothing personal ships in this repo.
 
 ---
 
@@ -908,6 +983,7 @@ python3 -m unittest discover -s pipeline/tests -v     # consent, preflight, foll
 python3 -m unittest discover -s jaw_platform/tests -v # extra tools, digest, evals
 python3 -m unittest discover -s providers/tests -v    # providers, tables, pivot rule
 python3 -m unittest discover -s self_improve/tests -v # daily self-improvement loop
+python3 -m unittest discover -s career/tests -v       # career documents stage
 python3 export/test_roundtrip.py                      # export/import
 python3 conformance/run_conformance.py --http-port 8765
 ```
@@ -916,12 +992,14 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.10.0 (964 unit tests in the CI suites): core
-106, state 53, MCP server 95, UI 75, email 23, scoring 85, writing
-81, discovery 67, pipeline 190, jaw_platform 21, providers 159,
-self_improve 9, plus the export round-trip checks and the
-conformance harness (26 passed, 1 skipped). Runner tests (18) run
-outside CI and need Playwright. Runner tests need
+Test counts at v0.19.1, measured from the suites themselves:
+1,312 unit tests in the CI suites. Core 217, state 65, MCP server
+112, UI 132, email 23, scoring 93, writing 93, discovery 76,
+pipeline 251, jaw_platform 55, providers 159, self_improve 9,
+career 9, runner 18, plus the export round-trip checks and the
+conformance harness against the real MCP server. CI runs every
+suite, runner included, on Ubuntu and Windows on every pull request.
+Runner tests need
 Playwright installed (`pip install -r runner/requirements.txt` and
 `playwright install chromium`); without it the browser tests fail
 plainly with that message instead of faking a send. Provider tests
@@ -1101,6 +1179,17 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+README and screenshots refresh (v0.19.1): the board now shows the
+YC no-date exception on the job card, with the preferred title
+family named, and Settings gains a Preferred title field that saves
+to your profile. Screenshots are recaptured from the current board
+on fictional demo data, including the YC exception card. The README
+names every discovery channel, the JSearch bring-your-own-key lane,
+the shipped 60-employer seed registry, the Nigerian board examples,
+and Gmail alerts, and states plainly that Gemini grounding is
+proposed, not built. Test counts and the roadmap match the shipped
+release.
 
 YC no-date exception (v0.19.0): a Y Combinator role matching the
 user's preferred title family with no posting date enters the
@@ -1305,11 +1394,19 @@ not a workflow.
 
 ## Roadmap
 
-Open work is tracked in
-[GitHub Issues](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/issues):
-per-agent install test execution, live IMAP verification, real-ATS
-runner hardening, and the first release. PACKAGING-PLAN.md holds the
-build history and what remains unproven.
+Releases ship from this repo. The current release is v0.19.1, and
+the download link at the top always points at the latest one, with
+installers and checksums attached. Open work is tracked in
+[GitHub Issues](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/issues).
+What remains unproven, plainly: per-agent install tests are still
+untested for every agent family until a person with an account runs
+one and records the result. Live IMAP verification, a live JSearch
+run on a user's own key, and real-ATS runner hardening still need a
+live account or a live board to prove. The Windows and macOS
+installer scripts stay labelled script-only-unverified until each is
+run once on its own platform. A Gemini grounding lane for Google
+postings is proposed, not built. PACKAGING-PLAN.md holds the build
+history and the full unproven list.
 
 ## Grow insights and openings snapshot (v0.12.1)
 
