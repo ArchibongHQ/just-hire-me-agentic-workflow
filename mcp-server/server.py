@@ -343,6 +343,27 @@ def canonical_url(url: str) -> str:
     return f"{host}{path}".lower()
 
 
+def _yc_module():
+    return _pipeline_module("yc_exception")
+
+
+def yc_exception_evidence(ctx, job):
+    """Labelled YC no-date exception evidence for a job, or None.
+
+    Recorded evidence is revalidated; otherwise the exception is
+    computed from the user's configured preferred titles. This is
+    the only path that lifts the missing-date hold, and it lifts
+    nothing else.
+    """
+    module = _yc_module()
+    recorded = module.recorded_exception(job)
+    if recorded:
+        return recorded
+    if ctx is None:
+        return None
+    return module.exception_for(job, ctx.preferred_titles())
+
+
 def is_linkedin(url: str) -> bool:
     return "linkedin.com" in (url or "").lower()
 
@@ -701,7 +722,9 @@ def job_status(job: dict) -> str:
     if status == "pending":
         ring = normalise_ring(job.get("ring"))
         if ring in ("ring3", "unknown") and not job.get(
-                "promoted_from_manual"):
+                "promoted_from_manual") and not (
+                ring == "unknown"
+                and yc_exception_evidence(None, job)):
             return "manual_browse"
         return "awaiting_approval"
     return status
@@ -1495,22 +1518,26 @@ def run_checklist(ctx, job: dict, packet: dict):
         items[-1]["action"] = route["action"]
         items[-1]["permanent_fail"] = False
 
-    canon = canonical_url(job_url(job))
     duplicates = [j for j in ctx.db.list_jobs()
                   if str(j.get("id")) != str(job.get("id"))
                   and job_status(j) in ("applied", "submitting")
-                  and ((canon and canonical_url(job_url(j)) == canon)
-                       or (job_company(j).lower() == company.lower()
-                           and job_title(j).lower() == title.lower()
-                           and company))]
+                  and _yc_module().is_duplicate_of(job, j)]
     add(8, not duplicates,
-        "no duplicate application" if not duplicates
-        else f"duplicate of job ids {[d.get('id') for d in duplicates]}")
+        "no duplicate application (guard: company+title+location "
+        "and URL)" if not duplicates
+        else f"duplicate of job ids {[d.get('id') for d in duplicates]} "
+             "(guard: company+title+location and URL)")
 
     ring = job.get("ring")
     closed = bool(job.get("posting_closed")) or job_status(job) == "closed"
-    add(9, ring not in (None, "") and not closed,
-        f"ring: {ring}; closed: {closed}")
+    yc_exception = yc_exception_evidence(ctx, job)
+    if yc_exception and not closed:
+        add(9, True,
+            f"ring: {ring}; closed: {closed}; "
+            + yc_exception["detail"])
+    else:
+        add(9, ring not in (None, "") and not closed,
+            f"ring: {ring}; closed: {closed}")
 
     site = domain_of(apply_url)
     recent = 0
@@ -1687,6 +1714,23 @@ class Context:
             value = self.keyword_list("blacklist", [])
         return [str(v) for v in as_list(value)]
 
+    def preferred_titles(self):
+        """Configured preferred titles for the YC no-date exception.
+
+        Most explicit first: preferred_title settings and profile,
+        then target titles, then the title whitelist, then the
+        generic starting default setup replaces.
+        """
+        settings = {}
+        for key in ("preferred_titles", "preferred_title",
+                    "target_titles", "target_title"):
+            value = self.db.get_setting(key, None)
+            if value not in (None, "", []):
+                settings[key] = value
+        return _yc_module().preferred_titles(
+            profile=self.profile(), settings=settings,
+            whitelist=self.whitelist())
+
     def home_country(self):
         return str(self.db.get_setting("home_country", "")
                    or self.profile().get("home_country")
@@ -1775,6 +1819,13 @@ def classify_new_job(ctx: Context, raw: dict, source_kind: str):
     if ring is None:
         return job, "over_30_days_dropped"
     job["ring"] = ring
+    # YC no-date exception: a Y Combinator role matching the
+    # preferred title family with no posting date is not dropped or
+    # held for the missing date. Evidence is stamped on the role;
+    # blacklist, eligibility and fit below decide as usual.
+    yc_exception = yc_exception_evidence(ctx, job)
+    if yc_exception:
+        job["yc_no_date_exception"] = yc_exception
     description = str(first(job, "description", "job_description",
                             default="") or "")
     job["description"] = description
@@ -1810,7 +1861,7 @@ def classify_new_job(ctx: Context, raw: dict, source_kind: str):
         job["status"] = "filtered"
         job["fit_reason"] = ("Country-restricted: " + "; ".join(
             evidence["restricted_evidence"]))
-    elif ring in ("ring3", "unknown"):
+    elif ring in ("ring3", "unknown") and not yc_exception:
         job["status"] = "manual_browse"
         job["fit_reason"] = (f"Whitelisted: {white}" if white else
                              "Manual browse ring; user moves it by hand")
@@ -1834,6 +1885,13 @@ def classify_new_job(ctx: Context, raw: dict, source_kind: str):
     else:
         job["status"] = "awaiting_approval"
         job.setdefault("fit_reason", "")
+    if yc_exception:
+        reasons.append(yc_exception["detail"])
+        if job["status"] == "awaiting_approval":
+            label = yc_exception["label"]
+            job["fit_reason"] = (
+                f"{job['fit_reason']}; {label}"
+                if job.get("fit_reason") else label)
     job["fit_reasons"] = reasons
     job["workflow_stage"] = job["status"]
     return job, None
@@ -1843,15 +1901,12 @@ def save_jobs_batch(ctx, raw_jobs, source_kind):
     saved, dropped, duplicates = [], [], []
     existing = ctx.db.list_jobs()
 
-    def dedupe_identity(j):
-        url = str(j.get("canonical_url") or "")
-        if url:
-            return ("url", url)
-        return ("ct", job_company(j).lower(), job_title(j).lower(),
-                str(j.get("location") or "").strip().lower())
-
-    seen_keys = {dedupe_identity(j) for j in existing
-                 if job_company(j) and job_title(j)}
+    # Duplicate guard by URL and by company+title+location: either
+    # key matching an existing or earlier-saved role is a duplicate.
+    seen_keys = set()
+    for j in existing:
+        if job_company(j) and job_title(j):
+            seen_keys |= _yc_module().duplicate_keys(j)
     seen_messages = {str(j.get("message_id")) for j in existing
                      if j.get("message_id")}
     for raw in raw_jobs or []:
@@ -1864,25 +1919,31 @@ def save_jobs_batch(ctx, raw_jobs, source_kind):
                             "company": job_company(job),
                             "reason": drop_reason})
             continue
-        key = dedupe_identity(job)
+        keys = _yc_module().duplicate_keys(job)
         message_id = str(job.get("message_id") or "")
         if (message_id and message_id in seen_messages) or (
-                key in seen_keys and job_company(job)
+                keys & seen_keys and job_company(job)
                 and job_title(job)):
             duplicates.append({"title": job_title(job),
                                "company": job_company(job),
-                               "reason": "duplicate_company_title_or_message"})
+                               "reason": "duplicate_url_or_"
+                                         "company_title_location"})
             continue
         job_id = ctx.db.save_job(job)
         _record_gate_event(ctx, {**job, "id": job_id},
                            source=source_kind)
-        saved.append({"id": job_id, "title": job_title(job),
-                      "company": job_company(job), "ring": job.get("ring"),
-                      "status": job.get("status"),
-                      "eligibility": job.get("eligibility"),
-                      "fit_reason": job.get("fit_reason", ""),
-                      "fit_reasons": job.get("fit_reasons", [])})
-        seen_keys.add(key)
+        entry = {"id": job_id, "title": job_title(job),
+                 "company": job_company(job), "ring": job.get("ring"),
+                 "status": job.get("status"),
+                 "eligibility": job.get("eligibility"),
+                 "fit_reason": job.get("fit_reason", ""),
+                 "fit_reasons": job.get("fit_reasons", [])}
+        if job.get("yc_no_date_exception"):
+            entry["yc_no_date_exception"] = job["yc_no_date_exception"]
+            ctx.log("yc_no_date_exception",
+                    job["yc_no_date_exception"]["detail"], job_id)
+        saved.append(entry)
+        seen_keys |= keys
         if message_id:
             seen_messages.add(message_id)
     ctx.log("jobs_saved",
@@ -3590,17 +3651,13 @@ def _host_starts_last_hour(ctx, job) -> int:
 
 
 def _is_duplicate(ctx, job) -> bool:
-    canon = canonical_url(job_url(job))
-    company, title = job_company(job).lower(), job_title(job).lower()
+    """Duplicate guard: company+title+location, and URL."""
     for other in ctx.db.list_jobs():
         if str(other.get("id")) == str(job.get("id")):
             continue
         if job_status(other) not in ("applied", "submitting"):
             continue
-        if canon and canonical_url(job_url(other)) == canon:
-            return True
-        if company and job_company(other).lower() == company and \
-                job_title(other).lower() == title:
+        if _yc_module().is_duplicate_of(job, other):
             return True
     return False
 
@@ -3610,6 +3667,9 @@ def evaluate_preset(ctx, job, submissions_today=None):
     # there is no daily application cap or ceiling.
     module = _pipeline_module("auto_apply")
     preset = ctx.automatic_applications()
+    evidence = yc_exception_evidence(ctx, job)
+    if evidence and not job.get("yc_no_date_exception"):
+        job = {**job, "yc_no_date_exception": evidence}
     return module.evaluate_automatic_application(
         preset, job,
         host_starts_last_hour=_host_starts_last_hour(ctx, job),
@@ -3695,12 +3755,53 @@ def tool_discard_handoff_role(ctx, args):
                     "resubmitted, named in the digest."}
 
 
+def release_yc_no_date_exceptions(ctx):
+    """Release held YC no-date roles into the pipeline.
+
+    A pending role parked in manual browse only for its missing
+    posting date moves to awaiting approval when the YC no-date
+    exception applies, with the labelled evidence stamped on the
+    role. Blacklisted, country-restricted, closed and discarded
+    roles stay where they are. Approval itself is unchanged: the
+    user, or the automatic preset, still decides.
+    """
+    released = []
+    for job in ctx.db.list_jobs():
+        if is_discarded(job) or job.get("closed_at"):
+            continue
+        if job_status(job) != "manual_browse":
+            continue
+        if job.get("blacklist_keyword") or str(
+                job.get("eligibility") or "") == "country_restricted":
+            continue
+        evidence = yc_exception_evidence(ctx, job)
+        if not evidence:
+            continue
+        job = dict(job)
+        job["yc_no_date_exception"] = evidence
+        job["status"] = "pending"
+        job["workflow_stage"] = "awaiting_approval"
+        label = evidence["label"]
+        if label not in str(job.get("fit_reason") or ""):
+            job["fit_reason"] = (
+                f"{job['fit_reason']}; {label}"
+                if job.get("fit_reason") else label)
+        job["updated_at"] = iso_now()
+        ctx.db.update_job(job)
+        ctx.log("yc_no_date_exception_released",
+                evidence["detail"], job.get("id"))
+        released.append(job.get("id"))
+    return released
+
+
 def auto_approve_pass(ctx):
     """Auto-approve preset-fitting roles. OFF means a plain no-op."""
+    released = release_yc_no_date_exceptions(ctx)
     preset = ctx.automatic_applications()
     if not preset.enabled:
         return {"enabled": False, "auto_approved_job_ids": [],
                 "evaluated": 0,
+                "yc_no_date_released_job_ids": released,
                 "note": "Automatic applications OFF. Manual "
                         "approval guard unchanged."}
     module = _pipeline_module("auto_apply")
@@ -3714,8 +3815,7 @@ def auto_approve_pass(ctx):
         if job_status(other) in ("approved", "ready_to_submit",
                                  "submitting", "applied") and \
                 not is_discarded(other):
-            seen_keys.add((job_company(other).casefold(),
-                           job_title(other).casefold()))
+            seen_keys |= _yc_module().duplicate_keys(other)
     today_count = _automatic_approvals_today(ctx)
     candidates = [j for j in ctx.db.list_jobs()
                   if job_status(j) in ("awaiting_approval",
@@ -3728,21 +3828,22 @@ def auto_approve_pass(ctx):
         decision = evaluate_preset(ctx, job)
         if not decision.auto_approved:
             continue
-        key = (job_company(job).casefold(),
-               job_title(job).casefold())
-        if key in seen_keys and all(key):
+        keys = _yc_module().duplicate_keys(job)
+        if keys & seen_keys and job_company(job) and job_title(job):
             skipped_duplicates.append({
                 "job_id": job.get("id"), "company": job_company(job),
                 "title": job_title(job),
-                "reason": "duplicate_company_title_auto_approve_once"})
+                "reason": "duplicate_url_or_company_title_location_"
+                          "auto_approve_once"})
             continue
-        seen_keys.add(key)
+        seen_keys |= keys
         audit = module.build_audit_record(decision, job, preset,
                                           at=iso_now())
         ctx.db.approve_job_automatic(job.get("id"), audit)
         approved.append(job.get("id"))
         today_count += 1
     return {"enabled": True, "auto_approved_job_ids": approved,
+            "yc_no_date_released_job_ids": released,
             "skipped_duplicates": skipped_duplicates,
             "evaluated": evaluated,
             "auto_approved_today": today_count,
@@ -3858,6 +3959,11 @@ def recheck_keyword_lists(ctx):
             job["fit_reason"] = job.get("fit_reason") or (
                 "Country restricted: the posting limits applicants to "
                 "another country")
+        elif old == "manual_browse" and yc_exception_evidence(ctx, job):
+            evidence = yc_exception_evidence(ctx, job)
+            job["yc_no_date_exception"] = evidence
+            intended = "awaiting_approval"
+            job["fit_reason"] = evidence["label"]
         elif white and normalise_ring(job.get("ring")) in ("ring1", "ring2"):
             intended = "awaiting_approval"
             job["fit_reason"] = f"Whitelisted: {white}"
@@ -3906,12 +4012,15 @@ def tool_update_profile(ctx, args):
     for key, value in fields.items():
         if key in ("whitelist", "blacklist", "submit_mode", "home_country",
                    "master_resume", "fit_threshold", "email_lane",
-                   "voice_sample"):
+                   "voice_sample", "preferred_title", "preferred_titles",
+                   "target_titles", "target_title"):
             ctx.db.set_setting(setting_keys.get(key, key), value)
         profile[key] = value
     ctx.db.set_setting("profile", profile)
     moved = []
-    if "whitelist" in fields or "blacklist" in fields:
+    if {"whitelist", "blacklist", "preferred_title",
+            "preferred_titles", "target_titles",
+            "target_title"} & set(fields):
         moved = recheck_keyword_lists(ctx)
     ctx.log("profile_updated",
             f"fields: {', '.join(sorted(fields)) or 'none'}")
@@ -4460,7 +4569,8 @@ def tool_approve_all_roles(ctx, args):
         if job.get("blacklist_keyword") or job.get("closed_at"):
             continue
         ring_ok = normalise_ring(job.get("ring")) in ("ring1", "ring2") or \
-            bool(job.get("promoted_from_manual"))
+            bool(job.get("promoted_from_manual")) or \
+            bool(yc_exception_evidence(ctx, job))
         fit = job.get("fit_score")
         fit_ok = bool(job.get("whitelist_keyword")) or fit is None or \
             float(fit) >= ctx.fit_threshold()
