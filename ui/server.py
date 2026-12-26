@@ -81,7 +81,7 @@ RING_LABELS = {
     "ring1": "Ring 1: posted in the last 24 hours",
     "ring2": "Ring 2: posted 1 to 7 days ago",
     "ring3": "Manual browse: posted 8 to 30 days ago",
-    "unknown": "Manual browse: posting date unknown",
+    "unknown": "Posting date unknown",
     "stale": "Stale: over 30 days old",
 }
 ELIGIBILITY_LABELS = {
@@ -983,6 +983,11 @@ class App:
                          f'{esc(ELIGIBILITY_LABELS.get(elig, elig))}</span>')
         if job.get("yc_badge"):
             chips.append('<span class="chip good">YC</span>')
+        yc_exception = job.get("yc_no_date_exception")
+        if isinstance(yc_exception, dict) and \
+                yc_exception.get("applied") is True:
+            chips.append('<span class="chip good">'
+                         'YC no-date exception</span>')
         if job.get("funded_badge"):
             chips.append('<span class="chip good">Recently funded</span>')
         if job.get("whitelist_match"):
@@ -1015,6 +1020,17 @@ class App:
                     "Move to approval queue", "ghost")
         reason = (f'<div class="meta">{esc(job["fit_reason"])}</div>'
                   if job.get("fit_reason") else "")
+        if isinstance(yc_exception, dict) and \
+                yc_exception.get("applied") is True:
+            preferred = yc_exception.get("preferred_title") or ""
+            reason += ('<div class="meta">YC no-date exception: '
+                       'this Y Combinator role states no posting '
+                       'date and its title matches your preferred '
+                       f'title family ({esc(preferred)}), so the '
+                       'missing date does not hold it in manual '
+                       'browse. The ring stays unknown and no date '
+                       'is guessed. Every other gate is unchanged.'
+                       '</div>')
         if job.get("closed_at"):
             reason += ('<div class="meta">Closed '
                        f'{esc(job["closed_at"])}. '
@@ -2228,6 +2244,13 @@ master file held packets always use it)</label>
 <label>Phone</label><input name="phone" value="{esc(profile.get('phone'))}">
 <label>Home country</label>
 <input name="home_country" value="{esc(store.get_setting('home_country', ''))}">
+<label>Preferred title (the title family used by the YC no-date exception)</label>
+<input name="preferred_title" value="{esc(profile.get('preferred_title'))}"
+ placeholder="e.g. Registered Nurse">
+<div class="meta">A Y Combinator role with no posting date whose title
+matches this family enters the pipeline under the YC no-date exception
+instead of manual browse. The ring stays unknown, no date is guessed,
+and every other gate is unchanged.</div>
 <label>Master resume (tailoring only ever adds to this; nothing is removed)</label>
 <textarea name="master_resume" rows="12">{esc(store.get_setting('master_resume', ''))}</textarea>
 <br><button>Save profile</button></form></div>
@@ -2720,7 +2743,7 @@ you would accept.</div>
             return "/tracker?ok=Tracker+row+saved."
         if path == "/settings/profile":
             profile = self.store.get_setting("profile", {}) or {}
-            for key in ("name", "email", "phone"):
+            for key in ("name", "email", "phone", "preferred_title"):
                 profile[key] = form.get(key, [""])[0]
             self.store.set_setting("profile", profile)
             self.store.set_setting("home_country",

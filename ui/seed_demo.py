@@ -93,6 +93,7 @@ def seed(store):
     store.seed_defaults()
     store.set_setting("profile", {
         "name": "Demo Candidate", "email": "demo@example.com",
+        "preferred_title": "Registered Nurse",
         "target_titles": ["Registered Nurse", "Associate Product Manager"],
         "experience_bullets": [
             "Triage lead for a 40-bed acute-care unit",
@@ -139,6 +140,28 @@ def seed(store):
         "salary_currency": "USD", "salary_period": "year",
         "whitelist_match": "Associate Product Manager",
         "status": "pending", "workflow_stage": "awaiting_approval"})
+    store.save_job({
+        "company": "Example YC Health Ltd",
+        "title": "Senior Registered Nurse",
+        "location": "Remote, worldwide", "work_mode": "Remote",
+        "industry": "Healthcare", "role_family": "Nursing",
+        "source": "YC Work at a Startup",
+        "job_url": "https://example.com/jobs/yc-nurse-1",
+        "apply_url": "https://example.com/jobs/yc-nurse-1/apply",
+        "fit_score": 86,
+        "fit_reason": "Acute-care experience matches the posting.",
+        "eligibility": "worldwide", "yc_badge": True,
+        "whitelist_match": "Registered Nurse",
+        "status": "pending", "workflow_stage": "awaiting_approval",
+        "ring": "unknown",
+        "yc_no_date_exception": {
+            "applied": True, "label": "YC no-date exception",
+            "source": "YC Work at a Startup",
+            "title": "Senior Registered Nurse",
+            "preferred_title": "Registered Nurse",
+            "posting_date": None, "ring": "unknown",
+            "duplicate_guard": "company+title+location and URL",
+            "detail": "Demo exception evidence on fictional data."}})
     store.save_job({
         "company": "Northwind Example Ltd", "title": "Sales Executive",
         "location": "Remote, EMEA", "work_mode": "Remote",
