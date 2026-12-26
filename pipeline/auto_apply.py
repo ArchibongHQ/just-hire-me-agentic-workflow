@@ -35,6 +35,9 @@ from datetime import datetime, timezone
 
 from .consent import checklist_verdict, is_linkedin_url
 from .handoff_discard import is_discarded
+from .yc_exception import LABEL as YC_NO_DATE_LABEL
+from .yc_exception import exception_for as _yc_exception_for
+from .yc_exception import recorded_exception as _yc_recorded
 
 SETTING_KEY = "automatic_applications"
 
@@ -317,7 +320,18 @@ def evaluate_automatic_application(settings, job, *, checklist=None,
           f"fit_below_threshold:{fit_value:g}<{preset.fit_threshold:g}")
 
     ring = str(_first(job, "ring") or "unknown").lower()
-    check("rings", list(preset.rings), ring, ring in preset.rings,
+    # The one named date exception: a Y Combinator role matching the
+    # preferred title family with no posting date is not held for
+    # the missing date, even when the preset rings exclude unknown.
+    # The proof names the exception; every other check is unchanged.
+    yc_exception = None
+    if ring == "unknown" and ring not in preset.rings:
+        yc_exception = _yc_recorded(job) or _yc_exception_for(
+            job, profile=job.get("profile") or {},
+            whitelist=preset.whitelist or None)
+    check("rings", list(preset.rings),
+          f"{ring} ({YC_NO_DATE_LABEL})" if yc_exception else ring,
+          ring in preset.rings or bool(yc_exception),
           f"ring_not_in_preset:{ring}")
 
     eligibility = str(_first(job, "eligibility", "eligibility_tag")

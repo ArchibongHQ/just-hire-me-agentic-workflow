@@ -69,6 +69,13 @@ from .auto_apply import (
     evaluate_automatic_application,
 )
 from .tiers import TIER_TABLE, build_handoff_packet, classify_submission
+from .yc_exception import (
+    LABEL as YC_NO_DATE_EXCEPTION_LABEL,
+    exception_for as yc_no_date_exception_for,
+    is_duplicate_of as yc_duplicate_of,
+    preferred_titles as yc_preferred_titles,
+    recorded_exception as yc_recorded_exception,
+)
 from .greenhouse_allowlist import (
     GREENHOUSE_HOSTS, greenhouse_verdict, looks_like_greenhouse,
 )
@@ -116,6 +123,8 @@ __all__ = [
     "capture_receipt", "receipt_path", "validate_receipt_file",
     "MAX_RETRIES", "decide_retry",
     "TIER_TABLE", "build_handoff_packet", "classify_submission",
+    "YC_NO_DATE_EXCEPTION_LABEL", "yc_no_date_exception_for",
+    "yc_duplicate_of", "yc_preferred_titles", "yc_recorded_exception",
     "GREENHOUSE_HOSTS", "greenhouse_verdict", "looks_like_greenhouse",
     "NotionNotConfigured", "notion_metadata_record",
     "notion_publish_metadata",
