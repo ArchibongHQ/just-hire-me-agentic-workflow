@@ -869,12 +869,20 @@ ALTER TABLE packets ADD COLUMN cover_bank_version INTEGER;
 ALTER TABLE packets ADD COLUMN cover_rendered_pages INTEGER;
 """
 
+# YC no-date exception evidence (migration v17): the labelled record
+# that a Y Combinator role matching the preferred title family was
+# not held for its missing posting date. Empty object means the
+# exception was never applied to the role.
+_SCHEMA_V17 = """
+ALTER TABLE jobs ADD COLUMN yc_no_date_exception TEXT NOT NULL DEFAULT '{}';
+"""
+
 MIGRATIONS = [(1, _SCHEMA_V1), (2, _SCHEMA_V2), (3, _SCHEMA_V3),
               (4, _SCHEMA_V4), (5, _SCHEMA_V5), (6, _SCHEMA_V6),
               (7, _SCHEMA_V7), (8, _SCHEMA_V8), (9, _SCHEMA_V9),
               (10, _SCHEMA_V10), (11, _SCHEMA_V11_TABLES),
               (12, _SCHEMA_V12), (13, ""), (14, _SCHEMA_V14),
-              (15, _SCHEMA_V15), (16, _SCHEMA_V16)]
+              (15, _SCHEMA_V15), (16, _SCHEMA_V16), (17, _SCHEMA_V17)]
 SCHEMA_VERSION = MIGRATIONS[-1][0]
 
 JOB_COLUMNS = [
@@ -893,7 +901,7 @@ JOB_COLUMNS = [
     "resume_form_filled", "latest_word", "latest_word_date", "contact_name",
     "contact_email", "shade", "priority", "flag",
     "discard_reason", "discard_source", "discarded_at",
-    "fit_reasons", "eligibility_evidence",
+    "fit_reasons", "eligibility_evidence", "yc_no_date_exception",
     "closed_at", "missed_sweeps", "cities", "closed_evidence",
 ]
 
@@ -1219,6 +1227,16 @@ class Store:
                             self._conn.execute(
                                 f"ALTER TABLE packets ADD COLUMN "
                                 f"{column} {ddl}")
+                elif version == 17:
+                    existing = {
+                        row[1] for row in self._conn.execute(
+                            "PRAGMA table_info(jobs)")
+                    }
+                    if existing and "yc_no_date_exception" not in existing:
+                        self._conn.execute(
+                            "ALTER TABLE jobs ADD COLUMN "
+                            "yc_no_date_exception TEXT NOT NULL "
+                            "DEFAULT '{}'")
                 elif version == 3:
                     # Add only the columns that are missing, so a
                     # half-migrated file still opens cleanly.
@@ -1975,7 +1993,8 @@ class Store:
                 data["resume_form_filled"] = match[0]
         for field, default in (("fit_reasons", []),
                                ("cities", []),
-                               ("eligibility_evidence", {})):
+                               ("eligibility_evidence", {}),
+                               ("yc_no_date_exception", {})):
             if field in data:
                 data[field] = _json_text(data[field], default)
         email = data.get("contact_email")
@@ -2119,6 +2138,8 @@ class Store:
         job["fit_reasons"] = _json_value(job.get("fit_reasons"), [])
         job["eligibility_evidence"] = _json_value(
             job.get("eligibility_evidence"), {})
+        job["yc_no_date_exception"] = _json_value(
+            job.get("yc_no_date_exception"), {})
         job["cities"] = _json_value(job.get("cities"), [])
         for flag in ("yc_badge", "funded_badge", "promoted_from_manual"):
             job[flag] = bool(job[flag])
