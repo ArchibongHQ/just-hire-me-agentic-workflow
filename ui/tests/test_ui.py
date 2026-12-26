@@ -303,7 +303,10 @@ class UiTest(unittest.TestCase):
         self.assertIn("CAPTCHA stop", page)
         self.assertIn("never counted in", page)
         _, _, review = self.client.request("GET", "/review")
-        self.assertNotIn("Registered Nurse", review)
+        # The discarded nurse card is gone. The YC demo card
+        # (Senior Registered Nurse) still shows, so match the
+        # exact card title, not the substring.
+        self.assertNotIn("<h3>Registered Nurse</h3>", review)
         self.unlock()
         _, _, page = self.client.request("GET", "/review")
         _, location, _ = self.client.request(
