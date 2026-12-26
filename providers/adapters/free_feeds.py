@@ -92,6 +92,11 @@ except Exception:
 TIER = "free_feeds"  # registry tier
 
 ATTRIBUTION = {
+    "thejobsapi_sample": {
+        "name": "The Jobs API (US sample)",
+        "url": "https://thejobsapi.com/",
+        "terms": "Keep the original posting link and identify the US sample.",
+    },
     "himalayas": {
         "name": "Himalayas",
         "url": "https://himalayas.app",

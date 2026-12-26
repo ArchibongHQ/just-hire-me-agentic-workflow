@@ -499,6 +499,11 @@ def rank_rows(rows, profile_titles=None, now=None):
 # ------------------------------------------------------------------
 
 def format_salary(row):
+    # Sample rates may be weekly or hourly and cannot be ranked as annual.
+    if _get(row, "provider") == "thejobsapi_sample":
+        label = (_get(row, "raw") or {}).get("salary_text")
+        if label:
+            return label
     low, high = _get(row, "salary_min"), _get(row, "salary_max")
     if not low and not high:
         return "Not stated"
