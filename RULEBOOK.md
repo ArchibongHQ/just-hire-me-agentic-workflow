@@ -9,7 +9,14 @@ If any setup step, prompt, or habit disagrees with this file, this file wins.
 - **Ring 2:** posted 1-7 days ago. Auto-queue for approval.
 - **Ring 3:** posted 8-30 days ago. Manual browse. The user moves a role
   into the approval queue by hand, one at a time.
-- **Unknown date:** manual browse, same as ring 3.
+- **Unknown date:** manual browse, same as ring 3. One named
+  exception: a role from the Y Combinator source (Work at a
+  Startup) whose title matches the user's preferred title family
+  and that states no posting date is not dropped or held for the
+  missing date. It enters the pipeline with the YC no-date
+  exception labelled on the role, and the checklist freshness item
+  passes under that label. The ring stays unknown, no date is
+  guessed, and every other gate is unchanged.
 - **Over 30 days:** dropped.
 - The ring comes from the real posting date. Never from the alert email date.
   No posting date found means ring "unknown", never ring 1.
@@ -30,7 +37,10 @@ If any setup step, prompt, or habit disagrees with this file, this file wins.
   Nigeria hunt; nursing, sales, engineering, or any local board for
   another field or place. Sources serve the user's role and location,
   never the other way round.
-- Dedupe by canonical URL and by company plus title.
+- Dedupe by canonical URL at save time. The duplicate application
+  guard is by company plus title plus location and by URL: a role
+  matching either key against an applied or submitting role is
+  never applied to twice.
   An applied or approved role is never listed as new.
 
 ## LinkedIn rule

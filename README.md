@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.18.0](https://img.shields.io/badge/status-v0.18.0-blue.svg)](PACKAGING-PLAN.md)
+[![Status: v0.19.0](https://img.shields.io/badge/status-v0.19.0-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest)
@@ -193,6 +193,21 @@ the first hunt until you confirm.
 - **Prioritises Y Combinator listings and verified recently funded
   startups** inside each ring, with the funding round, date, and
   source recorded. Unverified funding gets no badge.
+- **YC no-date exception.** Work at a Startup listings often state
+  no posting date. A role from that source whose title matches your
+  preferred title family (set `preferred_title` in your profile;
+  the generic starting default is Product Manager, and setup
+  replaces it with yours) is not dropped or held in manual browse
+  for the missing date. It enters the pipeline with the exception
+  labelled on the role, the checklist freshness item passes under
+  that label, and held roles like it are released on the next
+  workflow pass. The ring stays unknown and no date is guessed, so
+  the role never counts as posted within 24 hours. Every other
+  gate is unchanged: fit bar, eligibility, blacklist, knockout
+  answers, salary rule, external apply page, and the duplicate
+  guard by company plus title plus location and by URL, so no role
+  is applied to twice. A non-matching title, or a no-date role from
+  any other source, keeps the normal manual browse hold.
 - **Screens every lead before it costs you time** (`scoring/`): a
   deterministic quality gate (dead URL, age, thin content, red flags,
   seniority mismatch, missing company), a ghost-job risk score with
@@ -1086,6 +1101,15 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+YC no-date exception (v0.19.0): a Y Combinator role matching the
+user's preferred title family with no posting date enters the
+pipeline instead of manual browse, with labelled evidence stored
+on the role, the checklist freshness item passing under the named
+exception, held roles released on the next workflow pass, and the
+duplicate guard by company plus title plus location and by URL at
+application time. No date is guessed and every other gate is
+unchanged.
 
 Closeout wiring and proof (v0.18.0): the built rows now close in
 the repo, with proof labelled fixture, mock or live in
