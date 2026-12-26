@@ -116,7 +116,13 @@ def gate_reason_codes(job, threshold=None):
     if eligibility == "country_restricted" or evidence.get(
             "restricted_evidence"):
         codes.append("country_restricted")
-    if ring in ("ring3", "unknown", "stale"):
+    yc_exception = job.get("yc_no_date_exception")
+    if isinstance(yc_exception, dict) and \
+            yc_exception.get("applied") is True and ring == "unknown":
+        # Named exception, tracked as evidence: the missing date did
+        # not hold this role. It is not a manual-browse ring.
+        codes.append("yc_no_date_exception")
+    elif ring in ("ring3", "unknown", "stale"):
         codes.append("manual_browse_ring")
     if ring == "unknown":
         codes.append("posting_date_unknown")
@@ -261,6 +267,13 @@ _GATE_RULES = {
                            "Posted 8 to 30 days ago, or the posting "
                            "date is unknown, so it waits for you.",
                            "Promote from manual browse to review it."),
+    "yc_no_date_exception": ("YC no-date exception", False,
+                             "Y Combinator role matching the preferred "
+                             "title family with no posting date; the "
+                             "missing date does not hold it. Every "
+                             "other gate is unchanged.",
+                             "Review it like any other role; no date "
+                             "was guessed."),
     "posting_date_unknown": ("Posting date unknown", False,
                              "No real posting date is stored.",
                              "Open the original posting to check its "
