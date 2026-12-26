@@ -96,12 +96,14 @@ class TestSaveClassification(YcCase):
             description=JD + " We run gambling products.")
         self.assertEqual(saved["saved"][0]["status"], "filtered")
 
-    def test_duplicate_by_company_title_location(self):
+    def test_same_company_title_location_distinct_opening_saved(self):
+        # Distinct openings both stay on the board at save time. The
+        # company+title+location and URL guard blocks a second
+        # application, proven in the checklist test below.
         self.save()
         again = self.save(
             url="https://www.workatastartup.com/jobs/99")
-        self.assertEqual(again["saved_count"], 0)
-        self.assertEqual(len(again["duplicates"]), 1)
+        self.assertEqual(again["saved_count"], 1)
 
     def test_duplicate_by_url(self):
         self.save()
@@ -174,6 +176,11 @@ class TestHeldReleaseAndChecklist(YcCase):
         # Same company and title in a different place, different URL:
         # not a duplicate under the company+title+location and URL guard.
         self.assertTrue(items[7]["passed"], items[7])
+        # Same company, title and location, different URL: duplicate.
+        self.srv.ctx.db.update_job({
+            "id": int(twin_id), "location": job["location"]})
+        items = server.run_checklist(self.srv.ctx, job, {})
+        self.assertFalse(items[7]["passed"], items[7])
 
 
 if __name__ == "__main__":

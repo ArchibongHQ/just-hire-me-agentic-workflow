@@ -1901,12 +1901,24 @@ def save_jobs_batch(ctx, raw_jobs, source_kind):
     saved, dropped, duplicates = [], [], []
     existing = ctx.db.list_jobs()
 
-    # Duplicate guard by URL and by company+title+location: either
-    # key matching an existing or earlier-saved role is a duplicate.
-    seen_keys = set()
-    for j in existing:
-        if job_company(j) and job_title(j):
-            seen_keys |= _yc_module().duplicate_keys(j)
+    # Save-time identity stays as it was: distinct openings with
+    # the same title both stay on the board. The duplicate guard by
+    # company+title+location and by URL decides at application
+    # time (checklist item 8, auto-approve, duplicate check), so a
+    # role is never applied to twice.
+    def dedupe_identity(j):
+        # Stored rows carry a full canonical URL, new rows a
+        # host-and-path one. Normalise both or the URL guard
+        # never matches an existing role.
+        url = canonical_url(str(
+            j.get("canonical_url") or job_url(j) or ""))
+        if url:
+            return ("url", url)
+        return ("ct", job_company(j).lower(), job_title(j).lower(),
+                str(j.get("location") or "").strip().lower())
+
+    seen_keys = {dedupe_identity(j) for j in existing
+                 if job_company(j) and job_title(j)}
     seen_messages = {str(j.get("message_id")) for j in existing
                      if j.get("message_id")}
     for raw in raw_jobs or []:
@@ -1919,15 +1931,14 @@ def save_jobs_batch(ctx, raw_jobs, source_kind):
                             "company": job_company(job),
                             "reason": drop_reason})
             continue
-        keys = _yc_module().duplicate_keys(job)
+        key = dedupe_identity(job)
         message_id = str(job.get("message_id") or "")
         if (message_id and message_id in seen_messages) or (
-                keys & seen_keys and job_company(job)
+                key in seen_keys and job_company(job)
                 and job_title(job)):
             duplicates.append({"title": job_title(job),
                                "company": job_company(job),
-                               "reason": "duplicate_url_or_"
-                                         "company_title_location"})
+                               "reason": "duplicate_company_title_or_message"})
             continue
         job_id = ctx.db.save_job(job)
         _record_gate_event(ctx, {**job, "id": job_id},
@@ -1943,7 +1954,7 @@ def save_jobs_batch(ctx, raw_jobs, source_kind):
             ctx.log("yc_no_date_exception",
                     job["yc_no_date_exception"]["detail"], job_id)
         saved.append(entry)
-        seen_keys |= keys
+        seen_keys.add(key)
         if message_id:
             seen_messages.add(message_id)
     ctx.log("jobs_saved",
