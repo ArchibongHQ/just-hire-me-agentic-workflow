@@ -34,6 +34,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .consent import checklist_verdict, is_linkedin_url
+from .employer_limits import evaluate as _employer_limit_evaluate
+from .employer_limits import parse_limits as _parse_employer_limits
 from .handoff_discard import is_discarded
 from .yc_exception import LABEL as YC_NO_DATE_LABEL
 from .yc_exception import exception_for as _yc_exception_for
@@ -277,7 +279,10 @@ def evaluate_automatic_application(settings, job, *, checklist=None,
                                    submissions_today=0,
                                    host_starts_last_hour=0,
                                    duplicate=False,
-                                   captcha_present=False):
+                                   captcha_present=False,
+                                   employer_limits=None,
+                                   application_history=None,
+                                   now=None):
     """Decide whether the preset auto-approves ``job`` right now.
 
     ``settings`` is an AutomaticApplications or its dict form.
@@ -287,6 +292,11 @@ def evaluate_automatic_application(settings, job, *, checklist=None,
     ``parameter_match`` as proof, pass or fail.
     ``submissions_today`` is accepted for older callers and ignored:
     there is no daily application cap or ceiling.
+    ``employer_limits`` is the user's per-employer limit config and
+    ``application_history`` their application records. When a rule
+    matches this employer and the open count or rejection pause
+    blocks, the role is not auto-approved; it stays queued with
+    the guard label in the proof. No config means no change.
     """
     preset = (settings if isinstance(settings, AutomaticApplications)
               else AutomaticApplications.from_dict(settings))
@@ -429,6 +439,29 @@ def evaluate_automatic_application(settings, job, *, checklist=None,
           int(host_starts_last_hour),
           int(host_starts_last_hour) < HOST_CAP_PER_HOUR,
           "host_cap_reached")
+
+    # Per-employer limits the user configured (open-application cap
+    # in a rolling window, pause after a rejection). Invalid stored
+    # config fails closed: a rule the user meant to set must never
+    # silently stop applying.
+    try:
+        limit_rules = _parse_employer_limits(employer_limits)
+    except ValueError as exc:
+        limit_rules = None
+        check("employer_application_limit", "valid employer limit config",
+              str(exc), False,
+              f"employer_limit_config_invalid:{exc}")
+    if limit_rules:
+        limit_decision = _employer_limit_evaluate(
+            employer_limits, job, application_history or [], now=now)
+        check("employer_application_limit",
+              "under the configured employer limit",
+              limit_decision.label or (
+                  f"{limit_decision.open_count} open at "
+                  f"{limit_decision.employer}"),
+              limit_decision.allowed,
+              "employer_limit_queued:" + limit_decision.label
+              if not limit_decision.allowed else None)
 
     if checklist is not None:
         ok, checklist_reasons = checklist_verdict(checklist)
