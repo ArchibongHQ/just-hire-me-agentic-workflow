@@ -3419,8 +3419,10 @@ def tool_submit_all_ready(ctx, args):
     waiting = []
     blocked_healable = []
     employer_limit_queued = []
+    history = employer_limit_history(ctx)
     for job in ready:
-        guard = employer_limit_decision(ctx, job, persist_label=True)
+        guard = employer_limit_decision(
+            ctx, job, persist_label=True, history=history)
         if not guard.allowed:
             employer_limit_queued.append({
                 "job_id": job.get("id"), "company": job_company(job),
@@ -3753,7 +3755,8 @@ def employer_limit_history(ctx):
     return jobs
 
 
-def employer_limit_decision(ctx, job, *, persist_label=False):
+def employer_limit_decision(ctx, job, *, persist_label=False,
+                            history=None):
     """Guard decision for one role under the stored config.
 
     Invalid stored config fails closed with a queued label naming
@@ -3766,7 +3769,9 @@ def employer_limit_decision(ctx, job, *, persist_label=False):
     config = employer_limit_config(ctx)
     try:
         decision = module.evaluate(
-            config, job, employer_limit_history(ctx))
+            config, job,
+            history if history is not None
+            else employer_limit_history(ctx))
     except ValueError as exc:
         decision = module.EmployerLimitDecision(
             allowed=False, queued=True,
@@ -3780,17 +3785,19 @@ def employer_limit_decision(ctx, job, *, persist_label=False):
         label = decision.label if not decision.allowed else ""
         stale = str(current.get("blocked_reason") or "").startswith(
             "Queued: employer")
-        if (label and current.get("blocked_reason") != label) or \
-                (not label and stale):
-            current["blocked_reason"] = label or None
+        changed = (label and current.get("blocked_reason") != label) \
+            or (not label and stale)
+        if changed:
+            current["blocked_reason"] = label
             try:
                 ctx.db.update_job(current)
             except Exception:
                 pass  # the decision still blocks; the label is display
-        if not decision.allowed:
-            ctx.log("employer_limit_queued", decision.label,
-                    job.get("id"),
-                    metadata={"employer_limit": decision.to_dict()})
+            if not decision.allowed:
+                ctx.log("employer_limit_queued", decision.label,
+                        job.get("id"),
+                        metadata={"employer_limit":
+                                  decision.to_dict()})
     return decision
 
 
@@ -3801,7 +3808,7 @@ def employer_limit_refusal(ctx, job, action):
         return None
     return f"{action} refused: {decision.label}."
 
-def evaluate_preset(ctx, job, submissions_today=None):
+def evaluate_preset(ctx, job, submissions_today=None, history=None):
     # submissions_today is accepted for older callers and ignored:
     # there is no daily application cap or ceiling.
     module = _pipeline_module("auto_apply")
@@ -3814,7 +3821,8 @@ def evaluate_preset(ctx, job, submissions_today=None):
         host_starts_last_hour=_host_starts_last_hour(ctx, job),
         duplicate=_is_duplicate(ctx, job),
         employer_limits=employer_limit_config(ctx),
-        application_history=employer_limit_history(ctx))
+        application_history=history if history is not None
+        else employer_limit_history(ctx))
 
 
 def tool_get_automatic_applications(ctx, args):
@@ -3968,14 +3976,15 @@ def auto_approve_pass(ctx):
                   and not is_discarded(j)]
     candidates.sort(key=lambda j: (RING_ORDER.get(
         normalise_ring(j.get("ring")), 9), str(j.get("id"))))
+    history = employer_limit_history(ctx)
     for job in candidates:
         evaluated += 1
-        decision = evaluate_preset(ctx, job)
+        decision = evaluate_preset(ctx, job, history=history)
         if not decision.auto_approved:
             if any(reason.startswith("employer_limit")
                    for reason in decision.reasons):
                 guard = employer_limit_decision(
-                    ctx, job, persist_label=True)
+                    ctx, job, persist_label=True, history=history)
                 employer_limit_queued.append({
                     "job_id": job.get("id"),
                     "company": job_company(job),
@@ -4029,8 +4038,10 @@ def tailor_batch(ctx):
         normalise_ring(j.get("ring")), 9), str(j.get("id"))))
     queued_results = []
     movable = []
+    history = employer_limit_history(ctx)
     for job in approved:
-        guard = employer_limit_decision(ctx, job, persist_label=True)
+        guard = employer_limit_decision(
+            ctx, job, persist_label=True, history=history)
         if guard.allowed:
             movable.append(job)
         else:
