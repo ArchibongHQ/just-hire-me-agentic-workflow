@@ -260,6 +260,32 @@ the first hunt until you confirm.
   of 5 starts per hour, the 16-item checklist, LinkedIn hunt-only,
   no duplicates and the CAPTCHA stop still apply. OFF, you approve every role
   yourself, exactly as before. Nobody enables it for you.
+- **Per-employer application limits, set by you.** Some employers
+  cap how many open applications one person may hold, and pause new
+  applications after a rejection. Record that rule once in config
+  and every path checks it: auto approve, tailoring, and sending.
+  Open means a confirmation receipt is recorded and the application
+  is not rejected and not withdrawn, counted inside a rolling
+  window. A role at the limit, or inside the pause after a
+  rejection, stays queued with a label naming the employer, the
+  open count, and the date it can move again. It is never dropped.
+  No config means no change. Set it through your agent with
+  `update_profile`, or as the `employer_application_limits`
+  setting. Example, for an employer that allows 3 open
+  applications in 30 days and pauses 30 days after a rejection:
+
+  ```json
+  {
+    "employer_application_limits": [
+      {"employer": "Checkr", "max_open": 3, "window_days": 30,
+       "rejection_pause_days": 30}
+    ]
+  }
+  ```
+
+  Swap in any employer and any numbers. The guard only adds a
+  block you configured; it never loosens the fit bar, the
+  checklist, or any other gate.
 - **Matches your resume against aggregator lanes** (`providers/`):
   one interface per capability (jobs, salary, people, posts), many
   interchangeable adapters, never locked to one vendor. Stored jobs
