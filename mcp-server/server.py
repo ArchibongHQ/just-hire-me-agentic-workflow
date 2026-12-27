@@ -96,7 +96,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 SERVER_NAME = "just-hire-me-agentic-workflow"
-SERVER_VERSION = "0.19.1"
+SERVER_VERSION = "0.19.2"
 DEFAULT_PROTOCOL = "2024-11-05"
 BATCH_LIMIT = 15
 MAX_WORKERS = 5
@@ -2821,6 +2821,10 @@ def tool_prepare_packet(ctx, args):
         raise ToolError(
             f"prepare_packet refused: job {job.get('id')} is blacklisted "
             f"({job['blacklist_keyword']}).")
+    refusal = employer_limit_refusal(ctx, job, "prepare_packet")
+    if refusal:
+        ctx.log("tailoring_refused", refusal, job.get("id"))
+        raise ToolError(refusal)
     master = ctx.master_resume()
     if not master:
         raise ToolError("no master resume saved. Set one with "
@@ -2853,6 +2857,9 @@ def tool_save_packet(ctx, args):
             f"save_packet refused: job {job.get('id')} was discarded "
             "(needs handoff). Discarded roles are never tailored or "
             "resubmitted.")
+    refusal = employer_limit_refusal(ctx, job, "save_packet")
+    if refusal:
+        raise ToolError(refusal)
     resume = str(args.get("tailored_resume") or "")
     cover = str(args.get("cover_letter") or "")
     if not resume or not cover:
@@ -3280,6 +3287,19 @@ def attempt_submission(ctx, job):
         return {"job_id": job.get("id"), "outcome": "discarded",
                 "reason": "discarded needs-handoff role; never "
                           "resubmitted"}
+    guard = employer_limit_decision(ctx, job, persist_label=True)
+    if not guard.allowed:
+        existing = _store(ctx).get_dispatch(job.get("id"))
+        if existing and existing["status"] not in (
+                "completed", "discarded"):
+            _store(ctx).update_dispatch(
+                job.get("id"), "queued", wait_reason=guard.label)
+        return {"job_id": job.get("id"),
+                "outcome": "queued_employer_limit",
+                "reason": guard.label, "label": guard.label,
+                "open_count": guard.open_count,
+                "opens_on": guard.opens_on,
+                "employer_limit": guard.to_dict()}
     packet = latest_packet_for(ctx, job.get("id"), ("approved", "ready"))
     if not packet:
         return {"job_id": job.get("id"), "outcome": "no_packet",
@@ -3398,7 +3418,23 @@ def tool_submit_all_ready(ctx, args):
     by_id = {}
     waiting = []
     blocked_healable = []
+    employer_limit_queued = []
+    history = employer_limit_history(ctx)
     for job in ready:
+        guard = employer_limit_decision(
+            ctx, job, persist_label=True, history=history)
+        if not guard.allowed:
+            employer_limit_queued.append({
+                "job_id": job.get("id"), "company": job_company(job),
+                "title": job_title(job), "label": guard.label,
+                "open_count": guard.open_count,
+                "opens_on": guard.opens_on})
+            existing = _store(ctx).get_dispatch(job.get("id"))
+            if existing and existing["status"] not in (
+                    "completed", "discarded"):
+                _store(ctx).update_dispatch(
+                    job.get("id"), "queued", wait_reason=guard.label)
+            continue
         packet = latest_packet_for(ctx, job.get("id"),
                                    ("approved", "ready"))
         if not packet:
@@ -3493,6 +3529,7 @@ def tool_submit_all_ready(ctx, args):
                          ("total", "counts", "dispatched", "running",
                           "queued", "waiting", "wait_reasons")},
             "queued": queued_assignments,
+            "employer_limit_queued": employer_limit_queued,
             "waiting": waiting,
             "blocked_healable": blocked_healable,
             "pending_notifications": _pending_notifications_block(ctx)}
@@ -3673,7 +3710,105 @@ def _is_duplicate(ctx, job) -> bool:
     return False
 
 
-def evaluate_preset(ctx, job, submissions_today=None):
+
+# -- per-employer application limits -------------------------------------
+#
+# The user may record an employer's own cap in config: at most
+# max_open open (receipted, not rejected, not withdrawn)
+# applications inside a rolling window_days window, plus a
+# rejection_pause_days pause after any rejection. The guard in
+# pipeline.employer_limits is generic; the stored setting is
+# employer_application_limits. A blocked role stays queued with a
+# label naming the employer, the open count, and the opening date.
+# It blocks auto approve, tailoring, and sending alike. No config
+# means no change.
+
+def employer_limit_config(ctx):
+    """Stored employer limit config, or None when never set."""
+    stored = ctx.db.get_setting("employer_application_limits", None)
+    if stored is None:
+        stored = ctx.profile().get("employer_application_limits")
+    return stored
+
+
+def employer_limit_history(ctx):
+    """Application records for the guard, evidence attached.
+
+    Jobs carry company, status, applied date, confirmation text,
+    and the latest word. Submission evidence adds the receipt and
+    its date for roles sent through this server.
+    """
+    jobs = [dict(job) for job in ctx.db.list_jobs()]
+    evidence_by_job = {}
+    store = getattr(ctx.db, "store", None)
+    list_evidence = getattr(store, "list_submission_evidence", None)
+    if callable(list_evidence):
+        try:
+            for row in list_evidence():
+                evidence_by_job[str(row.get("job_id"))] = row
+        except Exception:
+            evidence_by_job = {}
+    for job in jobs:
+        evidence = evidence_by_job.get(str(job.get("id")))
+        if evidence:
+            job["submission_evidence"] = evidence
+    return jobs
+
+
+def employer_limit_decision(ctx, job, *, persist_label=False,
+                            history=None):
+    """Guard decision for one role under the stored config.
+
+    Invalid stored config fails closed with a queued label naming
+    the problem, so a hand-edited rule never silently stops
+    applying. With ``persist_label``, a block writes its label to
+    the role's blocked reason and an allowed role clears a stale
+    employer-limit label it no longer earns.
+    """
+    module = _pipeline_module("employer_limits")
+    config = employer_limit_config(ctx)
+    try:
+        decision = module.evaluate(
+            config, job,
+            history if history is not None
+            else employer_limit_history(ctx))
+    except ValueError as exc:
+        decision = module.EmployerLimitDecision(
+            allowed=False, queued=True,
+            employer=str(job_company(job) or ""),
+            reasons=["employer_limit_config_invalid"],
+            label=("Queued: employer limit config is invalid ("
+                   f"{exc}); fix employer_application_limits "
+                   "before this role can move"))
+    if persist_label and job.get("id") is not None:
+        current = ctx.db.get_job(job.get("id")) or dict(job)
+        label = decision.label if not decision.allowed else ""
+        stale = str(current.get("blocked_reason") or "").startswith(
+            "Queued: employer")
+        changed = (label and current.get("blocked_reason") != label) \
+            or (not label and stale)
+        if changed:
+            current["blocked_reason"] = label
+            try:
+                ctx.db.update_job(current)
+            except Exception:
+                pass  # the decision still blocks; the label is display
+            if not decision.allowed:
+                ctx.log("employer_limit_queued", decision.label,
+                        job.get("id"),
+                        metadata={"employer_limit":
+                                  decision.to_dict()})
+    return decision
+
+
+def employer_limit_refusal(ctx, job, action):
+    """ToolError text when the guard queues ``job``, else None."""
+    decision = employer_limit_decision(ctx, job, persist_label=True)
+    if decision.allowed:
+        return None
+    return f"{action} refused: {decision.label}."
+
+def evaluate_preset(ctx, job, submissions_today=None, history=None):
     # submissions_today is accepted for older callers and ignored:
     # there is no daily application cap or ceiling.
     module = _pipeline_module("auto_apply")
@@ -3684,12 +3819,17 @@ def evaluate_preset(ctx, job, submissions_today=None):
     return module.evaluate_automatic_application(
         preset, job,
         host_starts_last_hour=_host_starts_last_hour(ctx, job),
-        duplicate=_is_duplicate(ctx, job))
+        duplicate=_is_duplicate(ctx, job),
+        employer_limits=employer_limit_config(ctx),
+        application_history=history if history is not None
+        else employer_limit_history(ctx))
 
 
 def tool_get_automatic_applications(ctx, args):
     preset = ctx.automatic_applications()
     return {"automatic_applications": preset.to_dict(),
+            "employer_application_limits":
+                employer_limit_config(ctx) or [],
             "auto_approved_today": _automatic_approvals_today(ctx),
             "note": "OFF unless the user turned it on in Settings "
                     "or through set_automatic_applications. Nobody "
@@ -3811,6 +3951,7 @@ def auto_approve_pass(ctx):
     preset = ctx.automatic_applications()
     if not preset.enabled:
         return {"enabled": False, "auto_approved_job_ids": [],
+                "employer_limit_queued": [],
                 "evaluated": 0,
                 "yc_no_date_released_job_ids": released,
                 "note": "Automatic applications OFF. Manual "
@@ -3818,6 +3959,7 @@ def auto_approve_pass(ctx):
     module = _pipeline_module("auto_apply")
     approved, evaluated = [], 0
     skipped_duplicates = []
+    employer_limit_queued = []
     # Same company and title auto-approves once. A twin already
     # approved, ready, submitting or applied blocks the copy, and
     # so does a twin approved earlier in this same pass.
@@ -3834,10 +3976,22 @@ def auto_approve_pass(ctx):
                   and not is_discarded(j)]
     candidates.sort(key=lambda j: (RING_ORDER.get(
         normalise_ring(j.get("ring")), 9), str(j.get("id"))))
+    history = employer_limit_history(ctx)
     for job in candidates:
         evaluated += 1
-        decision = evaluate_preset(ctx, job)
+        decision = evaluate_preset(ctx, job, history=history)
         if not decision.auto_approved:
+            if any(reason.startswith("employer_limit")
+                   for reason in decision.reasons):
+                guard = employer_limit_decision(
+                    ctx, job, persist_label=True, history=history)
+                employer_limit_queued.append({
+                    "job_id": job.get("id"),
+                    "company": job_company(job),
+                    "title": job_title(job),
+                    "label": guard.label,
+                    "open_count": guard.open_count,
+                    "opens_on": guard.opens_on})
             continue
         keys = _yc_module().duplicate_keys(job)
         if keys & seen_keys and job_company(job) and job_title(job):
@@ -3856,6 +4010,7 @@ def auto_approve_pass(ctx):
     return {"enabled": True, "auto_approved_job_ids": approved,
             "yc_no_date_released_job_ids": released,
             "skipped_duplicates": skipped_duplicates,
+            "employer_limit_queued": employer_limit_queued,
             "evaluated": evaluated,
             "auto_approved_today": today_count,
             "note": "Each auto-approval carries parameter-match "
@@ -3881,6 +4036,24 @@ def tailor_batch(ctx):
                                           ("ready", "approved"))]
     approved.sort(key=lambda j: (RING_ORDER.get(
         normalise_ring(j.get("ring")), 9), str(j.get("id"))))
+    queued_results = []
+    movable = []
+    history = employer_limit_history(ctx)
+    for job in approved:
+        guard = employer_limit_decision(
+            ctx, job, persist_label=True, history=history)
+        if guard.allowed:
+            movable.append(job)
+        else:
+            ensure_dispatch(ctx, job)
+            _store(ctx).update_dispatch(
+                job.get("id"), "queued", wait_reason=guard.label)
+            queued_results.append({
+                "job_id": job.get("id"),
+                "outcome": "queued_employer_limit",
+                "label": guard.label, "open_count": guard.open_count,
+                "opens_on": guard.opens_on})
+    approved = movable
     records = [ensure_dispatch(ctx, job) for job in approved]
     dispatch_module = _pipeline_module("dispatch")
     plan = dispatch_module.plan_dispatch(records, {})
@@ -3908,6 +4081,7 @@ def tailor_batch(ctx):
                 wait_reason=result.get("error", "tailoring blocked"),
                 attempt={"at": iso_now(), "event": "tailoring_blocked",
                          "reason": result.get("error", "")})
+    results = queued_results + results
     queued = sum(1 for r in results if "packet_id" not in r)
     return results, queued
 
@@ -4018,6 +4192,18 @@ def tool_update_profile(ctx, args):
             "automatic applications are set only through the "
             "user-only set_automatic_applications tool or Settings. "
             "Nobody enables the toggle for the user.")
+    if "employer_application_limits" in fields:
+        module = _pipeline_module("employer_limits")
+        try:
+            rules = module.parse_limits(
+                fields["employer_application_limits"])
+        except ValueError as exc:
+            raise ToolError(
+                f"employer_application_limits refused: {exc}")
+        fields["employer_application_limits"] = [
+            rule.to_dict() for rule in rules]
+        ctx.db.set_setting("employer_application_limits",
+                           fields["employer_application_limits"])
     setting_keys = {"whitelist": "keyword_whitelist",
                     "blacklist": "keyword_blacklist"}
     for key, value in fields.items():
@@ -4040,6 +4226,8 @@ def tool_update_profile(ctx, args):
             "master_resume_present": bool(ctx.master_resume()),
             "master_file_status": ctx.master_file_status(),
             "submit_mode": ctx.submit_mode(),
+            "employer_application_limits":
+                employer_limit_config(ctx) or [],
             "board_moves_from_keyword_recheck": moved}
 
 

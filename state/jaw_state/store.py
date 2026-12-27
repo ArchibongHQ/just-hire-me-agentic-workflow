@@ -1873,6 +1873,10 @@ class Store:
             self.set_setting(
                 "automatic_applications",
                 dict(self.AUTOMATIC_APPLICATIONS_DEFAULT))
+        if self.get_setting("employer_application_limits") is None:
+            # No per-employer caps until the user records an
+            # employer's rule. Empty means the guard never blocks.
+            self.set_setting("employer_application_limits", [])
         if self.get_setting("submission_alerts") is None:
             # ON by default: every successful submission notifies
             # the user. The user can switch alerts off in Settings.

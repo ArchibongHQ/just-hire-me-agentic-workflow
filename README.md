@@ -16,7 +16,7 @@ for you, and it only ever applies to roles that fit the preset
 parameters you set.
 
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green.svg)](LICENSE)
-[![Status: v0.19.1](https://img.shields.io/badge/status-v0.19.1-blue.svg)](PACKAGING-PLAN.md)
+[[![Status: v0.19.2](https://img.shields.io/badge/status-v0.19.2-blue.svg)](PACKAGING-PLAN.md)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-yellow.svg)](#manual-install)
 
 Download: [latest release](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/releases/latest).
@@ -260,6 +260,32 @@ the first hunt until you confirm.
   of 5 starts per hour, the 16-item checklist, LinkedIn hunt-only,
   no duplicates and the CAPTCHA stop still apply. OFF, you approve every role
   yourself, exactly as before. Nobody enables it for you.
+- **Per-employer application limits, set by you.** Some employers
+  cap how many open applications one person may hold, and pause new
+  applications after a rejection. Record that rule once in config
+  and every path checks it: auto approve, tailoring, and sending.
+  Open means a confirmation receipt is recorded and the application
+  is not rejected and not withdrawn, counted inside a rolling
+  window. A role at the limit, or inside the pause after a
+  rejection, stays queued with a label naming the employer, the
+  open count, and the date it can move again. It is never dropped.
+  No config means no change. Set it through your agent with
+  `update_profile`, or as the `employer_application_limits`
+  setting. Example, for an employer that allows 3 open
+  applications in 30 days and pauses 30 days after a rejection:
+
+  ```json
+  {
+    "employer_application_limits": [
+      {"employer": "Checkr", "max_open": 3, "window_days": 30,
+       "rejection_pause_days": 30}
+    ]
+  }
+  ```
+
+  Swap in any employer and any numbers. The guard only adds a
+  block you configured; it never loosens the fit bar, the
+  checklist, or any other gate.
 - **Matches your resume against aggregator lanes** (`providers/`):
   one interface per capability (jobs, salary, people, posts), many
   interchangeable adapters, never locked to one vendor. Stored jobs
@@ -992,10 +1018,10 @@ The UI tests include a non-PM role, a Registered Nurse, flowing
 through whitelist, eligibility, approval, packet proof, and tracker
 export with no product-management assumptions anywhere.
 
-Test counts at v0.19.1, measured from the suites themselves:
-1,312 unit tests in the CI suites. Core 217, state 65, MCP server
-112, UI 132, email 23, scoring 93, writing 93, discovery 76,
-pipeline 251, jaw_platform 55, providers 159, self_improve 9,
+Test counts at v0.19.2, measured from the suites themselves:
+1,340 unit tests in the CI suites. Core 217, state 65, MCP server
+120, UI 132, email 23, scoring 93, writing 93, discovery 76,
+pipeline 271, jaw_platform 55, providers 159, self_improve 9,
 career 9, runner 18, plus the export round-trip checks and the
 conformance harness against the real MCP server. CI runs every
 suite, runner included, on Ubuntu and Windows on every pull request.
@@ -1179,6 +1205,17 @@ cadence_status reads optional cadence_settings (slot times,
 cadence_paused_until) and returns a next-slot summary. The PRD and
 its implementation report now live in docs/. Everything else in
 the package was an older base and was rejected as regression.
+
+Per-employer application limits (v0.19.2): the user can record an
+employer's own cap in config (employer, max_open, window_days,
+rejection_pause_days), for example 3 open Checkr applications in
+30 days with a 30 day pause after any Checkr rejection. Open means
+receipted and not rejected and not withdrawn, counted in a rolling
+window. A role at the limit or inside the pause stays queued with a
+label naming the employer, the open count, and the opening date,
+and the block covers auto approve, tailoring, and sending. No
+config means no change. No user interface change in this release,
+so the screenshots stand.
 
 README and screenshots refresh (v0.19.1): the board now shows the
 YC no-date exception on the job card, with the preferred title
@@ -1394,7 +1431,7 @@ not a workflow.
 
 ## Roadmap
 
-Releases ship from this repo. The current release is v0.19.1, and
+Releases ship from this repo. The current release is v0.19.2, and
 the download link at the top always points at the latest one, with
 installers and checksums attached. Open work is tracked in
 [GitHub Issues](https://github.com/ArchibongHQ/just-hire-me-agentic-workflow/issues).

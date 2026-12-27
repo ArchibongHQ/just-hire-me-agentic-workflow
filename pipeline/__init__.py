@@ -63,6 +63,12 @@ from .handoff_discard import (
     discard_for_handoff, in_active_queue, is_discarded,
     is_handoff_outcome, sitting_totals,
 )
+from .employer_limits import (
+    SETTING_KEY as EMPLOYER_LIMITS_SETTING_KEY,
+    EmployerLimit, EmployerLimitDecision,
+    evaluate as evaluate_employer_limits,
+    normalise_employer, parse_limits as parse_employer_limits,
+)
 from .auto_apply import (
     AutomaticApplications, build_audit_record,
     default_settings as automatic_applications_defaults,
@@ -141,6 +147,9 @@ __all__ = [
     "assert_not_discarded", "handoff_digest_lines",
     "discard_for_handoff", "in_active_queue", "is_discarded",
     "is_handoff_outcome", "sitting_totals",
+    "EMPLOYER_LIMITS_SETTING_KEY", "EmployerLimit",
+    "EmployerLimitDecision", "evaluate_employer_limits",
+    "normalise_employer", "parse_employer_limits",
     "AutomaticApplications", "build_audit_record",
     "automatic_applications_defaults",
     "evaluate_automatic_application",
