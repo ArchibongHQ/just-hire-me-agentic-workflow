@@ -199,3 +199,17 @@ python3 -m unittest discover -s providers/tests -v
 
 159 tests. Fixture transports only, no live network in tests, no
 keys, no spend. Standard library only, zero install.
+
+
+## Row guards
+
+Shared rules live in `row_guards.py` and apply to every lane. Pay
+keeps the period it was stated in, so hourly or weekly pay is never
+turned into an invented yearly figure; only yearly pay fills the
+yearly fields. Malformed rows are skipped instead of breaking a
+sample, and a kept row needs a title, a company, and secure https
+links. Paged samples stop at a hard page cap or a repeating page
+marker and are labelled partial instead of discarded. Shared
+samples are filtered on the user's own computer, so search words
+and city are never sent. An unsupported country fails before any
+network call, and keyless lanes send no secret header.

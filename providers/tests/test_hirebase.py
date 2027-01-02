@@ -133,10 +133,13 @@ class ParseTests(unittest.TestCase):
         self.assertEqual(first.tier, "hirebase_direct")
         self.assertFalse(first.is_recruiter)
 
-    def test_monthly_salary_annualised_and_recruiter_flag(self):
+    def test_monthly_salary_keeps_period_and_recruiter_flag(self):
         row = parse_jobs(FIXTURE_PAGE)[1]
-        self.assertEqual(row.salary_min, 96000)
-        self.assertEqual(row.salary_max, 120000)
+        self.assertIsNone(row.salary_min)
+        self.assertIsNone(row.salary_max)
+        self.assertEqual(row.salary_period, "month")
+        self.assertEqual(row.salary_period_min, 8000)
+        self.assertEqual(row.salary_period_max, 10000)
         self.assertTrue(row.is_recruiter)
         self.assertFalse(row.remote)
 
