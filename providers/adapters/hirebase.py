@@ -105,6 +105,11 @@ except Exception:
             limit: int = 30
 
 
+try:
+    from ..row_guards import admit_rows, salary_fields
+except Exception:  # pragma: no cover
+    from providers.row_guards import admit_rows, salary_fields
+
 PROVIDER_ID = "hirebase"
 TIER = "hirebase_direct"  # registry tier; free 1,000 jobs/mo
 ENV_VAR = "HIREBASE_API_KEY"
@@ -143,15 +148,7 @@ _COUNTRY_NAMES = {
     "CZ": "Czech Republic", "HU": "Hungary", "GR": "Greece",
 }
 
-# Salary periods normalised to annual figures, since JobRow carries
-# no period field. Unknown/absent period is treated as yearly.
-_PERIOD_MULTIPLIERS = {
-    "yearly": 1, "year": 1, "annual": 1, "annually": 1, "yr": 1,
-    "monthly": 12, "month": 12, "mo": 12,
-    "weekly": 52, "week": 52,
-    "daily": 260, "day": 260,
-    "hourly": 2080, "hour": 2080, "hr": 2080,
-}
+# Salary keeps its stated period; see providers/row_guards.py.
 
 
 class HirebaseError(RuntimeError):
@@ -274,25 +271,23 @@ def _num(value):
 
 
 def _salary(item):
-    """(min, max, currency) annualised, from any documented shape."""
+    """Salary fields plus currency, period kept as stated.
+
+    Yearly pay fills the yearly fields; hourly or weekly pay stays
+    labelled with its period and never becomes an invented yearly
+    figure. Returns (fields dict, currency).
+    """
     raw = (item.get("salary_range") or item.get("salary")
            or item.get("compensation") or {})
     if not isinstance(raw, dict):
         raw = {}
-    period = str(raw.get("period") or item.get("salary_period")
-                 or "yearly").strip().lower()
-    multiplier = _PERIOD_MULTIPLIERS.get(period, 1)
-    low = _num(raw.get("min", item.get("salary_min")))
-    high = _num(raw.get("max", item.get("salary_max")))
+    period = raw.get("period") or item.get("salary_period")
+    fields = salary_fields(_num(raw.get("min", item.get("salary_min"))),
+                           _num(raw.get("max", item.get("salary_max"))),
+                           period)
     currency = (raw.get("currency") or item.get("salary_currency")
                 or item.get("currency"))
-    if low is not None:
-        low *= multiplier
-    if high is not None:
-        high *= multiplier
-    if low is not None and high is not None and low > high:
-        low, high = high, low
-    return low, high, (str(currency).upper() if currency else None)
+    return fields, (str(currency).upper() if currency else None)
 
 
 def _location(item):
@@ -336,7 +331,7 @@ def parse_jobs(payload):
                       or company_data.get("name") or "").strip()
         if not title and not company:
             continue
-        salary_min, salary_max, currency = _salary(item)
+        pay, currency = _salary(item)
         location_type = str(item.get("location_type")
                             or item.get("workplace_type") or "")
         remote = (location_type.strip().lower() == "remote"
@@ -361,13 +356,17 @@ def parse_jobs(payload):
         date_posted = item.get("date_posted") or item.get("posted_at")
         rows.append(make_row(
             title=title, company=company, location=location,
-            remote=remote, salary_min=salary_min,
-            salary_max=salary_max, salary_currency=currency,
+            remote=remote, salary_min=pay["salary_min"],
+            salary_max=pay["salary_max"],
+            salary_period=pay["salary_period"],
+            salary_period_min=pay["salary_period_min"],
+            salary_period_max=pay["salary_period_max"],
+            salary_currency=currency,
             date_posted=str(date_posted)[:10] if date_posted else None,
             apply_url=str(apply_url) if apply_url else None,
             source_url=str(source_url) if source_url else None,
             provider=PROVIDER_ID, tier=TIER, is_recruiter=is_recruiter))
-    return rows
+    return admit_rows(rows)
 
 
 def _total_pages(payload):

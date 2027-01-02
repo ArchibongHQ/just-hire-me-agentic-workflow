@@ -20,8 +20,9 @@ Attribution terms (binding -- keep the source link on every row):
 
 Salary and apply URL are mapped wherever the feed states them.
 Arbeitnow states no salary, so its rows carry ``salary_* = None`` --
-never invented. RemoteOK salaries are USD. Himalayas salary periods
-are annualised (JobRow carries no period field).
+never invented. RemoteOK salaries are USD. Himalayas salary keeps
+its stated period: yearly pay fills the yearly fields, other
+periods stay labelled with their period.
 
 Feeds return broad recent listings, so rows are filtered client-side
 against the query: title relevance (a query title's words mostly
@@ -70,6 +71,11 @@ except Exception:  # pragma: no cover - exercised until base lands
             is_recruiter: bool = False
 
 
+
+try:
+    from ..row_guards import admit_rows, salary_fields
+except Exception:  # pragma: no cover
+    from providers.row_guards import admit_rows, salary_fields
 
 try:
     from ..jobs import JobQuery  # type: ignore
@@ -137,14 +143,6 @@ ATTRIBUTION = {
 HIMALAYAS_SEARCH_URL = "https://himalayas.app/jobs/api/search"
 REMOTEOK_API_URL = "https://remoteok.com/api"
 ARBEITNOW_API_URL = "https://www.arbeitnow.com/api/job-board-api"
-
-_PERIOD_MULTIPLIERS = {
-    "yearly": 1, "year": 1, "annual": 1, "annually": 1,
-    "monthly": 12, "month": 12,
-    "weekly": 52, "week": 52,
-    "daily": 260, "day": 260,
-    "hourly": 2080, "hour": 2080,
-}
 
 # Words that carry no role signal on their own; a title sharing only
 # one of these with the query is not a match.
@@ -278,17 +276,6 @@ def _num(value):
     return number if number > 0 else None
 
 
-def _annualised(low, high, period):
-    multiplier = _PERIOD_MULTIPLIERS.get(
-        str(period or "yearly").strip().lower(), 1)
-    if low is not None:
-        low *= multiplier
-    if high is not None:
-        high *= multiplier
-    if low is not None and high is not None and low > high:
-        low, high = high, low
-    return low, high
-
 
 def _iso_date(value):
     """Normalise epoch seconds / ISO strings to YYYY-MM-DD or None."""
@@ -377,9 +364,10 @@ def parse_himalayas(payload):
             item.get("salary"), dict) else {}
         low = _num(item.get("minSalary", salary.get("min")))
         high = _num(item.get("maxSalary", salary.get("max")))
-        low, high = _annualised(
+        pay = salary_fields(
             low, high,
             item.get("salaryPeriod") or salary.get("period"))
+        low, high = pay["salary_min"], pay["salary_max"]
         currency = item.get("currency") or salary.get("currency")
         restrictions = (item.get("locationRestrictions")
                         or item.get("locations") or [])
@@ -396,15 +384,20 @@ def parse_himalayas(payload):
         rows.append(make_row(
             title=title, company=company, location=location,
             remote=True, salary_min=low, salary_max=high,
+            salary_period=pay["salary_period"],
+            salary_period_min=pay["salary_period_min"],
+            salary_period_max=pay["salary_period_max"],
             salary_currency=(str(currency).upper()
-                             if currency and (low or high) else None),
+                             if currency and (pay["salary_period_min"]
+                                              or pay["salary_period_max"])
+                             else None),
             date_posted=_iso_date(item.get("pubDate")
                                   or item.get("publishedAt")
                                   or item.get("date_posted")),
             apply_url=str(apply_url) if apply_url else None,
             source_url=str(source_url) if source_url else None,
             provider="himalayas", tier=TIER, is_recruiter=False))
-    return rows
+    return admit_rows(rows)
 
 
 # ------------------------------------------------------------------
@@ -425,8 +418,9 @@ def parse_remoteok(payload):
         title = str(item.get("position") or item.get("title")
                     or "").strip()
         company = str(item.get("company") or "").strip()
-        low, high = _annualised(_num(item.get("salary_min")),
-                                _num(item.get("salary_max")), "yearly")
+        pay = salary_fields(_num(item.get("salary_min")),
+                            _num(item.get("salary_max")), "yearly")
+        low, high = pay["salary_min"], pay["salary_max"]
         location = str(item.get("location") or "").strip() or "Remote"
         apply_url = item.get("apply_url") or item.get("url")
         source_url = item.get("url") or apply_url
@@ -462,9 +456,10 @@ def parse_arbeitnow(payload):
         if not title and not company:
             continue
         # No salary field in this feed; map it only if ever stated.
-        low, high = _annualised(_num(item.get("salary_min")),
-                                _num(item.get("salary_max")),
-                                item.get("salary_period"))
+        pay = salary_fields(_num(item.get("salary_min")),
+                            _num(item.get("salary_max")),
+                            item.get("salary_period"))
+        low, high = pay["salary_min"], pay["salary_max"]
         currency = item.get("salary_currency")
         source_url = item.get("url")
         apply_url = item.get("apply_url") or (
@@ -477,14 +472,19 @@ def parse_arbeitnow(payload):
         rows.append(make_row(
             title=title, company=company, location=location,
             remote=remote, salary_min=low, salary_max=high,
+            salary_period=pay["salary_period"],
+            salary_period_min=pay["salary_period_min"],
+            salary_period_max=pay["salary_period_max"],
             salary_currency=(str(currency).upper()
-                             if currency and (low or high) else None),
+                             if currency and (pay["salary_period_min"]
+                                              or pay["salary_period_max"])
+                             else None),
             date_posted=_iso_date(item.get("created_at")
                                   or item.get("date_posted")),
             apply_url=str(apply_url) if apply_url else None,
             source_url=str(source_url) if source_url else None,
             provider="arbeitnow", tier=TIER, is_recruiter=False))
-    return rows
+    return admit_rows(rows)
 
 
 # ------------------------------------------------------------------
@@ -641,7 +641,7 @@ def parse_remotive(payload):
                  "age_label": "delayed 24h by Remotive terms; "
                               "posting is at least a day old",
                  "salary_text": item.get("salary")}))
-    return rows
+    return admit_rows(rows)
 
 
 def parse_jobicy(payload):
@@ -649,25 +649,30 @@ def parse_jobicy(payload):
     for item in _payload_items(payload, "jobs"):
         if not isinstance(item, dict):
             continue
-        low, high = _annualised(_num(item.get("salaryMin")),
-                                _num(item.get("salaryMax")),
-                                item.get("salaryPeriod"))
+        pay = salary_fields(_num(item.get("salaryMin")),
+                            _num(item.get("salaryMax")),
+                            item.get("salaryPeriod"))
+        low, high = pay["salary_min"], pay["salary_max"]
         url = item.get("url")
         rows.append(make_row(
             title=str(item.get("jobTitle") or "").strip(),
             company=str(item.get("companyName") or "").strip(),
             location=item.get("jobGeo") or "Remote", remote=True,
             salary_min=low, salary_max=high,
+            salary_period=pay["salary_period"],
+            salary_period_min=pay["salary_period_min"],
+            salary_period_max=pay["salary_period_max"],
             salary_currency=(str(item["salaryCurrency"]).upper()
                              if item.get("salaryCurrency")
-                             and (low or high) else None),
+                             and (pay["salary_period_min"]
+                                  or pay["salary_period_max"]) else None),
             date_posted=_iso_date(item.get("pubDate")),
             apply_url=str(url) if url else None,
             source_url=str(url) if url else None,
             provider="jobicy", tier=TIER, is_recruiter=False,
             raw={"attribution": "Source: Jobicy (jobicy.com)",
                  "age_label": "3h publication delay; last 7 days"}))
-    return rows
+    return admit_rows(rows)
 
 
 def parse_wwr_rss(xml_text):

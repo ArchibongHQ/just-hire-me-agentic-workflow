@@ -44,6 +44,9 @@ class JobRow:
     salary_min: Optional[float] = None
     salary_max: Optional[float] = None
     salary_currency: Optional[str] = None
+    salary_period: str = "year"  # period salary figures were stated in
+    salary_period_min: Optional[float] = None  # stated-period low
+    salary_period_max: Optional[float] = None  # stated-period high
     date_posted: Optional[str] = None  # ISO date/datetime as reported
     apply_url: Optional[str] = None    # employer apply link, preferred
     source_url: Optional[str] = None   # where the row was found

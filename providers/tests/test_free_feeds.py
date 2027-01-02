@@ -111,8 +111,10 @@ class ParseTests(unittest.TestCase):
         self.assertTrue(first.remote)
         self.assertEqual(first.provider, "himalayas")
         self.assertEqual(first.tier, "free_feeds")
-        # Nested monthly salary annualised.
-        self.assertEqual(rows[1].salary_min, 108000)
+        # Nested monthly salary keeps its period, never annualised.
+        self.assertIsNone(rows[1].salary_min)
+        self.assertEqual(rows[1].salary_period, "month")
+        self.assertEqual(rows[1].salary_period_min, 9000)
         self.assertEqual(rows[1].salary_currency, "EUR")
         self.assertEqual(rows[1].date_posted, "2026-12-10")
 
